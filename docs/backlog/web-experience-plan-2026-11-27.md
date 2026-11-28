@@ -246,7 +246,7 @@
 
 #### 本轮实施状态（2026-11-27）
 
-P0 已完成；P1 / P2 本轮未实施，相关改动已撤回，留待后续批次。
+P0 已完成（2026-11-27）；P1 已完成（2026-11-28）；P2 待实施。
 
 改动文件：
 
@@ -274,6 +274,38 @@ P0 已完成；P1 / P2 本轮未实施，相关改动已撤回，留待后续批
 - 文本 ≥4.5:1。
 - 主操作 ≥44×44。
 - 移动首屏图片 ≤2.5 MB。
+
+#### P1 实施状态（2026-11-28）
+
+P1-1 ~ P1-8 的主要项已实施。
+
+改动文件：
+
+- `web/src/App.tsx`：skip link、`main` 焦点落点、首页隐藏 `h1`、标签墙 `activeTag`。
+- `web/src/components/Sidebar.tsx` / `sidebar.css`：`/` 与 `Ctrl+K` 搜索、结果数 / 高级语法 / 查看结果、移动端 scrim bottom sheet、路由切换抑制焦点恢复、排序后关闭面板、清除筛选同时重置排序、移动底栏 44×44。
+- `web/src/components/Wall.tsx` / `WallCard.tsx`：桌面/触屏提示按视口切换、角色/作品/画师优先的角标、低频 general 兜底、排除当前标签、哈希文件名改日期、卡片 roving tabindex 与方向键、`aria-label` 补分级与主标签。
+- `web/src/components/TagGallery.tsx` / `taggallery.css`：sticky 过滤框、类别锚点、过滤数量、仅首屏 60 张播入场动画、标签卡 roving tabindex。
+- `web/src/lib/assetUrl.ts`：普通网格上限 t512（窄于 240px 只发 t256），聚焦卡 t1024，t2048 仅详情；`saveData` / 2g / 3g 退 t512。
+- `web/src/components/Detail.tsx` / `detail.css` / `inspector.css` / `styles.css`：详情改用 `article` + 隐藏 `h1`、对比度 token、36px 次操作与 44px 主操作触控目标。
+- `scripts/wall_probe_p1_experience.mjs`：P1 体验回归探针。
+
+验证结果（`preview` 生产包）：
+
+- `npm --prefix web run typecheck` 通过。
+- `npm --prefix web run build` 通过：JS 349.75 kB（gzip 113.19 kB）、CSS 48.88 kB（gzip 10.11 kB）。
+- P0 探针仍通过。
+- P1 探针连续 3 次通过：
+  - 桌面首页图片 2.27–2.59 MB（目标 ≤3 MB）。
+  - 移动首页 DPR2 图片 0.51–0.62 MB（目标 ≤2.5 MB）。
+  - 详情冷启动图片 269–271 KB（目标 ≤1 MB）。
+  - 2,000 个标签卡只有首屏 60 张播放入场动画；过滤 “1girl” 命中 1 个；标签网格保持 1 个 Tab 停靠点，方向键可移动。
+  - 标签墙角标重复当前标签 0 次；移动底栏 44px；检查器 chips / toggles / links ≥36px。
+  - 详情页有 `h1` 与 `aria-labelledby="detail-title"`，不再把路由页伪装成 modal。
+
+未纳入本轮：
+
+- P1-1 的一次性提示持久化（localStorage）未做；提示仍按现有 3.3s 动画短暂出现。
+- P1-3 “切换总览清空 query 时的轻提示”未做；当前仍是进入总览即清空，留待 P2 文案批次。
 
 ### 第 3 批 P2
 

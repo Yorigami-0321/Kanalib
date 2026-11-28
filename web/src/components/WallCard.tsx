@@ -33,6 +33,11 @@ export interface WallCardProps {
   enterDelay?: number;
   /** 标签 → 该标签的张数，用来拼角标；拿不到就只显示标签名。 */
   tagCounts?: ReadonlyMap<string, number>;
+  /** 当前标签墙的标签；卡面不再重复它。 */
+  excludeTag?: string;
+  /** 画布 roving tabindex：只有当前卡是 0，其余为 -1。 */
+  tabIndex?: number;
+  onFocusIndex?: (index: number) => void;
   /** 右键 / 长按概要：信息直接叠在卡片上（Folia 图4 那种），不再弹浮层小卡。 */
   summary?: boolean;
   onCloseSummary?: () => void;
@@ -44,30 +49,102 @@ export interface WallCardProps {
   onSummary: (item: WallItem) => void;
 }
 
-/** 角标主标签的分类优先级：内容类优先，尺寸兜底；rating/meta/style 内部键不上卡面。 */
-const CHIP_CATEGORY_ORDER = ['general', 'character', 'copyright', 'artist', 'manual'];
+/** 角标主标签的分类优先级：角色/作品/画师比通用词更能说明这张图。 */
+const CHIP_CATEGORY_ORDER = ['character', 'copyright', 'artist', 'general', 'manual'];
 /** 概要标签只展示内容类，避免 rating:/style 之类内部键直接上屏。 */
 const SUMMARY_EXCLUDED_CATEGORIES = new Set(['rating', 'style', 'meta']);
 
-/** 角标文案：优先级最高的内容标签 · 张数；没有内容标签就退回 宽×高。 */
-function chipTextOf(item: WallItem, tagCounts?: ReadonlyMap<string, number>): string {
+/** 角标文案：优先角色/作品/画师；通用词取低频项，避免整墙都是 1girl。 */
+function chipTextOf(
+  item: WallItem,
+  tagCounts?: ReadonlyMap<string, number>,
+  excludeTag?: string,
+): string {
   let primary: TagTriple | null = null;
-  let primaryRank = CHIP_CATEGORY_ORDER.length;
+  let primaryScore = Number.POSITIVE_INFINITY;
   for (const tag of item.tags) {
     const rank = CHIP_CATEGORY_ORDER.indexOf(tag[1]);
     if (rank < 0) continue;
-    if (!primary || rank < primaryRank || (rank === primaryRank && tag[2] > primary[2])) {
+    if (excludeTag && tag[0] === excludeTag) continue;
+    const count = tagCounts?.get(tag[0]) ?? 0;
+    const score = rank * 1e9 + (tag[1] === 'general' ? count : -count);
+    if (score < primaryScore) {
       primary = tag;
-      primaryRank = rank;
+      primaryScore = score;
     }
   }
   if (primary) {
     const count = tagCounts?.get(primary[0]);
     const label = displayTag(primary[0]);
-    return count ? label + ' · ' + formatCount(count) : label;
+    return count && count <= 200 ? label + ' · ' + formatCount(count) : label;
   }
   if (item.w > 0 && item.h > 0) return Math.round(item.w) + '×' + Math.round(item.h);
   return '—';
+}
+
+/** 时间戳/哈希文件名对访客没有信息量，改用拍摄日期。 */
+function cardTitleOf(item: WallItem): string {
+  const base = item.n.replace(/\.[^.]+$/, '');
+  const opaque = /^\d{10,13}$/.test(base) || /^[a-f0-9]{24,}(?:[_-]raw)?$/i.test(base);
+  if (opaque && item.mtime) return formatDateTime(item.mtime).slice(0, 10);
+  return displayTitle(item.n);
+}
+
+/** 卡片内方向键：把焦点交给几何上最近的同层卡片。 */
+function focusCardNeighbor(event: React.KeyboardEvent<HTMLElement>): boolean {
+  const key = event.key;
+  if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== 'ArrowUp' && key !== 'ArrowDown') {
+    return false;
+  }
+  if (event.metaKey || event.ctrlKey || event.altKey) return false;
+  const current = event.currentTarget;
+  const rect = current.getBoundingClientRect();
+  const centerX = rect.left + rect.width / 2;
+  const centerY = rect.top + rect.height / 2;
+  const tiles = Array.from(document.querySelectorAll<HTMLElement>('.tile'));
+  let best: { tile: HTMLElement; score: number } | null = null;
+
+  for (const tile of tiles) {
+    if (tile === current) continue;
+    const box = tile.getBoundingClientRect();
+    if (box.width === 0 && box.height === 0) continue;
+    const tileX = box.left + box.width / 2;
+    const tileY = box.top + box.height / 2;
+    const dx = tileX - centerX;
+    const dy = tileY - centerY;
+    let primary = 0;
+    let secondary = 0;
+    switch (key) {
+      case 'ArrowRight':
+        if (dx <= 4) continue;
+        primary = dx;
+        secondary = Math.abs(dy);
+        break;
+      case 'ArrowLeft':
+        if (dx >= -4) continue;
+        primary = -dx;
+        secondary = Math.abs(dy);
+        break;
+      case 'ArrowDown':
+        if (dy <= 4) continue;
+        primary = dy;
+        secondary = Math.abs(dx);
+        break;
+      case 'ArrowUp':
+        if (dy >= -4) continue;
+        primary = -dy;
+        secondary = Math.abs(dx);
+        break;
+    }
+    const score = primary + secondary * 0.6;
+    if (!best || score < best.score) best = { tile, score };
+  }
+
+  if (!best) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  best.tile.focus({ preventScroll: true });
+  return true;
 }
 
 /**
@@ -87,6 +164,9 @@ export const WallCard = memo(function WallCard({
   enter = false,
   enterDelay = 0,
   tagCounts,
+  excludeTag,
+  tabIndex = 0,
+  onFocusIndex,
   summary = false,
   onCloseSummary,
   onOpen,
@@ -184,7 +264,10 @@ export const WallCard = memo(function WallCard({
   }, [summary]);
   const infoMounted = summary || infoLingering;
 
-  const chip = useMemo(() => chipTextOf(item, tagCounts), [item, tagCounts]);
+  const chip = useMemo(() => chipTextOf(item, tagCounts, excludeTag), [item, tagCounts, excludeTag]);
+  const title = cardTitleOf(item);
+  const chipLabel = chip === '—' || chip.includes('×') ? '' : chip.split(' · ')[0];
+  const ariaLabel = [title, ratingLabel(item.rt), chipLabel].filter(Boolean).join('，');
   const summaryTags = useMemo(
     () =>
       item.tags
@@ -217,6 +300,7 @@ export const WallCard = memo(function WallCard({
       }}
       onContextMenu={handleContextMenu}
       onKeyDown={(event) => {
+        if (focusCardNeighbor(event)) return;
         if (event.key !== 'Enter' && event.key !== ' ') return;
         event.preventDefault();
         // 不让方向键/空格冒到画布去触发平移或页面滚动。
@@ -224,9 +308,10 @@ export const WallCard = memo(function WallCard({
         onOpen(item, index);
       }}
       role="button"
-      tabIndex={0}
-      aria-label={item.n}
-      title={item.n}
+      tabIndex={tabIndex}
+      aria-label={ariaLabel}
+      title={title}
+      onFocus={() => onFocusIndex?.(index)}
     >
       {/* 圆角裁切层：卡片本体不裁切，概要遮罩要越过边界铺满最外像素（见样式注释）。 */}
       <div className="tile__media">
@@ -239,7 +324,7 @@ export const WallCard = memo(function WallCard({
             src={spotlight && !spotReady && holdSrc ? holdSrc : sources[tierIndex]}
             srcSet={gridAttrs?.srcSet}
             sizes={gridAttrs?.sizes}
-            alt={item.n}
+            alt={title}
             // 画布本身已经把 DOM 限制在视口附近，再叠加浏览器懒加载会因为 .world 的
             // translate 只触发左上角一小撮，其余卡一直是空的。这里全量即时加载。
             loading="eager"
@@ -260,7 +345,7 @@ export const WallCard = memo(function WallCard({
       </span>
 
       <span className="tile__copy">
-        <strong style={{ fontSize: titleSize }}>{displayTitle(item.n)}</strong>
+        <strong style={{ fontSize: titleSize }}>{title}</strong>
         <small>
           {ratingLabel(item.rt)}
           {item.st > 0 ? ' · ' + '★'.repeat(Math.min(5, Math.round(item.st))) : ''}

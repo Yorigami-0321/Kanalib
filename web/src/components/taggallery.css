@@ -32,6 +32,93 @@
   letter-spacing: 0.02em;
 }
 
+.app .tags__tools {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: clamp(14px, 2vw, 22px) 0 clamp(18px, 2.4vw, 30px);
+  padding: 10px 0;
+  border-bottom: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  backdrop-filter: blur(10px);
+}
+
+.app .tags__search {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.app .tags__search input {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 9px;
+  background: rgba(247, 244, 238, 0.05);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.app .tags__search input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.app .tags__search input::placeholder {
+  color: var(--ink-soft);
+}
+
+.app .tags__filter-count {
+  flex: none;
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 12px;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.app .tags__clear {
+  flex: none;
+  min-height: 36px;
+}
+
+.app .tags__anchors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+}
+
+.app .tags__anchor {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  transition:
+    color 160ms var(--ease),
+    border-color 160ms var(--ease);
+}
+
+.app .tags__anchor:hover {
+  color: var(--ink);
+  border-color: rgba(247, 244, 238, 0.24);
+}
+
+.app .tags__anchor span {
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* 段与段之间给足呼吸，层级靠"标题 + 发丝线 + 计数"这一行建立 */
 .app .tags__group + .tags__group {
   margin-top: clamp(30px, 4vw, 52px);
@@ -47,7 +134,8 @@
 .app .tags__group-title {
   flex: none;
   margin: 0;
-  color: rgba(247, 244, 238, 0.52);
+  color: var(--ink-soft);
+  scroll-margin-top: clamp(96px, 14vh, 150px);
   font-size: 13px;
   font-weight: 600;
   letter-spacing: 0.18em;
@@ -63,7 +151,7 @@
 
 .app .tags__group-count {
   flex: none;
-  color: rgba(247, 244, 238, 0.32);
+  color: var(--ink-soft);
   font-size: 13px;
   letter-spacing: 0.04em;
 }
@@ -234,6 +322,10 @@
 @media (max-width: 900px) {
   .app .tags {
     padding: 14px 12px 64px;
+  }
+
+  .app .tags__tools {
+    padding: 8px 0;
   }
 
   .app .tags__grid {

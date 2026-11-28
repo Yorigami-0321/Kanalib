@@ -86,7 +86,7 @@
 
 .inspector__eyebrow {
   margin: 0 0 6px;
-  color: rgba(247, 244, 238, 0.42);
+  color: var(--ink-soft);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.18em;
@@ -133,7 +133,7 @@
 }
 
 .inspector__meta dt {
-  color: rgba(247, 244, 238, 0.38);
+  color: var(--ink-soft);
   font-size: 11px;
   letter-spacing: 0.04em;
 }
@@ -154,7 +154,7 @@
 
 .inspector__section h3 {
   margin: 0 0 10px;
-  color: rgba(247, 244, 238, 0.42);
+  color: var(--ink-soft);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.18em;
@@ -174,7 +174,7 @@
 }
 
 .inspector__taggroup-label {
-  color: rgba(247, 244, 238, 0.4);
+  color: var(--ink-soft);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.14em;
@@ -268,7 +268,7 @@
 
 .inspector__hint {
   margin: 0;
-  color: rgba(247, 244, 238, 0.42);
+  color: var(--ink-soft);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -439,6 +439,23 @@
   .inspector > .inspector__actions {
     gap: 6px;
     padding: 10px 16px 12px;
+  }
+
+  .inspector__close {
+    width: 36px;
+    height: 36px;
+  }
+
+  .inspector__chip,
+  .inspector__toggle {
+    min-height: 36px;
+    padding: 8px 10px;
+  }
+
+  .inspector__link--button {
+    display: inline-flex;
+    min-height: 36px;
+    align-items: center;
   }
 
   .inspector__head {

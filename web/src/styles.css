@@ -118,6 +118,30 @@ a {
   outline-offset: 2px;
 }
 
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 100;
+  padding: 8px 12px;
+  border-radius: 8px;
+  color: var(--bg);
+  background: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  transform: translateY(-160%);
+  transition: transform 160ms var(--ease);
+}
+
+.skip-link:focus-visible {
+  outline-color: var(--ink);
+  transform: translateY(0);
+}
+
+.stage:focus {
+  outline: none;
+}
+
 .app {
   position: relative;
   z-index: 3;
@@ -368,6 +392,10 @@ a {
 
 /* ===== 浮层面板 ===== */
 
+.panel__scrim {
+  display: none;
+}
+
 .panel {
   position: fixed;
   top: 14px;
@@ -406,6 +434,25 @@ a {
   font-size: 11px;
 }
 
+.panel__hint--count {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.panel__syntax {
+  margin-top: 10px;
+  color: var(--ink-soft);
+  font-size: 11px;
+}
+
+.panel__syntax summary {
+  cursor: pointer;
+}
+
+.panel__syntax p {
+  margin: 6px 0 0;
+}
+
 .panel__keys {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -424,7 +471,7 @@ a {
 
 .panel__keys dd {
   margin: 0;
-  color: rgba(247, 244, 238, 0.42);
+  color: var(--ink-soft);
 }
 
 .panel__actions {
@@ -454,7 +501,7 @@ a {
 }
 
 .field input::placeholder {
-  color: rgba(247, 244, 238, 0.3);
+  color: var(--ink-soft);
 }
 
 .field svg {
@@ -943,6 +990,10 @@ a {
   animation: hint-out 700ms var(--ease) 2.6s forwards;
 }
 
+.canvas__hint--mobile {
+  display: none;
+}
+
 @keyframes hint-out {
   to {
     opacity: 0;
@@ -1271,7 +1322,7 @@ a {
 
 .wallhead__count {
   flex: none;
-  color: rgba(247, 244, 238, 0.42);
+  color: var(--ink-soft);
   font-size: 13px;
   letter-spacing: 0.04em;
   white-space: nowrap;
@@ -1361,7 +1412,7 @@ a {
 
 .tags__group-title {
   margin: 0 0 10px;
-  color: rgba(247, 244, 238, 0.4);
+  color: var(--ink-soft);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.14em;
@@ -1532,11 +1583,22 @@ a {
 }
 
 @media (max-width: 760px) {
+  .panel__scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 44;
+    display: block;
+    background: rgba(0, 0, 0, 0.56);
+  }
+
   .panel {
-    top: 8px;
-    left: calc(var(--seam-w) + 8px);
-    width: min(300px, calc(100vw - var(--seam-w) - 16px));
-    max-height: calc(100vh - 16px);
+    top: auto;
+    right: 8px;
+    bottom: calc(var(--seam-h) + 8px);
+    left: 8px;
+    width: auto;
+    max-height: min(62dvh, 560px);
+    border-radius: 14px;
   }
 
   .wallhead {
@@ -1544,9 +1606,21 @@ a {
     max-width: calc(100vw - var(--seam-w) - 24px);
   }
 
-  /* D4：390 下提示条贴右缘会裁字、压卡片，窄屏干脆不出现。 */
+  /* 窄屏改用触屏文案，提示仍只短暂出现。 */
   .canvas__hint {
+    right: 16px;
+    bottom: calc(var(--seam-h) + 12px);
+    left: 16px;
+    max-width: none;
+    text-align: center;
+  }
+
+  .canvas__hint--desktop {
     display: none;
+  }
+
+  .canvas__hint--mobile {
+    display: inline;
   }
 
   .canvas__error {
@@ -1631,7 +1705,9 @@ a {
     width: auto;
     flex: none;
     gap: 3px;
-    padding: 5px 8px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 6px;
   }
 
   /* 详情页底栏只保留详情操作，避免 15 个图标横向溢出。 */
@@ -1696,11 +1772,17 @@ a {
   }
 }
 
-/* 手机竖屏的卡片只有 150–180px 宽，角标会被截成「240×…」这种无信息量的碎片；
-   尺寸/标签都进检查器，画面只留标题。标题压到一行，文字不抢图片主体（P1-3）。 */
+/* 手机竖屏的卡片只有 150–180px 宽：角标保留一行有效标签，标题压到一行。 */
 @media (max-width: 560px) {
+  .seam.rail {
+    column-gap: 4px;
+    padding-right: 6px;
+    padding-left: 6px;
+  }
+
   .tile__chip {
-    display: none;
+    display: block;
+    max-width: calc(100% - 18px);
   }
 
   .tile__copy {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { detailSharpSources, originalUrl, tierUrl } from '../lib/assetUrl';
 import { expanding, expandRevealDelay } from '../lib/expand';
+import { displayTitle } from '../lib/format';
 import type { TierPaths, WallItem } from '../source/types';
 import './detail.css';
 
@@ -607,9 +608,11 @@ export function Detail({
       }
       ref={shellRef}
       tabIndex={-1}
-      role="dialog"
-      aria-label={`图片详情：${item.n}`}
+      aria-labelledby="detail-title"
     >
+      <h1 className="sr-only" id="detail-title">
+        图片详情：{displayTitle(item.n)}
+      </h1>
       {/* 环境层：同一张图的低分辨率副本，模糊 + 缓漂移，给 contain 留下的黑边一点空气。 */}
       <div
         className="view__ambient"

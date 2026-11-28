@@ -88,6 +88,8 @@ export interface WallViewProps {
   worldSeed?: number;
   /** 标签 → 张数，透传给卡片角标。 */
   tagCounts?: ReadonlyMap<string, number>;
+  /** 当前标签墙的标签；卡面不再重复它。 */
+  activeTag?: string | null;
   /** 筛选/二级墙为空时的标题；不传用通用文案。 */
   emptyText?: string;
   /** 空态第二行提示；不传用「换个标签或清掉筛选再看」。 */
@@ -181,6 +183,7 @@ export function WallView({
   selecting = false,
   worldSeed = 1,
   tagCounts,
+  activeTag,
   emptyText,
   emptyHint,
   emptyAction,
@@ -1387,6 +1390,14 @@ export function WallView({
     return sorted;
   }, [cellTiles, infinite, layout.tiles, origin.x, origin.y, slice.start, slice.end]);
 
+  const rovingKey = useMemo(() => {
+    if (visible.length === 0) return null;
+    const targetIndex = activeIndex ?? spotlightResolvedIndex;
+    const match =
+      targetIndex != null ? visible.find((tile) => tile.index === targetIndex) : null;
+    return tileRenderKey(match ?? visible[0]);
+  }, [visible, activeIndex, spotlightResolvedIndex]);
+
   // 重排后的英雄卡不强制居中；只在它被导航缝遮住时补最小平移。
   const spotlightKey =
     spotlightId && spotlightHeroRect
@@ -1506,7 +1517,7 @@ export function WallView({
       ref={viewportRef}
       tabIndex={0}
       role="region"
-      aria-label="图片画布：Tab 选卡片、Enter 打开、方向键平移、+/- 缩放、Home 回起点、触屏长按看概要"
+      aria-label="图片画布：Tab 进入卡片、卡片内方向键切换、Enter 打开；画布方向键平移，+/- 缩放，Home 回起点，触屏长按看概要"
       onKeyDown={onCanvasKeyDown}
       onFocus={onTileFocus}
       onPointerDown={onPointerDown}
@@ -1581,6 +1592,9 @@ export function WallView({
               enter={enter.on}
               enterDelay={enterDelayOf(tile.rect)}
               tagCounts={tagCounts}
+              excludeTag={activeTag ?? undefined}
+              tabIndex={tileRenderKey(tile) === rovingKey ? 0 : -1}
+              onFocusIndex={setActiveIndex}
               onOpen={handleCardOpen}
               onSummary={handleCardSummary}
               summary={tile.item.id === summaryId}
@@ -1592,7 +1606,14 @@ export function WallView({
 
       {/* 硬规则 1：首页不出现脚手架文案。计数只留在边栏底部（.seam__count）；
           加载态只有一条 1px 进度线，错误时给一句提示 + 重试入口。 */}
-      <div className="canvas__hint">拖拽平移 · 滚轮滚动 · Ctrl+滚轮缩放 · 右键看概要</div>
+      <div className="canvas__hint">
+        <span className="canvas__hint--desktop">
+          单击聚焦 · 双击打开 · 拖拽平移 · Ctrl+滚轮缩放 · 右键看概要
+        </span>
+        <span className="canvas__hint--mobile">
+          轻点聚焦 · 双击打开 · 长按概要 · 双指缩放
+        </span>
+      </div>
 
       <div className="canvas__progress" data-active={phase === 'loading' ? 'true' : undefined} aria-hidden="true" />
 

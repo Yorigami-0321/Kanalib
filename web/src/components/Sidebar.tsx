@@ -304,6 +304,8 @@ export function Sidebar({
   const panelRef = useRef<HTMLDivElement | null>(null);
   /** 打开面板的按钮：关闭后把焦点还回去（P2-2）。 */
   const panelTriggerRef = useRef<HTMLElement | null>(null);
+  /** 路由切换关闭面板时不把焦点还给旧页面的触发按钮。 */
+  const suppressPanelFocusRef = useRef(false);
 
   // 检查器退出动画：prop 变 null 后保留最后一份内容 200ms 播离场，
   // 而不是直接卸载（动画衔接，反馈问题 6）。
@@ -346,7 +348,10 @@ export function Sidebar({
   }, [panel]);
 
   useEffect(() => {
-    setPanel(null);
+    setPanel((current) => {
+      if (current) suppressPanelFocusRef.current = true;
+      return null;
+    });
   }, [view]);
 
   useEffect(() => {
@@ -371,6 +376,22 @@ export function Sidebar({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const commandK = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k';
+      const slash = event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey;
+      if (!commandK && !slash) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      event.preventDefault();
+      panelTriggerRef.current = null;
+      setPanel('search');
+      onSearchIntent?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onSearchIntent]);
+
   // P2-2：role="dialog" 要配焦点管理——打开时把焦点送进面板（搜索框自己 autoFocus），
   // 关闭/切换后还给触发按钮，而不是只挂一个 aria-expanded 就完事。
   useEffect(() => {
@@ -385,7 +406,9 @@ export function Sidebar({
     return () => {
       const trigger = panelTriggerRef.current;
       panelTriggerRef.current = null;
-      trigger?.focus();
+      const shouldRestore = !suppressPanelFocusRef.current;
+      suppressPanelFocusRef.current = false;
+      if (shouldRestore) trigger?.focus();
     };
   }, [panel]);
 
@@ -511,7 +534,8 @@ export function Sidebar({
             aria-expanded={panel === 'search'}
             aria-controls={panel === 'search' ? 'seam-panel' : undefined}
             onClick={(event) => openPanel('search', event.currentTarget)}
-            title="搜索"
+            aria-keyshortcuts="Control+K"
+            title="搜索（/ 或 Ctrl+K）"
           >
             {ICON_SEARCH}
             <span className="seam__label">搜索</span>
@@ -637,6 +661,14 @@ export function Sidebar({
 
       {panel ? (
         <div
+          className="panel__scrim"
+          onClick={() => setPanel(null)}
+          aria-hidden="true"
+        />
+      ) : null}
+
+      {panel ? (
+        <div
           className="panel"
           id="seam-panel"
           ref={panelRef}
@@ -658,20 +690,28 @@ export function Sidebar({
                   onChange={(event) => onFilters({ ...filters, query: event.target.value })}
                 />
               </label>
-              <p className="panel__hint">
+              <p className="panel__hint panel__hint--count" aria-live="polite">
                 {filters.query.trim()
-                  ? searchPhase === 'ready'
-                    ? '名称 / 标签 / 分组 / 分级均参与；空格 AND，-词 排除，tag: 限定'
-                    : searchPhase === 'loading'
-                      ? '先按文件名过滤，搜索索引加载中…'
-                      : searchPhase === 'unavailable'
-                        ? '已按文件名过滤（搜索索引不可用）'
-                        : '已按文件名过滤'
-                  : '空格分隔多个词，-词 排除，tag:标签 限定'}
+                  ? `找到 ${formatCount(shown)} 张`
+                  : `全部 ${formatCount(total)} 张`}
               </p>
+              <p className="panel__hint">
+                {searchPhase === 'loading'
+                  ? '搜索索引加载中，先按文件名过滤…'
+                  : searchPhase === 'unavailable'
+                    ? '搜索索引不可用，当前按文件名过滤。'
+                    : '名称、标签、分组、分级均参与。'}
+              </p>
+              <details className="panel__syntax">
+                <summary>高级语法</summary>
+                <p>空格分隔多个词，-词 排除，tag:标签 限定。</p>
+              </details>
               <div className="panel__actions">
                 <button type="button" className="ghost" onClick={() => onFilters({ ...filters, query: '' })}>
                   清空
+                </button>
+                <button type="button" className="ghost" onClick={() => setPanel(null)}>
+                  查看结果
                 </button>
               </div>
             </>
@@ -693,7 +733,10 @@ export function Sidebar({
                     key={mode}
                     type="button"
                     className={'list__row' + (sort === mode ? ' is-on' : '')}
-                    onClick={() => onSort(mode)}
+                    onClick={() => {
+                      onSort(mode);
+                      setPanel(null);
+                    }}
                   >
                     <span className="mark" />
                     <span className="list__text">{label}</span>
@@ -735,7 +778,15 @@ export function Sidebar({
                 <dd>回到起点 · 缩放</dd>
               </dl>
               <div className="panel__actions">
-                <button type="button" className="ghost" onClick={() => onFilters({ ...EMPTY_FILTERS })}>
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => {
+                    onFilters({ ...EMPTY_FILTERS });
+                    onSort('random');
+                    setPanel(null);
+                  }}
+                >
                   清除全部筛选
                 </button>
               </div>

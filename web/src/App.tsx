@@ -1338,6 +1338,13 @@ export function App() {
         (mono ? ' is-mono' : '')
       }
     >
+      <button
+        type="button"
+        className="skip-link"
+        onClick={() => document.getElementById('wall-main')?.focus()}
+      >
+        跳到图片墙
+      </button>
       <Sidebar
         view={railView}
         onHome={handleHome}
@@ -1365,7 +1372,7 @@ export function App() {
         onToggleMono={() => setMono((value) => !value)}
       />
 
-      <main className="stage">
+      <main className="stage" id="wall-main" tabIndex={-1}>
         {detailId ? (
           detailItem ? (
             <Detail
@@ -1467,6 +1474,7 @@ export function App() {
           />
         ) : (
           <>
+            {!wallHead ? <h1 className="sr-only">图片墙</h1> : null}
             {wallHead ? (
               <header className="wallhead">
                 <h1 className="wallhead__title">{wallHead.title}</h1>
@@ -1505,6 +1513,7 @@ export function App() {
               worldSeed={orderSeed}
               stableAppend={route.view === 'wall' && sort === 'random' && !queryActive}
               tagCounts={tagCounts}
+              activeTag={route.view === 'tag' ? route.tag : null}
               emptyText={emptyText}
               emptyHint={emptyHint}
               emptyAction={emptyAction}
