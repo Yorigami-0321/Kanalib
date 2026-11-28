@@ -1552,8 +1552,8 @@ export function WallView({
         <div className="wall__note">
           {phase === 'error' ? (
             <>
-              <strong>数据源没加载成功</strong>
-              检查一下 web/public/data 是否已导出、服务是否在站点根下运行。
+              <strong>图片库暂时无法加载</strong>
+              请稍后重试；如果持续失败，请联系站点维护者。
               <button type="button" onClick={onRetry}>
                 重试
               </button>
@@ -1567,7 +1567,7 @@ export function WallView({
           ) : (
             <>
               <strong>还没有图片</strong>
-              先在工作台里跑一次发布导出。
+              图片库暂时是空的，稍后再来看看。
             </>
           )}
         </div>

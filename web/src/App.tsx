@@ -182,6 +182,7 @@ export function App() {
     () => typeof window === 'undefined' || window.innerWidth > 900,
   );
   const [playing, setPlaying] = useState(false);
+  const [immersive, setImmersive] = useState(false);
   const [mono, setMono] = useState(() => parseUiParams(window.location.hash).mono);
   const [matte, setMatte] = useState(() => parseUiParams(window.location.hash).matte);
   /** 搜索索引：首屏不拉；第一次需要搜索时才取，404/未就绪静默退回文件名搜索。 */
@@ -902,6 +903,7 @@ export function App() {
     if (wasList && !isList && route.view === 'detail') {
       setDetailInfoHidden(false);
       setDetailSheetOpen(typeof window === 'undefined' || window.innerWidth > 900);
+      setImmersive(false);
     }
     if (wasList && !isList) {
       scrollMemo.current = window.scrollY;
@@ -1029,6 +1031,7 @@ export function App() {
       setSummaryId(null);
       setDetailInfoHidden(false);
       setDetailSheetOpen(typeof window === 'undefined' || window.innerWidth > 900);
+      setImmersive(false);
       returnFocusId.current = item.id;
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       if (origin && !reduced) {
@@ -1093,12 +1096,17 @@ export function App() {
     if (route.view !== 'detail' && playing) setPlaying(false);
   }, [playing, route.view]);
 
+  useEffect(() => {
+    if (route.view !== 'detail' && immersive) setImmersive(false);
+  }, [immersive, route.view]);
+
   const handleTogglePlay = useCallback(() => {
     if (!detailItem) return;
     setPlaying((value) => !value);
   }, [detailItem]);
 
   const handleToggleMatte = useCallback(() => setMatte((value) => !value), []);
+  const handleToggleImmersive = useCallback(() => setImmersive((value) => !value), []);
 
   const handleSpotlight = useCallback(
     (
@@ -1217,8 +1225,10 @@ export function App() {
             hasNext: detailIndex + 1 < detailBrowseItems.length,
             playing,
             matte,
+            immersive,
             onTogglePlay: handleTogglePlay,
             onToggleMatte: handleToggleMatte,
+            onToggleImmersive: handleToggleImmersive,
             onBack: handleBack,
             onPrev: () => {
               const prev = detailBrowseItems[detailIndex - 1];
@@ -1238,7 +1248,9 @@ export function App() {
       handleBack,
       handleDetail,
       handleToggleMatte,
+      handleToggleImmersive,
       handleTogglePlay,
+      immersive,
       matte,
       playing,
     ],
@@ -1276,7 +1288,7 @@ export function App() {
   const emptyHint = queryActive
     ? '清空搜索或换个关键词。'
     : route.view === 'fav'
-      ? '在工作台里收藏图片后再发布。'
+      ? '这个收藏夹还没有公开图片。'
       : route.view === 'rating'
         ? '换个分级或回首页看看。'
         : route.view === 'group'
@@ -1335,6 +1347,7 @@ export function App() {
         'app' +
         (inspectorOpen ? ' has-inspector' : '') +
         (detailId ? ' is-detail' : '') +
+        (immersive ? ' is-immersive' : '') +
         (mono ? ' is-mono' : '')
       }
     >
@@ -1384,11 +1397,13 @@ export function App() {
               originalProxy={wall.capabilities?.original_proxy === true}
               playing={playing}
               matte={matte}
+              immersive={immersive}
               onBack={handleBack}
               onOpenDetail={handleDetail}
               onToggleInfo={handleToggleInfo}
               onTogglePlay={handleTogglePlay}
               onToggleMatte={handleToggleMatte}
+              onToggleImmersive={handleToggleImmersive}
             />
           ) : detailMissing ? (
             <div className="stage__missing">
@@ -1535,8 +1550,8 @@ export function App() {
         )}
 
         {wall.error ? (
-          <p className="app__error">
-            数据源错误：{wall.error}（数据根 {source.dataRoot}）
+          <p className="app__error" title={wall.error}>
+            图片库暂时无法加载，请稍后重试。
           </p>
         ) : null}
       </main>

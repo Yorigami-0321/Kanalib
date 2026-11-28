@@ -93,11 +93,14 @@ export interface DetailProps {
   playing: boolean;
   /** 留白视图：图片收进画框，环境层压暗；收起信息时底部出现极简图注。 */
   matte: boolean;
+  /** 沉浸模式：隐藏导航、检查器和图注，只留画面与退出提示。 */
+  immersive: boolean;
   onBack: () => void;
   onOpenDetail: (id: string) => void;
   onToggleInfo: () => void;
   onTogglePlay: () => void;
   onToggleMatte: () => void;
+  onToggleImmersive: () => void;
 }
 
 interface PaneProps {
@@ -439,11 +442,13 @@ export function Detail({
   originalProxy = false,
   playing,
   matte,
+  immersive,
   onBack,
   onOpenDetail,
   onToggleInfo,
   onTogglePlay,
   onToggleMatte,
+  onToggleImmersive,
 }: DetailProps) {
   // 屏幕正中正在展示的那张：滑动动画结束后才提交，连按时以上一次的目标为基准。
   const [center, setCenter] = useState<WallItem>(() => items.find((e) => e.id === item.id) ?? item);
@@ -491,7 +496,7 @@ export function Detail({
     setSlide(null);
   }, []);
 
-  // ←/→/Esc/I。滑动进行中不接新指令。
+  // ←/→/Esc/I/H。滑动进行中不接新指令。
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -499,7 +504,14 @@ export function Detail({
       if (target instanceof Element && target.closest('input, textarea, select')) return;
       if (event.key === 'Escape') {
         event.preventDefault();
-        onBack();
+        // 沉浸模式下 Esc 先退回带 UI 的详情，再按一次才回列表。
+        if (immersive) onToggleImmersive();
+        else onBack();
+        return;
+      }
+      if (event.key === 'h' || event.key === 'H') {
+        event.preventDefault();
+        onToggleImmersive();
         return;
       }
       if (event.key === 'i' || event.key === 'I') {
@@ -535,7 +547,16 @@ export function Detail({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [items, onBack, onOpenDetail, onToggleInfo, onToggleMatte, onTogglePlay]);
+  }, [
+    immersive,
+    items,
+    onBack,
+    onOpenDetail,
+    onToggleImmersive,
+    onToggleInfo,
+    onToggleMatte,
+    onTogglePlay,
+  ]);
 
   // 双击展开的窗口期内先把真实内容蒙住，等克隆图飞到位再露出。
   const [veiled, setVeiled] = useState(() => expanding());
@@ -645,6 +666,16 @@ export function Detail({
           <span className="view__caption-name">{item.n}</span>
           <span>{Math.round(item.w)} × {Math.round(item.h)}</span>
         </div>
+      ) : null}
+      {immersive ? (
+        <button
+          type="button"
+          className="view__immersive-exit"
+          onClick={onToggleImmersive}
+          title="按 H 或 Esc 退出沉浸模式"
+        >
+          沉浸模式 · 退出
+        </button>
       ) : null}
     </article>
   );

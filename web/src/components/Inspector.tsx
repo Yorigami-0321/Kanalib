@@ -18,6 +18,7 @@ import './inspector.css';
 const COLLAPSED_TAGS = 18;
 const COLLAPSED_PER_GROUP = 6;
 const TAGS_EXPANDED_KEY = 'kanalib.inspector.tags-expanded';
+const PRIMARY_TAG_CATEGORIES = new Set(['general', 'character', 'copyright', 'artist', 'manual']);
 
 export interface InspectorProps {
   item: WallItem;
@@ -96,20 +97,24 @@ export function Inspector({
 
   // 分级已经在元信息行展示，`rating:g` chip 不再重复；其余分组按类别展示。
   const groups = groupTags(item).filter((group) => group.category !== 'rating');
+  const primaryGroups = groups.filter((group) => PRIMARY_TAG_CATEGORIES.has(group.category));
+  const moreGroups = groups.filter((group) => !PRIMARY_TAG_CATEGORIES.has(group.category));
   // 先 pHash，没有 ≤12 的邻居时回退同标签/同分组；null 时整块不渲染。
   const related = useMemo(() => relatedOf(item, items), [item, items]);
   const relatedLabel = !related
     ? ''
     : related.kind === 'tag'
-      ? '同标签'
+      ? '相关作品'
       : related.kind === 'group'
         ? '同分组'
         : '相似';
   const original = originalUrl(paths, item, apiMode, originalProxy);
   const totalTags = groups.reduce((sum, group) => sum + group.tags.length, 0);
+  const primaryTotal = primaryGroups.reduce((sum, group) => sum + group.tags.length, 0);
+  const moreTotal = moreGroups.reduce((sum, group) => sum + group.tags.length, 0);
 
   let remaining = COLLAPSED_TAGS;
-  const collapsedGroups = groups
+  const collapsedGroups = primaryGroups
     .map((group) => {
       const take = Math.min(COLLAPSED_PER_GROUP, remaining, group.tags.length);
       remaining -= take;
@@ -120,7 +125,9 @@ export function Inspector({
       };
     })
     .filter((group) => group.tags.length > 0);
-  const visibleGroups: (typeof groups[number] & { hidden?: number })[] = expanded ? groups : collapsedGroups;
+  const visibleGroups: (typeof primaryGroups[number] & { hidden?: number })[] = expanded
+    ? primaryGroups
+    : collapsedGroups;
 
   return (
     <aside
@@ -197,15 +204,42 @@ export function Inspector({
                   </div>
                 </div>
               ))}
-              {totalTags > COLLAPSED_TAGS ? (
+              {primaryTotal > COLLAPSED_TAGS ? (
                 <button type="button" className="inspector__toggle" onClick={() => setExpanded((value) => !value)}>
-                  {expanded ? '收起标签' : `全部 ${totalTags} 个标签`}
+                  {expanded ? '收起标签' : `全部 ${primaryTotal} 个标签`}
                 </button>
               ) : null}
             </div>
-          ) : (
+          ) : moreGroups.length === 0 ? (
             <p className="inspector__hint">这张图还没有标签。</p>
-          )}
+          ) : null}
+          {moreGroups.length > 0 ? (
+            <details className="inspector__more">
+              <summary>
+                更多标签 <span>{moreTotal} 个</span>
+              </summary>
+              <div className="inspector__tags">
+                {moreGroups.map((group) => (
+                  <div className="inspector__taggroup" key={group.category}>
+                    <span className="inspector__taggroup-label">{group.label}</span>
+                    <div className="inspector__chips">
+                      {group.tags.map((tag) => (
+                        <button
+                          key={tag.name + '|' + group.category}
+                          type="button"
+                          className="inspector__chip"
+                          title={categoryLabel(group.category)}
+                          onClick={() => onTagClick(tag.name)}
+                        >
+                          {displayTag(tag.name)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </details>
+          ) : null}
         </section>
 
         {related ? (

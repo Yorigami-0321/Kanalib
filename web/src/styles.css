@@ -160,6 +160,113 @@ a {
   }
 }
 
+/* 沉浸模式（H）：导航、检查器、图注全部退场，画面自己占满视口。
+   保留一个低对比的退出按钮，鼠标、触屏和键盘都能回来。 */
+.app.is-immersive {
+  --inspector-w: 0px;
+}
+
+.app.is-detail .seam.rail {
+  transition:
+    background-color 240ms var(--ease),
+    opacity 220ms var(--ease),
+    transform 220ms var(--ease),
+    visibility 0s linear 0s;
+}
+
+.app.is-immersive .seam.rail {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(-100%);
+  transition:
+    background-color 240ms var(--ease),
+    opacity 180ms var(--ease),
+    transform 220ms var(--ease),
+    visibility 0s linear 220ms;
+}
+
+.app.is-immersive .view.view--detail .view__stage {
+  left: 0;
+}
+
+.app.is-detail .inspector {
+  transition:
+    opacity 200ms var(--ease),
+    transform 220ms var(--ease),
+    visibility 0s linear 0s;
+}
+
+.app.is-immersive .inspector {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(calc(-100% - var(--seam-w)));
+  transition:
+    opacity 180ms var(--ease),
+    transform 220ms var(--ease),
+    visibility 0s linear 220ms;
+}
+
+.app.is-immersive .view__caption {
+  display: none;
+}
+
+.view__immersive-exit {
+  position: fixed;
+  bottom: 22px;
+  left: 50%;
+  z-index: 45;
+  padding: 8px 16px;
+  transform: translateX(-50%);
+  border: 1px solid rgba(247, 244, 238, 0.14);
+  border-radius: 999px;
+  background: rgba(8, 8, 10, 0.55);
+  color: rgba(247, 244, 238, 0.62);
+  font: inherit;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  opacity: 0.72;
+  animation: immersive-exit-in 600ms var(--ease);
+  transition:
+    opacity 180ms var(--ease),
+    color 180ms var(--ease),
+    border-color 180ms var(--ease);
+}
+
+.view__immersive-exit:hover,
+.view__immersive-exit:focus-visible {
+  color: var(--ink);
+  border-color: rgba(247, 244, 238, 0.32);
+  opacity: 1;
+}
+
+@keyframes immersive-exit-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+}
+
+@media (max-width: 900px) {
+  .app.is-immersive .seam.rail {
+    transform: translateY(100%);
+  }
+
+  .app.is-immersive .inspector {
+    transform: translateY(100%);
+  }
+
+  .app.is-immersive .view {
+    bottom: 0;
+  }
+
+  .view__immersive-exit {
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 .stage {
   position: relative;
   z-index: 3;
@@ -451,6 +558,52 @@ a {
 
 .panel__syntax p {
   margin: 6px 0 0;
+}
+
+.panel__recent {
+  margin-top: 12px;
+}
+
+.panel__recent-title {
+  margin: 0 0 6px;
+}
+
+.panel__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.panel__chip {
+  max-width: 100%;
+  min-height: 28px;
+  padding: 5px 10px;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: rgba(247, 244, 238, 0.04);
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 160ms var(--ease),
+    border-color 160ms var(--ease),
+    color 160ms var(--ease);
+}
+
+.panel__chip:hover,
+.panel__chip:focus-visible {
+  border-color: rgba(247, 244, 238, 0.26);
+  background: rgba(247, 244, 238, 0.08);
+  color: var(--ink);
+}
+
+.panel__chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .panel__keys {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { formatCount } from '../lib/format';
 import './sidebar.css';
 import { Inspector, type InspectorProps } from './Inspector';
@@ -10,6 +10,26 @@ export type SortMode = 'random' | 'time' | 'name' | 'stars';
 
 type PanelId = 'search' | 'sort' | 'about';
 const RAIL_COLLAPSED_KEY = 'kanalib.rail.collapsed';
+const RECENT_SEARCH_KEY = 'kanalib.search.recent';
+const RECENT_SEARCH_LIMIT = 4;
+const SORT_MODES: readonly [SortMode, string][] = [
+  ['random', '随机（每次打开重排）'],
+  ['time', '发布时间（新→旧）'],
+  ['name', '文件名'],
+  ['stars', '星级（高→低）'],
+];
+
+function readRecentSearches(): string[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(RECENT_SEARCH_KEY) ?? '[]');
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+      .slice(0, RECENT_SEARCH_LIMIT);
+  } catch {
+    return [];
+  }
+}
 const ICON_WORKS = (
   <Icon>
     <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" />
@@ -224,11 +244,13 @@ export interface DetailOps {
   hasNext: boolean;
   playing: boolean;
   matte: boolean;
+  immersive: boolean;
   onBack: () => void;
   onPrev: () => void;
   onNext: () => void;
   onTogglePlay: () => void;
   onToggleMatte: () => void;
+  onToggleImmersive: () => void;
 }
 
 export interface SidebarProps {
@@ -301,6 +323,23 @@ export function Sidebar({
       return false;
     }
   });
+  const [recentSearches, setRecentSearches] = useState<string[]>(readRecentSearches);
+  const rememberSearch = useCallback((query: string) => {
+    const value = query.trim();
+    if (!value) return;
+    setRecentSearches((prev) => {
+      const next = [value, ...prev.filter((entry) => entry !== value)].slice(
+        0,
+        RECENT_SEARCH_LIMIT,
+      );
+      try {
+        localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(next));
+      } catch {
+        /* localStorage 不可用时只在本次会话保留 */
+      }
+      return next;
+    });
+  }, []);
   const panelRef = useRef<HTMLDivElement | null>(null);
   /** 打开面板的按钮：关闭后把焦点还回去（P2-2）。 */
   const panelTriggerRef = useRef<HTMLElement | null>(null);
@@ -327,6 +366,7 @@ export function Sidebar({
     return () => window.clearTimeout(timer);
   }, [inspectorPresent]);
   const inspectorShown = inspector ?? (inspectorLeaving ? lastInspector.current : null);
+  const sortLabel = SORT_MODES.find(([mode]) => mode === sort)?.[1] ?? SORT_MODES[0][1];
 
   useEffect(() => {
     if (!panel) return;
@@ -547,7 +587,7 @@ export function Sidebar({
             aria-expanded={panel === 'sort'}
             aria-controls={panel === 'sort' ? 'seam-panel' : undefined}
             onClick={(event) => openPanel('sort', event.currentTarget)}
-            title="排序"
+            title={'排序（当前：' + sortLabel + '）'}
           >
             {ICON_SORT}
             <span className="seam__label">排序</span>
@@ -624,6 +664,15 @@ export function Sidebar({
             >
               {ICON_MATTE}
             </button>
+            <button
+              type="button"
+              className={'seam__tab seam__tab--icon' + (detail.immersive ? ' is-on' : '')}
+              onClick={detail.onToggleImmersive}
+              title={detail.immersive ? '退出沉浸模式（H / Esc）' : '沉浸模式（H）'}
+              aria-pressed={detail.immersive}
+            >
+              {ICON_FIT}
+            </button>
             <span className="seam__count">
               {String(detail.index + 1).padStart(2, '0')} / {formatCount(detail.total)}
             </span>
@@ -688,6 +737,12 @@ export function Sidebar({
                   autoFocus
                   onFocus={onSearchIntent}
                   onChange={(event) => onFilters({ ...filters, query: event.target.value })}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter') return;
+                    event.preventDefault();
+                    rememberSearch(filters.query);
+                    setPanel(null);
+                  }}
                 />
               </label>
               <p className="panel__hint panel__hint--count" aria-live="polite">
@@ -706,11 +761,38 @@ export function Sidebar({
                 <summary>高级语法</summary>
                 <p>空格分隔多个词，-词 排除，tag:标签 限定。</p>
               </details>
+              {!filters.query.trim() && recentSearches.length > 0 ? (
+                <div className="panel__recent">
+                  <p className="panel__hint panel__recent-title">最近搜索</p>
+                  <div className="panel__chips">
+                    {recentSearches.map((entry) => (
+                      <button
+                        key={entry}
+                        type="button"
+                        className="panel__chip"
+                        onClick={() => {
+                          onFilters({ ...filters, query: entry });
+                          rememberSearch(entry);
+                        }}
+                      >
+                        {entry}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
               <div className="panel__actions">
                 <button type="button" className="ghost" onClick={() => onFilters({ ...filters, query: '' })}>
                   清空
                 </button>
-                <button type="button" className="ghost" onClick={() => setPanel(null)}>
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => {
+                    rememberSearch(filters.query);
+                    setPanel(null);
+                  }}
+                >
                   查看结果
                 </button>
               </div>
@@ -720,15 +802,11 @@ export function Sidebar({
           {panel === 'sort' ? (
             <>
               <p className="panel__title">排序</p>
+              <p className="panel__hint" style={{ marginTop: 0 }}>
+                当前：{sortLabel}
+              </p>
               <div className="list">
-                {(
-                  [
-                    ['random', '随机（每次打开重排）'],
-                    ['time', '发布时间（新→旧）'],
-                    ['name', '文件名'],
-                    ['stars', '星级（高→低）'],
-                  ] as [SortMode, string][]
-                ).map(([mode, label]) => (
+                {SORT_MODES.map(([mode, label]) => (
                   <button
                     key={mode}
                     type="button"
