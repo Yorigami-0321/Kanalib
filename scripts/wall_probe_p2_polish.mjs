@@ -236,10 +236,31 @@ async function main() {
         moreChips: more ? more.querySelectorAll('.inspector__chip').length : 0,
         moreVisible: more ? more.getClientRects().length > 0 : false,
         primaryChips: chips.filter((chip) => !chip.closest('.inspector__more')).length,
+        toggleLabel: document.querySelector('.inspector__toggle')?.textContent?.trim() ?? null,
         related: related?.textContent?.trim() ?? null,
         hasStyleMetaGroup: labels.some((label) => styleWords.includes(label)),
       };
     })()`);
+
+    // 详情页的搜索面板：Esc 只关面板，不应顺手退出详情。
+    await evaluate(`document.getElementById('seam-panel-trigger-search')?.click()`);
+    await sleep(300);
+    report.checks.panelEscape = {
+      opened: await evaluate(`Boolean(document.querySelector('#seam-panel'))`),
+    };
+    await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true,
+    }))`);
+    await sleep(300);
+    Object.assign(
+      report.checks.panelEscape,
+      await evaluate(`(() => ({
+        panelOpen: Boolean(document.querySelector('#seam-panel')),
+        inDetail: Boolean(document.querySelector('article.view--detail')),
+      }))()`),
+    );
 
     // ---- 桌面沉浸模式 ----
     report.checks.desktopStart = await evaluate(`(() => {
@@ -270,6 +291,7 @@ async function main() {
         inspectorVisibility: inspector ? getComputedStyle(inspector).visibility : null,
         exitExists: Boolean(exit),
         exitText: exit?.textContent?.trim() ?? null,
+        activeClass: document.activeElement?.className ?? null,
       };
     })()`);
 
@@ -285,6 +307,7 @@ async function main() {
         inDetail: Boolean(document.querySelector('article.view--detail')),
         left: rect ? Math.round(rect.left) : null,
         inspectorVisibility: inspector ? getComputedStyle(inspector).visibility : null,
+        activeClass: document.activeElement?.className ?? null,
       };
     })()`);
 
@@ -335,6 +358,19 @@ async function main() {
     })()`);
     await sleep(300);
     await evaluate(`(() => {
+      const input = document.querySelector('.panel .field input');
+      input?.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Enter',
+        isComposing: true,
+        bubbles: true,
+        cancelable: true,
+      }));
+    })()`);
+    await sleep(200);
+    report.checks.recent = {
+      imeKeepsPanel: await evaluate(`Boolean(document.querySelector('#seam-panel'))`),
+    };
+    await evaluate(`(() => {
       const buttons = [...document.querySelectorAll('.panel__actions .ghost')];
       buttons.find((node) => node.textContent.trim() === '查看结果')?.click();
     })()`);
@@ -347,13 +383,13 @@ async function main() {
       clear?.click();
     })()`);
     await sleep(300);
-    report.checks.recent = await evaluate(`(() => {
+    Object.assign(report.checks.recent, await evaluate(`(() => {
       const chips = [...document.querySelectorAll('.panel__chip')].map((node) => node.textContent.trim());
       return {
         chips,
         stored: JSON.parse(localStorage.getItem('kanalib.search.recent') || '[]'),
       };
-    })()`);
+    })()`));
     await evaluate(`document.querySelector('.panel__chip')?.click()`);
     await sleep(300);
     report.checks.recent.chipApplied = await evaluate(
@@ -436,6 +472,27 @@ async function main() {
         inspectorVisibility: inspector ? getComputedStyle(inspector).visibility : null,
       };
     })()`);
+
+    await pressKey('h');
+    await sleep(400);
+    report.checks.leaveImmersive = {
+      before: await evaluate(`(() => ({
+        immersive: document.querySelector('.app')?.classList.contains('is-immersive') ?? false,
+        inDetail: Boolean(document.querySelector('article.view--detail')),
+      }))()`),
+    };
+    await evaluate('history.back()');
+    await sleep(900);
+    Object.assign(
+      report.checks.leaveImmersive,
+      await evaluate(`(() => ({
+        hash: location.hash,
+        immersive: document.querySelector('.app')?.classList.contains('is-immersive') ?? false,
+        railVisibility: document.querySelector('.seam.rail')
+          ? getComputedStyle(document.querySelector('.seam.rail')).visibility
+          : null,
+      }))()`),
+    );
   } finally {
     if (cdp) cdp.close();
     try {
@@ -455,9 +512,14 @@ async function main() {
     c.inspector.moreChips > 0 &&
     c.inspector.moreVisible === true &&
     c.inspector.primaryChips > 0 &&
+    c.inspector.toggleLabel?.startsWith('展开') === true &&
+    c.inspector.toggleLabel?.includes('全部') === false &&
     c.inspector.related !== null &&
     c.inspector.related !== '同标签' &&
     ['相关作品', '同分组', '相似'].includes(c.inspector.related) &&
+    c.panelEscape.opened === true &&
+    c.panelEscape.panelOpen === false &&
+    c.panelEscape.inDetail === true &&
     c.desktopStart.left > 400 &&
     c.desktopImmersive.classOn === true &&
     c.desktopImmersive.left === 0 &&
@@ -466,14 +528,17 @@ async function main() {
     c.desktopImmersive.inspectorVisibility === 'hidden' &&
     c.desktopImmersive.exitExists === true &&
     c.desktopImmersive.exitText?.includes('退出') === true &&
+    c.desktopImmersive.activeClass?.includes('view__immersive-exit') === true &&
     c.escapeRestores.classOn === false &&
     c.escapeRestores.inDetail === true &&
     c.escapeRestores.left === c.desktopStart.left &&
     c.escapeRestores.inspectorVisibility === 'visible' &&
+    c.escapeRestores.activeClass?.includes('view--detail') === true &&
     c.buttonToggle.on === true &&
     c.buttonToggle.off === true &&
     c.moreExpanded.open === true &&
     c.moreExpanded.after > c.moreExpanded.before &&
+    c.recent.imeKeepsPanel === true &&
     c.recent.chips.includes('1girl') &&
     c.recent.stored.includes('1girl') &&
     c.recent.chipApplied === '1girl' &&
@@ -492,7 +557,12 @@ async function main() {
     c.mobileRestored.inDetail === true &&
     c.mobileRestored.immersive === false &&
     c.mobileRestored.railVisibility === 'visible' &&
-    c.mobileRestored.inspectorVisibility === 'visible';
+    c.mobileRestored.inspectorVisibility === 'visible' &&
+    c.leaveImmersive.before.immersive === true &&
+    c.leaveImmersive.before.inDetail === true &&
+    c.leaveImmersive.hash.startsWith('#/d/') === false &&
+    c.leaveImmersive.immersive === false &&
+    c.leaveImmersive.railVisibility === 'visible';
 
   if (out) writeFileSync(out, JSON.stringify(report, null, 2));
   console.log(JSON.stringify({ passed: report.passed, checks: report.checks, errors: report.consoleErrors }));

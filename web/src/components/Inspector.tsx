@@ -206,7 +206,7 @@ export function Inspector({
               ))}
               {primaryTotal > COLLAPSED_TAGS ? (
                 <button type="button" className="inspector__toggle" onClick={() => setExpanded((value) => !value)}>
-                  {expanded ? '收起标签' : `全部 ${primaryTotal} 个标签`}
+                  {expanded ? '收起标签' : `展开 ${primaryTotal} 个标签`}
                 </button>
               ) : null}
             </div>

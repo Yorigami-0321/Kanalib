@@ -459,6 +459,8 @@ export function Detail({
   slideRef.current = slide;
   const trackRef = useRef<HTMLDivElement | null>(null);
   const shellRef = useRef<HTMLElement | null>(null);
+  const immersiveExitRef = useRef<HTMLButtonElement | null>(null);
+  const wasImmersive = useRef(immersive);
 
   // 打开详情时把焦点从 BODY 接进这张"全屏作品页"：
   // 路由切换会卸载原来的卡片，若不做这一步，键盘与读屏用户会丢掉位置。
@@ -469,6 +471,13 @@ export function Detail({
     const active = document.activeElement;
     if (!active || active === document.body) node.focus({ preventScroll: true });
   }, []);
+
+  // 沉浸会隐藏当前焦点所在的导航；把焦点交给退出按钮，退出后回到详情页本身。
+  useEffect(() => {
+    if (immersive) immersiveExitRef.current?.focus({ preventScroll: true });
+    else if (wasImmersive.current) shellRef.current?.focus({ preventScroll: true });
+    wasImmersive.current = immersive;
+  }, [immersive]);
 
   // 邻图预取已并入邻屏本身：邻屏 Pane 挂载时就只拉 t512 占位，
   // 这里再 new Image() 拉同一张只会制造重复请求。
@@ -671,7 +680,9 @@ export function Detail({
         <button
           type="button"
           className="view__immersive-exit"
+          ref={immersiveExitRef}
           onClick={onToggleImmersive}
+          aria-keyshortcuts="H Escape"
           title="按 H 或 Esc 退出沉浸模式"
         >
           沉浸模式 · 退出

@@ -1100,6 +1100,16 @@ export function App() {
     if (route.view !== 'detail' && immersive) setImmersive(false);
   }, [immersive, route.view]);
 
+  // 详情没定位到条目（无效深链/加载失败）时没有退出按钮可用，别把导航一起藏掉。
+  useEffect(() => {
+    if (route.view === 'detail' && !detailItem && immersive) setImmersive(false);
+  }, [detailItem, immersive, route.view]);
+
+  // 技术错误只进 console；访客界面保持一句可读提示，避免把数据路径打在 tooltip 里。
+  useEffect(() => {
+    if (wall.error) console.error('[Kanalib] 图片库加载失败：' + wall.error);
+  }, [wall.error]);
+
   const handleTogglePlay = useCallback(() => {
     if (!detailItem) return;
     setPlaying((value) => !value);
@@ -1347,7 +1357,7 @@ export function App() {
         'app' +
         (inspectorOpen ? ' has-inspector' : '') +
         (detailId ? ' is-detail' : '') +
-        (immersive ? ' is-immersive' : '') +
+        (immersive && detailId ? ' is-immersive' : '') +
         (mono ? ' is-mono' : '')
       }
     >
@@ -1397,7 +1407,7 @@ export function App() {
               originalProxy={wall.capabilities?.original_proxy === true}
               playing={playing}
               matte={matte}
-              immersive={immersive}
+              immersive={immersive && Boolean(detailId)}
               onBack={handleBack}
               onOpenDetail={handleDetail}
               onToggleInfo={handleToggleInfo}
@@ -1550,7 +1560,7 @@ export function App() {
         )}
 
         {wall.error ? (
-          <p className="app__error" title={wall.error}>
+          <p className="app__error">
             图片库暂时无法加载，请稍后重试。
           </p>
         ) : null}

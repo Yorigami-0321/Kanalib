@@ -377,7 +377,10 @@ export function Sidebar({
       setPanel(null);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setPanel(null);
+      if (event.key !== 'Escape') return;
+      // 面板吃掉这次 Esc：详情页也监听 window，不能让它顺手退出详情。
+      event.stopPropagation();
+      setPanel(null);
     };
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
@@ -670,6 +673,7 @@ export function Sidebar({
               onClick={detail.onToggleImmersive}
               title={detail.immersive ? '退出沉浸模式（H / Esc）' : '沉浸模式（H）'}
               aria-pressed={detail.immersive}
+              aria-keyshortcuts="H"
             >
               {ICON_FIT}
             </button>
@@ -738,7 +742,8 @@ export function Sidebar({
                   onFocus={onSearchIntent}
                   onChange={(event) => onFilters({ ...filters, query: event.target.value })}
                   onKeyDown={(event) => {
-                    if (event.key !== 'Enter') return;
+                    // 中文输入法用 Enter 选词时不要提交/关闭面板。
+                    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
                     event.preventDefault();
                     rememberSearch(filters.query);
                     setPanel(null);

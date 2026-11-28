@@ -323,10 +323,10 @@ P1-1 ~ P1-8 的主要项已实施。
 
 改动文件：
 
-- `web/src/App.tsx`：新增 `immersive` 状态与 `is-immersive` 类；进入/离开详情时复位；详情操作透传沉浸开关；收藏空态与全站错误条改为访客文案（技术细节留在 `title` / console）。
-- `web/src/components/Detail.tsx` / `detail.css`：`H` 切换沉浸，`Esc` 在沉浸态先退出沉浸、再返回列表；新增轻量退出按钮；stage 左侧让位带 220ms 过渡。
-- `web/src/components/Sidebar.tsx`：详情操作新增沉浸按钮（`aria-pressed`）；搜索面板新增最近搜索（localStorage，最多 4 条，Enter / 查看结果记录，清空 query 后显示）；排序面板与缝按钮显示当前排序摘要。
-- `web/src/components/Inspector.tsx` / `inspector.css`：只保留 general/character/copyright/artist/manual 为主标签，style/meta 收进默认折叠的“更多标签”；“同标签”改为“相关作品”。
+- `web/src/App.tsx`：新增 `immersive` 状态与 `is-immersive` 类（仅在详情路由生效，返回列表不残留）；进入/离开详情时复位；详情操作透传沉浸开关；收藏空态与全站错误条改为访客文案，技术细节只写 console，不再放进 `title`。
+- `web/src/components/Detail.tsx` / `detail.css`：`H` 切换沉浸，`Esc` 在沉浸态先退出沉浸、再返回列表；新增轻量退出按钮并在进入时接管焦点、退出时把焦点还给详情页；stage 左侧让位带 220ms 过渡。
+- `web/src/components/Sidebar.tsx`：详情操作新增沉浸按钮（`aria-pressed` / `aria-keyshortcuts`）；搜索面板新增最近搜索（localStorage，最多 4 条，Enter / 查看结果记录，清空 query 后显示）；排序面板与缝按钮显示当前排序摘要；面板内 `Esc` 只关面板，搜索框在中文输入法组合态不提交。
+- `web/src/components/Inspector.tsx` / `inspector.css`：只保留 general/character/copyright/artist/manual 为主标签，style/meta 收进默认折叠的“更多标签”；“同标签”改为“相关作品”；展开按钮改为“展开 N 个标签”，不再暗示包含全部标签。
 - `web/src/components/Wall.tsx`：错误/空态改为“图片库暂时无法加载”“图片库暂时是空的”等访客可读文案。
 - `web/src/styles.css`：沉浸模式下导航、检查器、图注退场，退出按钮与最近搜索 chip 样式。
 - `scripts/wall_probe_p2_polish.mjs`：P2 回归探针。
@@ -334,14 +334,15 @@ P1-1 ~ P1-8 的主要项已实施。
 验证结果（`preview` 生产包）：
 
 - `npm --prefix web run typecheck` 通过。
-- `npm --prefix web run build` 通过：JS 352.32 kB（gzip 113.73 kB）、CSS 51.59 kB（gzip 10.64 kB）。
+- `npm --prefix web run build` 通过：JS 352.75 kB（gzip 113.83 kB）、CSS 51.59 kB（gzip 10.64 kB）。
 - P2 探针通过：
-  - 1440×900 详情：画面区 508→0px、宽度 932→1440px；导航与检查器 `visibility: hidden`；`Esc` 恢复原布局；侧栏按钮与退出按钮均可双向切换。
-  - 检查器：style/meta 默认 0 个可见，展开“更多标签”后 2 个可见；相关区块标题为“相关作品”。
-  - 搜索：`1girl` 写入最近搜索并可点回输入框；排序摘要从“随机”切到“发布时间（新→旧）”。
+  - 1440×900 详情：画面区 508→0px、宽度 932→1440px；导航与检查器 `visibility: hidden`；焦点交给退出按钮，`Esc` 后布局恢复且焦点回到详情页；侧栏按钮与退出按钮均可双向切换。
+  - 检查器：style/meta 默认 0 个可见，展开“更多标签”后 2 个可见；展开按钮文案为“展开 32 个标签”；相关区块标题为“相关作品”。
+  - 搜索：`1girl` 写入最近搜索并可点回输入框；IME 组合态回车不关闭面板；排序摘要从“随机”切到“发布时间（新→旧）”。
+  - 详情内打开搜索面板后按 `Esc`：面板关闭且仍停留在详情。
   - 收藏空态包含“这个收藏夹还没有公开图片。”且不再出现“工作台”。
-  - 390×844 详情：沉浸后底栏与 sheet 隐藏、画面铺到 844px，退出后恢复。
-- P0/P1 探针仍通过：桌面首页图片 2.07 MB、移动 0.69 MB、详情 319 KB；标签总览仍只动画首屏 60 张。
+  - 390×844 详情：沉浸后底栏与 sheet 隐藏、画面铺到 844px，退出后恢复；沉浸中后退回列表时导航正常可见。
+- P0/P1 探针仍通过：桌面首页图片 1.57–2.07 MB、移动 0.52–0.69 MB、详情 256–319 KB（随机墙抽样）；标签总览仍只动画首屏 60 张。
 
 未纳入本轮：
 
