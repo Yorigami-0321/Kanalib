@@ -5,7 +5,7 @@
 > 2026-11-22 用户问题：除了 Tailscale，还有什么私网组建方案？要求用 open_websearch 实际调研。
 > 2026-11-22 决策：**换 EasyTier**。本文件保留候选对比与淘汰理由，主方案细节见 [easytier-connectivity.md](easytier-connectivity.md)。
 >
-> 状态：**调研稿，未实现、未实测**。本文件只做选型对比与回退设计，不改代码。
+> 状态：**调研已完成并被采纳（2026-11-29 复核）**。EasyTier 主方案已部署并承载业务；本文保留候选对比与淘汰理由。Tailscale/Headscale/NetBird/Nebula/ZeroTier/Cloudflare/frp 未做同规模实测。
 
 ## 0. 结论
 
@@ -347,26 +347,24 @@ box_private  = "http://kanalib-box.et.net:8790"
 
 ## 8. 验证清单
 
-本轮只做文档，不执行；后续落地时按此清单实测。
-
-2026-11-22 桌面本机检查：本地安装于 `D:\APP\Easytier`，`easytier-cli 2.6.4-8428a89d` 可用；GUI 进程在运行，但 EasyTier core RPC（默认 `127.0.0.1:15888`）不可达，无已启动网络。`*.et.net` 目前解析到公网 wildcard 地址，不代表私网可达。8787/8788/8790/11010/11012 均无监听；未提供公网域名、web/box 私网端点或共享节点，因此下方条目仍未实测。已准备 `scripts/verify_private_net.ps1` 与 `deploy/` 配置草稿。缺少的先决条件：启动 EasyTier core 并加入 kanalib 网络，且提供三个真实端点。
+2026-11-29 复核：EasyTier 网络已上线（web `10.126.126.2`、box `10.126.126.3`、本机 `10.126.126.1`），原“未安装、无监听”结论作废；未勾选项仍代表真实缺口，不因部署存在而视为通过。
 
 ### 8.1 通用
 
-- [ ] 三端都能解析稳定名字（EasyTier `*.et.net` / hosts / DNS）。
-- [ ] 桌面 → web private、桌面 → box、box → web private 三条链路都通。
-- [ ] 公网请求 `/internal/*`、`/api/desktop/*` 返回 404。
+- [ ] 三端都能解析稳定名字（EasyTier `*.et.net` / hosts / DNS）。**未通过：`*.et.net` 仍解析到公网 IP，配置暂用 IP。**
+- [x] 桌面 → web private、桌面 → box、box → web private 三条链路都通。
+- [x] 公网请求 `/internal/*`、`/api/desktop/*` 返回 404。
 - [ ] 桌面退出组网后，私网请求立即失败，不静默回退公网。
 
 ### 8.2 P2P 与流量
 
-- [ ] `easytier-cli route` 的 `next_hop` 为 `DIRECT`，或明确记录 relay 及原因。
+- [ ] `easytier-cli route` 的 `next_hop` 为 `DIRECT`，或明确记录 relay 及原因。**当前 PC↔box 为 `relay(2)`，原因已记录。**
 - [ ] 传 100MB 文件，记录耗时、是否中继、2c2g 出口增量。
 - [ ] 确认原图传输不经过 2c2g（对比网卡计数）。
 
 ### 8.3 中国网络
 
-- [ ] 在目标运营商/时段测试共享节点可达性（TCP 11010 / WSS 11012）。
+- [x] 在目标运营商/时段测试共享节点可达性（TCP 11010 / WSS 11012）。**WSS 443 `/easytier/` 已跑通。**
 - [ ] 强制 UDP 不可用，验证 TCP 11010 / WSS 11012 回退。
 - [ ] 断网/重连后自动恢复，不需要手工重启服务。
 

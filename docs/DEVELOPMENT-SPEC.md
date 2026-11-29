@@ -1,6 +1,6 @@
 # Kanalib 开发规范
 
-> 上级入口：[FEATURE-BACKLOG.md](FEATURE-BACKLOG.md)
+> 上级入口：[README.md](README.md)
 >
 > 依据：本项目 2026-11-09 至 2026-11-23 的协作记录（`.qoder/sessions/redacted/` 共 8 个会话、32 份压缩摘要）、`docs/backlog/` 现行文档与提交历史。
 > 本文件规定**怎么协作、用什么工具、怎么改、怎么连服务器、怎么证明改对了、怎么提交**；测试分层见 [TESTING-PROCESS.md](TESTING-PROCESS.md)，硬约束见 [backlog/constraints.md](backlog/constraints.md)，视觉硬规则见 [backlog/photo-wall-v3.md](backlog/photo-wall-v3.md)，数据契约见 [backlog/photo-wall-contract.md](backlog/photo-wall-contract.md)，部署模板见 [../deploy/README.md](../deploy/README.md)。本文不重复这些内容。
@@ -9,14 +9,14 @@
 
 - 适用于 `web/`（图片墙前端）、`crates/`（core / UI / publish / ingest / web）、`scripts/`（探针与校验）与 `docs/`（文档与登记）。
 - 与既有文档冲突时：`constraints.md` 的安全/数据约束 > 契约文档 > 本文 > 会话中的临时说法。
-- 会话里的口头结论只有落到代码、契约或 `photo-wall-status.md` / `registry.md` 才算生效；**归档不等于通过验收**（[archive/README.md](archive/README.md)）。
+- 会话里的口头结论只有落到代码、契约或 `photo-wall-status.md` / `registry.md` 才算生效；**归档不等于通过验收**，旧归档已删除，追溯只查 git 历史。
 
 ## 2. 事实来源优先级
 
 1. **代码与实测**：行号、探针输出、网络/像素/帧率数字。
-2. **契约与规格**：`photo-wall-contract.md`、`photo-wall-v3.md`、`web-rail-horizontal.md`。
+2. **契约与规格**：`photo-wall-contract.md`、`photo-wall-v3.md`（含 F-087 导航附录）。
 3. **现状与登记**：`photo-wall-status.md`、`registry.md`、`pending/overview.md`。
-4. **归档与历史会话**：只作追溯，不作执行依据。
+4. **历史会话**：只作追溯，不作执行依据；旧归档已删除。
 
 规则：
 
@@ -228,8 +228,8 @@ python scripts/wall_manifest_check.py web/public/data
 ## 12. 文档规范
 
 - 新需求：先在 `backlog/registry.md` 加 `F-xxx`，再写 `pending/` 对应文件；实现后移入 `implemented.md`，只留约束与验证要点。
-- 文档地图只维护入口，不在 `FEATURE-BACKLOG.md` 里堆条目。
-- 过期内容**归档或删除**，不留在现行文档里当依据；归档时修正相对链接，并在 `archive/README.md` 补一行。
+- 文档地图只维护入口，不在 `README.md` 里堆功能条目。
+- 过期内容**直接删除或合并进现行文档**，不留在工作区当依据；需要追溯时查 git 历史。
 - 每轮收口跑 `& 'C:\Program Files\Git\bin\bash.exe' -lc 'cd /d/Code/Kanalib && bash scripts/check_backlog_docs.sh'`，校验 registry 不重不漏、implemented 与 pending 不矛盾。脚本内部硬编码了 `cd /d/Code/Kanalib/docs/backlog`，换检出路径会直接退出 1；退出码 0 才算过，输出末尾是 `== 校验结束 ==`。
 - 不写工时与排期；写依赖顺序、写域与验收。
 - 文档里的数字必须带口径（哪份库、哪个视口、哪次提交）；数字变化时更新来源页，不在多处复写基线。
@@ -358,20 +358,20 @@ python scripts\wall_manifest_check.py web/public/data
                        └─ /easytier/ ──> 127.0.0.1:11012（EasyTier WSS）
 
 EasyTier 虚拟网 10.126.126.0/24
-  ├─ 10.126.126.1  kanalib-pc（本机 Windows）
-  ├─ 10.126.126.2  kanalib-web（2c2g 云，private 8788）
+  ├─ 10.126.126.1  kanalib-pc（本机 Windows，tagger 8793）
+  ├─ 10.126.126.2  kanalib-web（2c2g 云，private 8788，tagger-proxy 8793）
   └─ 10.126.126.3  kanalib-box（入库，ingest 8790 / admin 8792）
 ```
 
-打标服务（原 `sidecar/tagger` + 云端 8793 代理）已于 2026-11-27 随 GPU 主机被服务商回收而彻底下线；`ingest.toml` 的 `[tagging].backend/endpoint` 已删除，box 不再发起任何打标请求。
+打标后端默认接本机 Windows 客户端：box `[tagging].backend = "http"`、`endpoint = "http://10.126.126.2:8793/tag"`（云端 8793 代理 → 本机 `10.126.126.1:8793`）。首次启动 `queue_enabled = false`，打标队列默认暂停；需要补标的条目保持 `pending`，不会推进到 review。管理页 `/admin` 的「打标队列」开关可随时开始/暂停，开启时会把原因恰为 `tag budget short; tagger unavailable` 的 review 条目重新入队。运行期开关存在 ingest DB 的 `service_state` 表，重启后保持。
 
 | 节点 | 地址 | 运行内容 | 实测 |
 |---|---|---|---|
-| 云端 web | `10.126.126.2`，公网 `128.1.132.31` / `patchouli.us.ci` | Nginx 443、`kanalib-web` public `127.0.0.1:8787`、private `10.126.126.2:8788` | `https://patchouli.us.ci/api/health` → `{"ok":true,"db":true,"media_root":true}` |
+| 云端 web | `10.126.126.2`，公网 `128.1.132.31` / `patchouli.us.ci` | Nginx 443、`kanalib-web` public `127.0.0.1:8787`、private `10.126.126.2:8788`、`kanalib-tagger-proxy` `10.126.126.2:8793` | `https://patchouli.us.ci/api/health` → `{"ok":true,"db":true,"media_root":true}` |
 | box | `10.126.126.3` | `kanalib-ingest`（`--config /etc/kanalib/ingest.toml`）、`kanalib-easytier`、`kanalib-etproxy` | 服务 active；`/admin/api/health` 免 token `200`，其余管理接口需 `x-admin-token`；`push_batches` 无 pending/failed |
-| 本机 | `10.126.126.1` | `easytier-gui` Windows 服务 | `easytier-cli peer`：web `p2p ~370ms`、box `relay(2) ~680ms`（中继流量不计入该表 `rx/tx` 列，已实测可达） |
+| 本机 | `10.126.126.1` | `easytier-gui` Windows 服务；按需 `deploy/tagger/start-local-tagger.ps1`（`10.126.126.1:8793`） | `easytier-cli peer`：web `p2p ~370ms`、box `relay(2) ~680ms`（中继流量不计入该表 `rx/tx` 列，已实测可达） |
 
-**无打标端时的行为**：规则判定到 `needs_tagging` 时，`pipeline::decide_item` 检测到没有 backend 就把该条目直接记 `review`（原因 `tag budget short; tagger unavailable`），不发起 HTTP、不占全局锁，同一轮里其它 `allow` 条目照常进入推送队列。2026-11-27 实测：`ingest.toml` 移除 backend 后，25 条 allow 批次 `allow-4d8a0eb8…` 全部 ack，t256/t512 各 50 个缩略图落到 web 媒体目录；服务每 60s 一轮稳定 `decided=0`，日志无打标相关错误。
+**打标队列开关与失败语义**：开关关闭时，`pipeline::decide_item` 对 `needs_tagging` 条目直接返回 deferred，条目留在 `pending`、不调用后端；同一轮其它 `allow/block` 条目照常落库和推送。开关开启但 backend 未配置时，条目仍按 fail-closed 记 `review`（原因 `tag budget short; tagger unavailable`）。HTTP 超时、空标签与后端 5xx 同样转 review，绝不 fail-open。
 
 本机与 box 之间的 EasyTier relay 现已可用：`ping 10.126.126.3` → ~680ms，`curl 10.126.126.3:8792/admin/api/health` → `200`。此前不通的根因是本机 `secure_mode.local_public_key` 与私钥不匹配——`secure_mode` 下中继数据要先做端到端 Noise 握手，公钥错误使握手必然失败、数据被静默缓冲丢弃；2026-11-27 已修正（原文件备份为 `config.d/kanalib.toml.bak-20261127-pubkey`）。`peer` 表里 box 仍显示 `relay(2)`/`rx,tx 0 B` 属正常，中继流量不记在直连列。
 
@@ -386,7 +386,7 @@ EasyTier 虚拟网 10.126.126.0/24
 | 8792 | box | 管理页与指标 | 仅 EasyTier |
 | 11012 | web | EasyTier WSS 入口（`/easytier/` 反代） | 公网（协议自身鉴权） |
 
-`8793` 随打标服务于 2026-11-27 下线，云端代理与本机 sidecar 均不再监听。
+`8793` 的旧云端 GPU 打标机已于 2026-11-27 被服务商回收；随后改为本机 Windows GPU：`10.126.126.1:8793` 由 `deploy/tagger/start-local-tagger.ps1` 启动，云端 `10.126.126.2:8793` 由 `kanalib-tagger-proxy` 转发。
 
 ### 15.2 访问方式
 
@@ -562,7 +562,7 @@ box 上还有两条容易踩的网络事实：
 - 读配置做排障时先脱敏（`sed -E 's/(secret|token|key|password)\s*=\s*".*"/\1 = "<redacted>"/I'`）。
 - 诊断快照只读，脱敏 URL 凭据与 token 类键值。
 
-### 15.5 备份、健康与常见故障
+### 15.7 备份、健康与常见故障
 
 ```bash
 # web 上
@@ -580,7 +580,7 @@ KANALIB_INGEST_METRICS=http://10.126.126.3:8792/admin/api/metrics \
 
 实测：box 的 `/usr/local/sbin` 只有 `kanalib-health.sh`、`kanalib-ingest-backup.sh`、`kanalib-keepalive.sh`；把三个健康地址塞进一条命令在 box 上跑会因为缺 `kanalib-web` 而必然失败。
 
-定时器实测：`kanalib-health.timer` 每 5 分钟、`kanalib-keepalive.timer` 每 1 分钟（ping 云端私网地址，连续 3 次失败重启链路）、`kanalib-ingest-backup.timer` 每天 04:02 UTC。备份默认保留 7 天，落在 `/var/backups/kanalib`；`kanalib-ingest-backup.sh` 会一并快照 `rules.toml` 与媒体硬链接。
+定时器实测：`kanalib-health.timer` 每 5 分钟、`kanalib-keepalive.timer` 每 1 分钟（请求云端私网 HTTP 健康接口并单独探测 ICMP；HTTP 连续 3 次失败、或「ICMP 通但 HTTP 不通」连续 5 次时重启链路）、`kanalib-ingest-backup.timer` 每天 04:02 UTC。备份默认保留 7 天，落在 `/var/backups/kanalib`；`kanalib-ingest-backup.sh` 会一并快照 `rules.toml` 与媒体硬链接。
 
 | 现象 | 先查 | 处理 |
 |---|---|---|

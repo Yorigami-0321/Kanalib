@@ -1,7 +1,7 @@
 # 入库过滤服务（box）设计（v2）
 
-> 上级：[pixiv-integration.md](pixiv-integration.md) · 网页后端：[web-dynamic-backend.md](web-dynamic-backend.md) · 侧栏：[web-rail-horizontal.md](web-rail-horizontal.md) · 三端互联：[easytier-connectivity.md](easytier-connectivity.md)
-> 组件选型与可复用项目：[p2-reuse-research.md](p2-reuse-research.md)（Pixiv 客户端、Ugoira、队列、签名）。
+> 上级：[pixiv-integration.md](pixiv-integration.md) · 网页后端：[web-dynamic-backend.md](web-dynamic-backend.md) · 侧栏：[photo-wall-v3.md](photo-wall-v3.md) · 三端互联：[easytier-connectivity.md](easytier-connectivity.md)
+> 组件选型与可复用项目：[research.md](research.md)（Pixiv 客户端、Ugoira、队列、签名）。
 >
 > 2026-11-21 用户指示：来自 Pixiv 等外部来源的图**必须**经过独立入库过滤服务中转，不能直接接入网页；该服务部署在 box 上，负责拉取、打标、按标签黑名单与规则过滤，只把通过的图交给网页。
 >
@@ -600,7 +600,7 @@ action = "block"        # block | review
 - 两边都没出现时无法判断。`needs_tags = true` 会先补一次打标，补完仍无信号就照常往下走，不循环补标（`RuleSubject.tagged` 记录本轮是否补过）。
 - 判定排在去重、观察词、尺寸之后：这几条已经能给出终态，没必要为它们白跑一次模型。
 - 命中后 `reason = "combo rule"`，`matched` 写成 `combo:<name>:<命中词>`，指标归入 `combo_rule` 桶。
-- 现有两条：`creature_only`（只有宝可梦/虚构生物、没有人类）与 `male_only`（只有男性、没有女性）。词表在 `deploy/rules.toml.example`。
+- 现有三条：`creature_only`（只有宝可梦/虚构生物、没有人类）、`male_only`（只有男性、没有女性）、`non_human_only`（只有景物/静物/动物焦点、没有人类）。词表在 `deploy/rules.toml.example`。
 - 词表刻意不收 `male` / `boys` / `男性向`：前两个在 Pixiv 上含义过宽，`男性向` 是「面向男性读者」的取向标签，收了会把大量正常作品误判成「只有男性」。
 
 ### 7.7 fail-closed
@@ -862,7 +862,7 @@ limit = 50
 # version 必须比当前生效值大；rating.block 只允许 r18g。
 
 [rules]
-version = "2026-11-25.1"
+version = "2026-11-28.1"
 # 内容变了但版本没变 → 拒绝重载并告警，防止"改了文件以为生效了"
 config_hash_check = true
 
@@ -891,6 +891,17 @@ watch = [
 name = "male_only"
 any = ["1boy", "2boys", "multiple_boys", "male_focus"]
 none = ["1girl", "2girls", "multiple_girls", "female"]
+needs_tags = true
+action = "block"
+
+# 只有景物/静物/动物焦点、没有人类：非人像图。
+# 单个词拦不住——animal_focus 可以和 1girl 共存（少女抱着猫）。
+[[rules.blacklist.combos]]
+name = "non_human_only"
+any = ["scenery", "landscape", "architecture", "still_life", "animal_focus",
+       "object_focus", "food_focus", "風景", "建物", "動物", "静物画"]
+none = ["1girl", "1boy", "multiple_girls", "multiple_boys", "female", "male",
+        "女の子", "男の子", "女性", "男性", "people", "crowd"]
 needs_tags = true
 action = "block"
 
@@ -934,9 +945,23 @@ on_fail = "review"
 
 ### 10.4 初始词表
 
-用户 2026-11-22 给定 27 条，归一化后 26 条（`QOS` 与 `qos` 合并）。补充变体 118 条，再按 2026-11-22 二次定调把 `おっぱい`、`巨乳` 两个泛词移到 `watch`，当前 `tags` **142 条**、`watch` **18 条**，归一化后无重复、两表无交集。分组只为可读，服务侧是一张平表，顺序无意义。
+用户 2026-11-22 给定 27 条，归一化后 26 条（`QOS` 与 `qos` 合并）。补充变体 118 条，再按 2026-11-22 二次定调把 `おっぱい`、`巨乳` 两个泛词移到 `watch`，当时 `tags` 142 条、`watch` 18 条；2026-11-28 扩到 `tags` **205 条**、`watch` **27 条**，归一化后无重复、两表无交集。分组只为可读，服务侧是一张平表，顺序无意义。
 
 2026-11-25 增加 2 条组合条件（`creature_only`、`male_only`，见 §7.6）：这两类规则需要「有 X 且没有 Y」，单标签黑名单表达不了，所以走 `combos` 而不是往 `tags` 里堆词。`rules.version` 随之升到 `2026-11-25.1`。
+
+2026-11-28 按用户补充的四类再扩词表（`tags` 142 → 205，`watch` 18 → 27，新增 `non_human_only` 组合条件，`rules.version` 升到 `2026-11-28.1`）：
+
+| 类别 | 硬拦（`tags`） | 只观察（`watch`） |
+|---|---|---|
+| 书封面 | `cover` / `cover_page` / `magazine_cover` / `novel_cover` / `manga_cover` / `comic_cover` / `doujin_cover` / `back_cover` / `fake_cover` / `video_game_cover` / `dvd_cover` / `blu-ray_cover` / `album_cover` / `artbook` / `book_focus` / `表紙` / `装丁` / `画集` 等 | — |
+| 宣传图 | `promotional_art` / `key_visual` / `merchandise` / `merchandise_available` / `poster_(medium)` / `announcement_celebration` / `宣伝` / `広告` / `告知` / `販促` / `キービジュアル` 等 | `banner` / `flyer` / `poster_(object)` / `official_art_inset` / `ポスター` / `チラシ` |
+| 设定图 | `multiple_views` / `reference_sheet` / `expression_chart` / `multiple_expressions` / `表情差分` / `設定画` / `キャラ表` | — |
+| Q 版 | `chibi` / `chibi_only` / `chibigurumi` / `chibikemo` / `sexualized_chibi` / `deformed` / `ちび` / `デフォルメ` / `2頭身` 等 | `chibi_inset` / `chibi_on_head` / `holding_chibi` |
+| 非人像 | `no_humans` / `人物なし` / `動物のみ` / `静物`；其余交给 `non_human_only` 组合条件 | — |
+
+分界口径只有一条：词描述的是**这张图本身**（整张是封面、整张是 Q 版、画面里没人），进 `tags`；描述的是**画面里有个物件或元素**（贴着一张海报、挂着横幅、旁边站了个 Q 版小人），进 `watch`。后者硬拦会把校园祭横幅、街景海报、带 Q 版角标的正比例插画一起杀掉。`風景` / `背景` 同理不收，人物仍是主体；`差分` 也不收，它是 R-18 变体作品的常用标签，只单独收 `表情差分`。
+
+非人像是唯一需要组合条件的一类：`animal_focus` / `food_focus` / `object_focus` 表示「焦点在动物/食物/物件上」，可以和 `1girl` 共存（少女抱着猫、角色在吃东西），硬拦会误杀；而 `風景` 又只在 Pixiv 侧出现、模型不给。所以新增 `non_human_only`：`any` 是景物/静物/动物焦点词，`none` 是全部人类标签，只在「有景物信号且完全没有人类信号」时拦截。`背景` 刻意不进 `any`——角色插画也常用它夸背景画得细。
 
 二次定调的边界：只降 `おっぱい`、`巨乳` 这两个**光秃秃的泛词**。它们的组合变体照旧硬拦——`おっぱい星人`、`おっぱい飲み`、`おっぱい巨大化`、`巨乳娘`、`巨乳フェラ`、`巨乳フェチ`、`巨乳女子`、`超巨乳` 全部仍在 `tags`。
 
@@ -947,7 +972,7 @@ on_fail = "review"
 
 #### 词表内容不在本文档维护
 
-初始词表（用户原词 27 条 + 补充变体 118 条，归一化后 `tags` 142 条 / `watch` 18 条）与 9 个作者黑名单 ID，全部落在 `deploy/rules.toml.example`，分组注释也在那里。本文档只保留分层原则和决策口径，不再抄一份词条列表——两个副本必然漂移，而且整段词表塞进设计文档会让任何读到该段的会话上下文被上游内容审核拦掉（词条密度过高即命中，与用途无关）。
+初始词表（用户原词 27 条 + 补充变体，归一化后 `tags` 205 条 / `watch` 27 条 / 3 条组合条件）与 9 个作者黑名单 ID，全部落在 `deploy/rules.toml.example`，分组注释也在那里。本文档只保留分层原则和决策口径，不再抄一份词条列表——两个副本必然漂移，而且整段词表塞进设计文档会让任何读到该段的会话上下文被上游内容审核拦掉（词条密度过高即命中，与用途无关）。
 
 - 要看或改词表：直接编辑 `deploy/rules.toml.example`，或线上 `/etc/kanalib/rules.toml`。
 - 归一化只做 NFKC / 去空白 / 小写，**不折叠下划线与连字符**，所以 `big_breasts` 与 `bigbreasts`、`nipple_fuck` 与 `nipplefuck` 这类要各写一条，不算是重复。
@@ -962,7 +987,7 @@ on_fail = "review"
 
 ### 10.5 继续扩词的方法
 
-`deploy/rules.toml.example` 里 `tags` 的 142 条是「能凭语言知识确定」的部分。精确匹配意味着**没写进去的写法就是漏网**，所以扩词要走数据，不靠猜：
+`deploy/rules.toml.example` 里 `tags` 的词条是「能凭语言知识确定」的部分。精确匹配意味着**没写进去的写法就是漏网**，所以扩词要走数据，不靠猜：
 
 1. **从种子词拉相关标签**：对每个概念组取 1–2 个种子词（如 `爆乳`、`獣人`、`ボテ腹`、`猿轡`、`アヘ顔`、`皮モノ`），调 Pixiv 的相关标签接口（`/v1/illust/related` 返回同作品的相关标签）与搜索补全（`/v1/search/autocomplete`），把返回标签收进候选池。
 2. **候选池去噪**：按归一化去重；剔除作品名、角色名、画师名、纯体裁词；只保留「指向同一概念」的词。判断不了的一律先放 `watch`，不放 `tags`。
@@ -1112,7 +1137,7 @@ on_fail = "review"
 | I-Q7 | 是否支持多 box 实例 | v1 不支持；单实例 + 备份恢复 |
 | I-Q8 | box 是否开公网入站 | **否**；默认零公网端口，只走 EasyTier 私网 |
 | I-Q9 | 桌面拉原图走哪 | **直连 box**；不经过 2c2g 云 |
-| I-Q10 | 标签黑名单初始词表 | 用户 2026-11-22 给定 27 条，补变体后 `tags` 142 条 + `watch` 18 条（§10.4，`おっぱい`/`巨乳` 按二次定调在 `watch`）；空表时启动告警（不是拒绝启动），管理页显示「黑名单为空」 |
+| I-Q10 | 标签黑名单初始词表 | 用户 2026-11-22 给定 27 条，补变体后 `tags` 142 条 + `watch` 18 条（§10.4，`おっぱい`/`巨乳` 按二次定调在 `watch`）；2026-11-28 扩到 `tags` 205 条 + `watch` 27 条 + 3 条组合条件；空表时启动告警（不是拒绝启动），管理页显示「黑名单为空」 |
 | I-Q11 | 用户黑名单初始 ID | 用户给定 9 个：`108664166, 88232335, 101499615, 80373205, 49157160, 92724137, 3006351, 24518360, 18512565`（§10.4）；后续靠审核页「拉黑作者」一键写入草稿，人工确认后落盘 |
 | I-Q12 | `min_tags = 5` 是否长期成立 | 暂定 5；按 §7.5 实测约 13.9% 进模型队列，上线后看 `tag_budget_hit_total` 与 review 积压再调 |
 | I-Q13 | 规则存文件还是存 DB | **文件**（§7.8）；DB 只存只读快照与待应用草稿，不存可写规则 |

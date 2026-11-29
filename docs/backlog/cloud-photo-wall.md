@@ -1,6 +1,6 @@
 # 云端无界图片墙计划（F-080–F-083）
 
-> 上级索引：[README.md](README.md) · 登记：[registry.md](registry.md) · 速览：[pending/overview.md](pending/overview.md)
+> 上级索引：[../README.md](../README.md) · 登记：[registry.md](registry.md) · 速览：[pending/overview.md](pending/overview.md)
 >
 > 2026-11-08 登记。分支 `feature/cloud-photo-wall`；本地工作台作为图片墙的后台管理工具；在做的本地条目适当精简（提案见 §6，已拍板）。
 >
@@ -52,7 +52,7 @@
 
 ## 3. 开源调研与复用结论
 
-准则见 [README.md](README.md)「调研与实现准则」。star/许可证/推送时间为 2026-11-08 GitHub API 实测。
+准则见 [../README.md](../README.md)「使用约定」。star/许可证/推送时间为 2026-11-08 GitHub API 实测。
 
 ### 3.1 图库后端（A 类）
 
@@ -180,7 +180,7 @@ manifest 契约要点（F-080 首产物）：分片按排序键切（每片 ≤5
 - 不写工时/排期；规模用分片数/资产量/牵连面表达。
 - 未验收不写成通过；main 合并需用户正文确认。
 
-## 9. 实施状态（2026-11-08 起，末次更新 2026-11-09 18:35）
+## 9. 实施状态（2026-11-08 起，末次更新 2026-11-29）
 
 > 契约：[photo-wall-contract.md](photo-wall-contract.md)（v1 冻结）。代码只落在两个新目录 + 脚本，不改 DB schema、不动 `crates/kanalib-ui`。
 >
@@ -189,12 +189,12 @@ manifest 契约要点（F-080 首产物）：分片按排序键切（每片 ≤5
 | 层 | 落点 | 状态 | 备注 |
 |---|---|---|---|
 | 契约 | `docs/backlog/photo-wall-contract.md` | 已冻结 v1 | item 字段 id/w/h/n/rt/st/fav/tags/ph/mtime/orig；目录 index.json + m/*.json + t256/t512/o |
-| F-080 发布器 | `crates/kanalib-publish/`（新 workspace 成员，仅依赖 core） | 实现中 | 只读导出：manifest 分片 + t256/t512/t1024/t2048 + 可选原图 + ledger 增量 + `--dry-run`/`--no-tiers`；item 写 `sharp` 声明最高档；导出侧裁剪源图纯白底带、透明图 alpha 合成白底、GIF 取首帧；账本记录渲染版本。rclone 仍未接入 |
-| F-081 墙前端 | `web/`（Vite + React + TS，包名 kanalib-wall） | 实现中 | v3 空间画布 + v4 单击聚焦/检查器已落地并复验；功能面、验证基线与已知问题统一记在 [photo-wall-status.md](photo-wall-status.md)，本文不再重复 |
+| F-080 发布器 | `crates/kanalib-publish/`（新 workspace 成员，仅依赖 core） | 已实现（rclone 归 F-083） | 只读导出：manifest 分片 + t256/t512/t1024/t2048 + 可选原图 + ledger 增量 + `--dry-run`/`--no-tiers`；item 写 `sharp` 声明最高档；导出侧裁剪源图纯白底带、透明图 alpha 合成白底、GIF 取首帧；账本记录渲染版本；同级暂存目录 + 整体 rename 原子发布。rclone 未接入 |
+| F-081 墙前端 | `web/`（Vite + React + TS，包名 kanalib-wall） | 已实现并持续迭代 | v3 空间画布 + v4 单击聚焦/检查器 + 2026-11-27/28 P0–P2 体验批次已落地并复验；功能面、验证基线与已知问题统一记在 [photo-wall-status.md](photo-wall-status.md)，本文不再重复 |
 | 验收脚手架 | `scripts/wall_manifest_check.py`、`scripts/wall_verify.ps1`、`scripts/wall_shots.mjs`、`wall_visual_probe.mjs`、`wall_perf.mjs`、`wall_probe_wheel.mjs` | 已提交 | 契约不变量校验 + 四页/交互/390 窄屏/聚焦/滚轮手感闸门（零依赖 CDP） |
 | 视觉改版 v2 | 已删除（2026-11-22 归档清理） | **已被 v3 取代** | 珊瑚红 + 光晕/噪点、左侧 76/232px 边栏、6px 密集拼贴、展示型详情页；历史记录，不再执行 |
-| 视觉改版 v3 | [photo-wall-v3.md](photo-wall-v3.md) | **已实施** | 空间画布 + 黑白竖排缝 + 动态强调色 + 两级入口 + 全屏详情；硬规则 1–11 全部通过。**导航层由 F-087 改为 208px 横排（[web-rail-horizontal.md](web-rail-horizontal.md)）** |
+| 视觉改版 v3 | [photo-wall-v3.md](photo-wall-v3.md) | **已实施** | 空间画布 + 黑白竖排缝 + 动态强调色 + 两级入口 + 全屏详情；硬规则 1–11 全部通过。**导航层由 F-087 改为 208px 横排，见该文附录** |
 
 - 当前实现状态、数据规模、性能与已知问题：见 [photo-wall-status.md](photo-wall-status.md)。
 - 数据：发布器导出到 `web/public/data/`（已 gitignore），`npm run dev` 直接以 `/data/` 读取；构建产物 `web/dist` 与 `data/` 一起上传。
-- 未做（后续）：rclone 推送与 F-083 部署、动态后端迁移（§4.1）、发布器线程池与原子发布；桌面端「发布/同步到云」入口（用户 2026-11-10 指示先不做发布同步）。
+- 未做（后续）：rclone 校验推送与自动回滚（F-083）、发布器线程池、桌面 pull/回传客户端；原子发布与动态后端迁移（F-088）已完成。

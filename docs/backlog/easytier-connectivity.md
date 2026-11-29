@@ -4,7 +4,7 @@
 >
 > 2026-11-22 决策：三端私网主方案由 Tailscale 改为 **EasyTier**。Tailscale 旧稿已删除，选型理由保留在 [private-networking-options.md](private-networking-options.md)。
 >
-> 状态：**设计稿，未安装、未实测、未改代码**。本文件只定拓扑、地址、监听、ACL、迁移与验收。
+> 状态：**已部署并承载生产流量（2026-11-29 复核）**。网络 `kanalib`（`10.126.126.0/24`）：web `10.126.126.2`、box `10.126.126.3`、本机 `10.126.126.1`；公网 HTTPS 只读、私网 ingest/原图/管理口按设计运行。已知差异：魔法 DNS 未生效（配置仍用 IP）、PC↔box 走 relay 而非 P2P。部署事实以 [../DEVELOPMENT-SPEC.md](../DEVELOPMENT-SPEC.md) §15.1/§15.7 为准。
 
 ## 0. 结论
 
@@ -561,18 +561,18 @@ location /easytier/ {
 
 ## 14. 待实测
 
-2026-11-22 桌面本机检查：`D:\APP\Easytier\easytier-cli.exe` 为 2.6.4-8428a89d，GUI 在运行但 core RPC（默认 `127.0.0.1:15888`）不可达，无已启动网络；未执行联网测试或变更网络配置。可运行 `scripts/verify_private_net.ps1` 并显式传入端点参数。部署草案见 `deploy/systemd/`、`deploy/nginx/`、`deploy/easytier/`。
+2026-11-29 复核：三端已入网并承载业务，原先的“未安装、未实测”结论作废。下表保留仍需补测的边界；部署与故障处理见 [../DEVELOPMENT-SPEC.md](../DEVELOPMENT-SPEC.md) §15.1/§15.7。
 
 | # | 问题 | 建议 |
 |---|---|---|
-| E-Q1 | 2c2g 上 EasyTier 常驻的内存/CPU 占用 | 先跑空载 24h；目标 <50MB 常驻 |
-| E-Q2 | `tcp://11010` 在目标运营商的可达性 | 三端各测一次；不通再评估 WSS 或 frp |
-| E-Q3 | wss 监听是否需要证书、是否支持路径 | 先直连 11012；443 复用验证后再上 |
-| E-Q4 | Linux 魔法 DNS 与 systemd-resolved 的兼容性 | 用 `resolvectl` 配 `~et.net`；记录重启后是否保留 |
-| E-Q5 | 桌面 ↔ box 的 NAT 类型与 P2P 成功率 | `easytier-cli peer` 记录 `nat_type`；失败时加共享节点 |
-| E-Q6 | ACL 规则在 2.6.x 的实际生效顺序 | 用 `easytier-cli acl stats` 验证；先宽松后收紧 |
-| E-Q7 | 共享节点被滥用/扫描的风险 | `private-mode` + 限速 + fail2ban；观察连接数 |
-| E-Q8 | 2c2g 重启后 TUN 与绑定顺序 | systemd `After=easytier.service`；`Restart=always` |
+| E-Q1 | 2c2g 上 EasyTier 常驻的内存/CPU 占用 | 已上线但**未做 24h 空载采样**；目标 <50MB 常驻 |
+| E-Q2 | `tcp://11010` 在目标运营商的可达性 | 已用 WSS 443 入口跑通；TCP 直连未单独统计 |
+| E-Q3 | wss 监听证书与路径 | **已验证**：`/easytier/` 反代到 `127.0.0.1:11012` 可用 |
+| E-Q4 | Linux 魔法 DNS 与 systemd-resolved | **未通过**：两端仍解析到公网 IP；配置用 IP，待 `resolvectl domain et0 '~et.net'` 修复 |
+| E-Q5 | 桌面 ↔ box 的 P2P 成功率 | 当前 `relay(2)`，非 DIRECT；桌面 P2P 直连 box 未验收 |
+| E-Q6 | ACL 规则在 2.6.x 的生效顺序 | 管理口已限定私网、nftables 持久放行；未做 `acl stats` 逐条核对 |
+| E-Q7 | 共享节点被滥用/扫描的风险 | 未量化；共享节点限速/fail2ban 未配置 |
+| E-Q8 | 2c2g / box 重启后 TUN 与绑定顺序 | **已验证**：box 两次重启后服务恢复 |
 
 ## 15. 参考
 

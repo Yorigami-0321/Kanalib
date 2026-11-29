@@ -1,6 +1,8 @@
 # Kanalib 调研与实施方案
 
 > 目标：Rust + GPUI（Ely 组件）的本地图片/媒体管理器，首版接入本地目录、Immich（只读）和 OpenList/WebDAV 网盘，使用 PixAI Tagger v1.0 自动打标与分类。Windows 优先。
+>
+> 说明：本文是 2026-10 的总体调研与实施方案，保留当时的阶段计划、基准数字与进度记录；**现行实现状态以 [backlog/registry.md](backlog/registry.md)、[backlog/pending/overview.md](backlog/pending/overview.md) 与代码为准**，本文不再逐条回写。
 
 ## 1. 结论
 

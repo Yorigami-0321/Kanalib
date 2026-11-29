@@ -12,7 +12,7 @@
 
 同日接入打标后端：本机 RTX 4060 跑 `sidecar/tagger/http_server.py`（CUDA/FP16）。最初用 SSH 反向隧道 + 云端转发，3 条 `tag budget short` 重跑后全部补标成功（`decided=3 allowed=3 tagged=3`），review 归零；随后已改为本机直接加入 EasyTier、tagger 只绑 `10.126.126.1:8793`，详见 [tagger-easytier-handoff.md](tagger-easytier-handoff.md)。规则语义确认为：黑名单标签优先 `block`；内容标签 `< min_tags=5` 必须转打标，补标后重新跑黑名单。随后把「漫画素材工房」（作者 `16776564` + 账号标签）与「毒うさぎ」（作者 `72177771` + 系列标签）加入黑名单，4 页转 `block`；`push::delete_candidates` 现在也会为已推送后被 block 的条目生成删除批次，云端从 14 条降到 10 条。
 
-本轮补完了上一份交接里的 1–8 项。2026-11-23 另完成三件事：I2 改动入库、评审 P1（`rules_file` 缺省策略）改为 fail-closed、告警补上打标后端连续失败（见第 6 节）。对应的未提交改动评审稿已闭环并归档到 [`../../archive/2026-11/ingest-i2-uncommitted-review-2026-11-22.md`](../../archive/2026-11/ingest-i2-uncommitted-review-2026-11-22.md)。
+本轮补完了上一份交接里的 1–8 项。2026-11-23 另完成三件事：I2 改动入库、评审 P1（`rules_file` 缺省策略）改为 fail-closed、告警补上打标后端连续失败（见第 6 节）。对应的未提交改动评审稿已闭环并删除，追溯查 git 历史。
 
 | 范围 | 进度 | 结论 |
 |---|---:|---|

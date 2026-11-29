@@ -1,10 +1,10 @@
 # 并行执行工作流（v1）
 
-> 上级：[pixiv-integration.md](pixiv-integration.md) · 网页后端：[web-dynamic-backend.md](web-dynamic-backend.md) · 入库服务：[ingest-service.md](ingest-service.md) · 侧栏：[web-rail-horizontal.md](web-rail-horizontal.md) · 私网：[easytier-connectivity.md](easytier-connectivity.md) / [private-networking-options.md](private-networking-options.md)
+> 上级：[pixiv-integration.md](pixiv-integration.md) · 网页后端：[web-dynamic-backend.md](web-dynamic-backend.md) · 入库服务：[ingest-service.md](ingest-service.md) · 侧栏：[photo-wall-v3.md](photo-wall-v3.md) · 私网：[easytier-connectivity.md](easytier-connectivity.md) / [private-networking-options.md](private-networking-options.md)
 >
-> 状态：P0（`W0` 契约）、P1（侧栏横向化、私网部署准备）、P2（`W1` 只读后端、`I0`→`I1` 入库骨架）、P3（`W2` 搜索/游标/facets、`W3a` ApiSource、`W3b` setQuery、`I2` 规则/打标/审核）、P4（`W4` 私网写入/桌面桥接、`I3` 推送队列与原图签名）、P5（`W5`+`I5` 部署/备份/监控模板）已落地；2026-11-22 补齐 I1/I3 的接线缺口：真实 Pixiv 源（access/refresh token + OAuth 刷新）进入主循环、box 侧签名原图端点、decision→enqueue→push（含删除事件与 ack 追踪）。2026-11-23 完成 I2 规则层（`items.decision` 自动写 `allow/block/review`，补标、审核、规则草稿、快照/热重载与指标已接通）并把打标后端连续失败接入告警（`086cfcb`）；P5 桌面桥接未开始，`I5` box 实机部署、网页联调与告警阈值验收未完成。本文件只回答“哪些能同时做、按什么优先级做、每个工作流怎么落地”，不含工时与排期。
+> 状态：P0（`W0` 契约）、P1（侧栏横向化、私网部署准备）、P2（`W1` 只读后端、`I0`→`I1` 入库骨架）、P3（`W2` 搜索/游标/facets、`W3a` ApiSource、`W3b` setQuery、`I2` 规则/打标/审核）、P4（`W4` 私网写入/桌面接口、`I3` 推送队列与原图签名）、P5（`W5`+`I5` 部署/备份/监控模板）已落地；2026-11-22 补齐 I1/I3 的接线缺口：真实 Pixiv 源（access/refresh token + OAuth 刷新）进入主循环、box 侧签名原图端点、decision→enqueue→push（含删除事件与 ack 追踪）。2026-11-23 完成 I2 规则层（`items.decision` 自动写 `allow/block/review`，补标、审核、规则草稿、快照/热重载与指标已接通）并把打标后端连续失败接入告警（`086cfcb`）。2026-11-27/28 线上已部署 `kanalib-web`、box `kanalib-ingest`、备份/健康 timer、keepalive 与告警收件箱；`/api/desktop/*` 服务端可用，但桌面客户端 `kanalib-sync` 仅支持本地目录单向发布，pull/回传未做；`I5` 剩余 ACL 逐条核对、告警阈值与回滚演练。本文件只回答“哪些能同时做、按什么优先级做、每个工作流怎么落地”，不含工时与排期。
 >
-> 组件选型与可复用项目：[p2-reuse-research.md](p2-reuse-research.md)（P2 之后的 crate/项目、许可、版本冲突与复用级别）。
+> 组件选型与可复用项目：[research.md](research.md)（P2 之后的 crate/项目、许可、版本冲突与复用级别）。
 
 ## 0. 阅读方式
 
@@ -379,7 +379,7 @@
 
 ### P4 · 推送 / 删除 / 原图签名（`I3` / F-089）
 
-**目标**：box 把 allow 批次可靠推给网页，并能签发短期原图 URL。**状态：已实现（2026-11-22）；尚未接进主循环，等待 P3 产生 `allow` 决策。**
+**目标**：box 把 allow 批次可靠推给网页，并能签发短期原图 URL。**状态：已实现并接入主循环（2026-11-23 起实机推送 allow/delete 批次，`--replay-push` 可重放）。**
 
 **落点**：`crates/kanalib-ingest/src/push.rs`、`crates/kanalib-ingest/src/media.rs`（或等价模块）。
 
@@ -411,7 +411,7 @@
 
 ### P5 · 桌面桥接客户端（`P5` / 可选）
 
-**目标**：桌面可选拉取/回传，默认关闭，关闭时零影响。
+**目标**：桌面可选拉取/回传，默认关闭，关闭时零影响。**状态：服务端 `GET /api/desktop/pull`、`POST /api/desktop/push`、`/items`、`/upload` 已上线并有集成测试；桌面客户端 `kanalib-sync` 只实现“本地目录 → web”单向发布，pull 与回传未做。**
 
 **落点**
 
@@ -441,7 +441,7 @@
 
 ### P5 · 部署、反代、备份、监控（`W5` + `I5`）
 
-**目标**：两侧可独立重启、可回滚、可告警。**状态：部署/备份/监控模板已落地（2026-11-22）；实机安装与告警通道未验收。**
+**目标**：两侧可独立重启、可回滚、可告警。**状态：实机安装已完成（2026-11-27/28）：`kanalib-web`、box `kanalib-ingest`、web/box 备份 timer、health timer、keepalive timer 与告警收件箱均上线；剩余告警阈值调优、ACL 逐条核对与回滚演练未验收。**
 
 **落点**：部署脚本、Nginx 配置、systemd/服务单元、备份任务、监控项；不改业务逻辑。
 

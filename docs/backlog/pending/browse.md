@@ -1,6 +1,6 @@
 # 浏览与查看
 
-> 上级索引：[../README.md](../README.md) · 文档地图：[README](../README.md) · 第三轮任务包：[round-3.md](../../archive/2026-11/round-3.md)
+> 上级索引：[../../README.md](../../README.md)
 
 ## F-003 图片对比
 
@@ -643,7 +643,7 @@
 
 ## F-087 网页横向导航改版（2026-11-21 登记）
 
-> 规格全文：[../web-rail-horizontal.md](../web-rail-horizontal.md)。本节只保留登记与边界。
+> 规格全文：[../photo-wall-v3.md](../photo-wall-v3.md) 附录。本节只保留登记与边界。
 
 - **现状**：`web/src/components/Sidebar.tsx` 是 120px 竖排「缝」（`writing-mode: vertical-rl`），窄屏 ≤760 变底部条；`--seam-w` 同时被 `Wall.tsx` 的缝区命中、`inspector.css`/`detail.css` 的定位读取。
 - **目标**：208px 横排文字导航（图标 + 13px 文字），可折叠到 60px；≤760 底部横向条；≤560 主入口 5 个 + 「更多」。

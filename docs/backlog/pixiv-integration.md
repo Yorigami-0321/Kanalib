@@ -1,12 +1,12 @@
 # Pixiv 归档能力合并计划（v2，调研稿）
 
-> 登记：[F-084–F-090](registry.md) · 侧栏：[web-rail-horizontal.md](web-rail-horizontal.md) · 网页轻量后端：[web-dynamic-backend.md](web-dynamic-backend.md) · 入库过滤服务：[ingest-service.md](ingest-service.md) · 三端互联：[easytier-connectivity.md](easytier-connectivity.md)
+> 登记：[F-084–F-090](registry.md) · 侧栏：[photo-wall-v3.md](photo-wall-v3.md) · 网页轻量后端：[web-dynamic-backend.md](web-dynamic-backend.md) · 入库过滤服务：[ingest-service.md](ingest-service.md) · 三端互联：[easytier-connectivity.md](easytier-connectivity.md)
 >
 > 并行拆分：[execution-workstreams.md](execution-workstreams.md)（P0 契约闸门 → P1–P5 车道、文件所有权与派发顺序）。
 >
-> 组件选型：[p2-reuse-research.md](p2-reuse-research.md)（P2 之后的 Pixiv 客户端、网页后端、打标、签名与队列复用结论）。
+> 组件选型：[research.md](research.md)（P2 之后的 Pixiv 客户端、网页后端、打标、签名与队列复用结论）。
 >
-> 状态：**只做调研与计划，不改代码**。2026-11-21 用户指示：
+> 状态：**计划已进入实现（2026-11-29 复核）**。F-087 侧栏、F-084–F-086 入库、F-089 规则/推送、F-088 网页后端与 `kanalib-sync` 单向发布均已落地；仅 P5 桌面 pull/回传客户端与 ugoira 未做。2026-11-21 用户指示：
 > 1. 网页侧栏文字全部改横排，不要竖排；其余按推荐方案。
 > 2. 保留 Pixiv API 接口，但**所有外部来源图片必须经独立「入库过滤服务」中转，不能直接接入网页**。
 > 3. **不做统一后端**：网页在 2c2g 轻量云上使用自己的轻量后端；桌面端现有功能不拆分，继续作为工作台。
@@ -203,7 +203,7 @@
 
 ## 6. 网页前端
 
-- 侧栏：120px 竖排「缝」→ 208px 横排文字；折叠 60px；≤760 底部横向条。详见 [web-rail-horizontal.md](web-rail-horizontal.md)。
+- 侧栏：120px 竖排「缝」→ 208px 横排文字；折叠 60px；≤760 底部横向条。详见 [photo-wall-v3.md](photo-wall-v3.md) 附录。
 - 数据源：`StaticSource` 保留；新增 `ApiSource`，`VITE_WALL_SOURCE=api|static` 切换；默认 static，云上部署用 api。
 - 搜索/筛选/排序/计数：api 模式走网页后端；static 模式保持现有浏览器侧逻辑。
 - 新路由：`#/authors`、`#/u/<id>`、`#/works/<id>`、`#/collections`、`#/c/<id>`；**不使用 `#/a/`**。
@@ -289,41 +289,41 @@
 
 > 顺序按依赖排，不写工时。P1 可独立先落；P2 的条目契约必须先于 P3/P4。
 
-### P0 决策与文档（本任务）
+### P0 决策与文档（已完成）
 
 - 产出：本文 + 侧栏 + 网页后端 + 入库服务 + registry/overview 登记。
 - 退出：用户确认 §13 决策；文档自检通过。
 
-### P1 网页侧栏横向化
+### P1 网页侧栏横向化（已完成）
 
 - 范围：只改 `web/` 导航层，不动数据与后端。
 - 任务：`Sidebar.tsx`、`sidebar.css`、`styles.css`、`layout.ts`；保留 `.seam`/`--seam-w` 兼容。
 - 退出：1440/1280/1024/900/760/390 六档截图；折叠持久化；现有 `wall_*` 探针通过；无横向溢出。
 
-### P2 条目契约与入库服务骨架
+### P2 条目契约与入库服务骨架（已实现；ugoira 未做）
 
 - 范围：`kanalib-wall-model`、`kanalib-ingest` 骨架、Pixiv 适配、下载队列、作品/作者。
 - 任务：来源接口、OAuth、节流、`.part`/Range、ugoira、服务 schema、健康检查。
 - 退出：mock Pixiv 全链路；下载中断恢复；作品/页/作者正确；**暂不推送网页**。
 
-### P3 打标与过滤
+### P3 打标与过滤（已完成）
 
 - 范围：`tagging.rs`、`rules.rs`、`review.rs`、管理页。
 - 任务：模型后端、超时、黑名单/规则、**标签不足补标**、决策记录、review 放行/拒绝、fail-closed。
 - 退出：黑名单命中必 block；模型失败必 review；规则版本可追溯；无未过滤条目外发。
 
-### P4 网页轻量后端与动态化
+### P4 网页轻量后端与动态化（已完成）
 
 - 范围：`kanalib-web`、内部 ingest 接口、`ApiSource`、作者/作品/收藏夹页、媒体。
 - 任务：独立 SQLite、只读 API、HMAC 批次、缩略图、签名回源、SPA 托管。
 - 退出：2c2g 压测达标；只出现 allow 条目；静态/动态同形状；网页 build + 探针通过。
 
-### P5 桌面桥接（可选）
+### P5 桌面桥接（可选；服务端接口已完成，客户端仅单向发布）
 
 - 范围：pull/push、设备令牌、冲突列表；不改现有桌面功能。
 - 退出：拉取到独立目录并可扫描；回传标签/星级/收藏；冲突可见；关闭开关后零影响。
 
-### P6 运维与硬化
+### P6 运维与硬化（主体已完成；告警阈值/回滚演练未验收）
 
 - 范围：备份、日志、限流、监控、部署脚本、回滚、EasyTier 接入。
 - 退出：box/云两侧可独立重启；推送重放不重复；密钥轮换；告警可到达；公网写路由 404；私网内 `DIRECT`。
@@ -405,8 +405,8 @@
 - 参考项目：<https://github.com/Tumber-ZM/Pixiv-Archive>（GPL-3.0，2026-11-21 `main`）。
 - 静态契约：[photo-wall-contract.md](photo-wall-contract.md) v1。
 - 视觉规格：[photo-wall-v3.md](photo-wall-v3.md) 十一条硬规则。
-- 侧栏：[web-rail-horizontal.md](web-rail-horizontal.md)。
+- 侧栏：[photo-wall-v3.md](photo-wall-v3.md) 附录。
 - 网页轻量后端：[web-dynamic-backend.md](web-dynamic-backend.md)。
 - 入库过滤服务：[ingest-service.md](ingest-service.md)。
 - 三端互联：[easytier-connectivity.md](easytier-connectivity.md)。
-- 调研准则：[README.md](README.md)。
+- 调研准则：[../README.md](../README.md)。

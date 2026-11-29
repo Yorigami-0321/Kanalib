@@ -1,6 +1,6 @@
 # 全局约束（不要回退）
 
-> 上级索引：[../FEATURE-BACKLOG.md](../FEATURE-BACKLOG.md) · 文档地图：[README](./README.md)
+> 上级索引：[../README.md](../README.md)
 
 - **安全**：绝不自动删除；删除只进 Windows 回收站且仅限本地固定磁盘；保护路径优先保留且不可移入回收站；只读来源不写回；移除来源/资产只动 DB，不改磁盘文件。
 - **性能**：100k 历史基线 151.5fps / present p99 15.84ms / 峰值 329MB；搜索以「同一份库上的实测上限」为口径（2026-10-27 决定：`p95 <150ms` 不再是硬门禁）——当前记录：名称排序 p95 133ms 达标，命中全库的非名称排序 p95 276–304ms 为已知上限，瓶颈是临时 B 树排序；数字口径与用的哪份库见 [pending/search-organization.md](pending/search-organization.md)；相似扫描 100k 约 2.7–3.0s；冷导入 100k 42.3min（ffmpeg 阶段 1）。任何重写不得劣于这些记录值，或必须给出新的实测上限与原因；引用数字必须说明用的是哪份库。
@@ -19,7 +19,7 @@
 - **许可**：项目 MIT；ffmpeg 当前 `runtime/ffmpeg` 为 LGPL shared、`tools/ffmpeg` GPL 仅本地开发，不得把 GPL 随包；`rawloader`/`libheif` 为 LGPL、`epub` 为 GPL-3.0，引入前必须做分发审查；crate 版本落库前复核。
 - **搜索/标签语义**：类别、`group:`、`path:`、`size:`、`date:`、`is:failed/damaged`、比较符与 warnings 保持；标签别名/合并后旧名仍可搜；非本地 `source:` 仍明确提示不支持。
 - **来源/数据**：本地优先，多来源=多本地文件夹；SQLite WAL；恢复/备份前独占；远程源只读；`docs/FFMPEG.md` 为 ffmpeg 细节的权威记录。
-- **备份（F-061）**：默认写入 `.kanalib/backups`；备份前 WAL checkpoint，使用 rusqlite backup；备份库必须 `integrity_check=ok` 且关键表计数一致；拒绝覆盖已有目标；扫描中拒绝；失败不修改源库；备份为单文件（DELETE 日志模式）。自动定时/恢复仍未做，不要把手动备份误当恢复方案。
+- **备份（F-061）**：默认写入 `.kanalib/backups`；备份前 WAL checkpoint，使用 rusqlite backup；备份库必须 `integrity_check=ok` 且关键表计数一致；拒绝覆盖已有目标；扫描中拒绝；失败不修改源库；备份为单文件（DELETE 日志模式）。日/周自动备份、保留策略与“校验 + safety backup + 下次启动应用”的暂存恢复已实现；**未做** VACUUM/大库进度与取消/设置导入导出/云备份。
 - **日志/诊断（F-062）**：正常 GUI 默认 `.kanalib/logs/kanalib.log`（10MiB/5 个/14 天，`KANALIB_LOG_*` 可调）；`KANALIB_LOG_FILE` 精确覆盖、headless 写 `.kanalib/headless.log`；诊断快照只读，脱敏 URL 凭据与 token 类键值；不要在日志/诊断中输出环境变量全量或凭据。
 - **来源监听/排除（F-030/31/32）**：监听只改 DB/内存，绝不删磁盘；只有来源可访问且 `NotFound` 时才移除记录；离线/权限/不确定一律保留；被排除但仍在磁盘上的文件不能被当作重命名来源；无过滤配置走 walkdir 快路径，启用过滤时关闭 gitignore 语义；默认 `include_hidden=true` 保持旧扫描结果。
 - **忽略/移除（F-037，第三轮）**：忽略判定只有一套——`scan_filter.rs` 编译规则 + `state.rs` 统一入口，重扫与监听共用；忽略列表（路径/SHA1/glob）只写 `settings` JSON，**不得为它另加 schema 迁移**；「从图库移除」只动 DB，磁盘文件必须原样保留，恢复后重新可导入。
