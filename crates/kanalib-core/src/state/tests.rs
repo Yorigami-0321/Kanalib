@@ -1,5 +1,11 @@
 use super::*;
+use crate::db::StoredMeta;
+use crate::ffmpeg::{self, ThumbJob};
+use crate::media;
+use crate::model::PendingCleanup;
 use crate::undo::TagOrigin;
+use image::{Rgb, RgbImage};
+use std::time::Instant;
 
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(

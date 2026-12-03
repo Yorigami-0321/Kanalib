@@ -37,7 +37,8 @@ FORBIDDEN_DEPS = {
 # 单文件行数预算：已知的大文件按当前行数冻结，只许变小；其余文件统一上限。
 DEFAULT_LINE_BUDGET = 2000
 LINE_BUDGET = {
-    "crates/kanalib-core/src/state.rs": 6528,
+    "crates/kanalib-core/src/state.rs": 4155,
+    "crates/kanalib-core/src/state/helpers.rs": 2450,
     "crates/kanalib-core/src/state/tests.rs": 2750,
     "crates/kanalib-core/src/db.rs": 5509,
     "crates/kanalib-core/src/db/tests.rs": 2700,
