@@ -2174,7 +2174,7 @@ impl AppState {
 
     /// 导出相册路径清单（不复制文件）；已存在的目标文件不会被覆盖。
     pub fn export_collection_paths(&self, id: i64, destination: &Path) -> Result<usize> {
-        Db::open(&self.db_path)?.export_collection_paths(id, destination)
+        Db::open_read(&self.db_path)?.export_collection_paths(id, destination)
     }
 
     pub fn retry_failed(&self) -> Result<usize> {
