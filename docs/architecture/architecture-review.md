@@ -284,19 +284,19 @@
 
 | ID | 状态 | 落地内容 | 验证 |
 |---|---|---|---|
-| AR-01 | 第一阶段完成 | `Db::open_read`（只读连接 + `query_only`）；`Db::open` 迁移只在进程内首次执行，之后走 `user_version` 校验的快路径；`busy_handler` 计数替代 `busy_timeout`；新增 `db::open_stats()`；`kanalib-publish` 改用 `open_read` | `crates/kanalib-core/tests/db_open_metrics.rs` 3 例；发布器只读库用例 |
+| AR-01 | 已完成 | `Db::open_read`（只读连接 + `query_only`）；`Db::open` 迁移只在进程内首次执行，之后走 `user_version` 校验的快路径；`busy_handler` 计数替代 `busy_timeout`；新增 `db::open_stats()`；`kanalib-publish` 与 `state.rs` 的只读查询改用 `open_read`，写路径保留 `open` | `crates/kanalib-core/tests/db_open_metrics.rs` 3 例；发布器只读库用例；`cargo test -p kanalib-core --lib` |
 | AR-02 | 已建立 | `.github/workflows/ci.yml`：架构守卫 + Rust server/desktop + 前端 pnpm；新增 `scripts/architecture_guard.py`（依赖方向、单文件预算、pnpm lockfile、submodule 清单） | 本地 `python scripts/architecture_guard.py` 通过 |
 | AR-03 | 已完成 | `routes::public_router` / `private_router` 返回 `PublicRouter` / `PrivateRouter`，只能交给配套的 `serve_public` / `serve_private`；新增 `tests/routes_guard.rs` 私网路径 404 守卫 | `cargo test -p kanalib-web --test routes_guard` 5 例 |
 | AR-04 | 已完成 | 根 `fixtures/contract/item.golden.json` 单一 fixture：wall-model 生产端转换、web 私网入库→公开 API、publish 静态分片、前端 `normalizeItem`/搜索索引四条路径共用；共享字段逐项断言 | `cargo test -p kanalib-wall-model --test contract_golden`、`-p kanalib-web --test contract_golden`、`-p kanalib-publish --test contract_golden`；`pnpm test` |
 | AR-05 | 已关闭 | 见 2026-12-01 复核 | — |
 | AR-06 | 已完成 | `sidecar::TaggerPhase`（Stopped/Starting/Ready/Backoff/Stopping）+ `TaggerSupervisorStatus`；冷启动耗时写入日志与状态；UI 新增「正在启动」分支 | `cargo check -p kanalib-ui` / `-p kanalib-core` |
 | AR-07 | 已完成 | 两个 router 都挂 `CompressionLayer`（依赖早已启用）；Nginx 模板补 `gzip` | `routes_guard::json_responses_are_gzip_encoded` |
-| AR-08 | 阶段一完成 | 测试模块外移 + 五处模块拆分：`state.rs` 9237→4155（扫描/索引/缩略图自由函数 → `state/helpers.rs`）、`db.rs` 8174→4003（迁移 → `db/migrate.rs`、标签派生 → `db/tags.rs`、搜索 SQL/游标 → `db/search_sql.rs`）、`app.rs` 6192→3966（`impl Render` → `app/render.rs`）、`settings.rs` 5178→2222（`render_settings` → `settings/render.rs`）；预算同步下调并纳入新文件 | `cargo check -p kanalib-core --tests`、`cargo check -p kanalib-ui`、`cargo test -p kanalib-ui --lib` |
-| AR-09 | 已完成 | `crypto.rs` 写明重放威胁模型（批次幂等）；Nginx 给 `/api`、`/media` 加 `limit_req` + 429 | 代码注释 + 模板评审 |
+| AR-08 | 阶段一完成 | 测试模块外移 + 五处模块拆分：`state.rs` 9237→4155（扫描/索引/缩略图自由函数 → `state/helpers.rs`）、`db.rs` 8174→4003（迁移 → `db/migrate.rs`、标签派生 → `db/tags.rs`、搜索 SQL/游标 → `db/search_sql.rs`）、`app.rs` 6192→3966（`impl Render` → `app/render.rs`）、`settings.rs` 5178→2222（`render_settings` → `settings/render.rs`）；预算同步下调并纳入新文件 | `cargo check -p kanalib-core --tests`、`cargo check -p kanalib-ui`、`cargo test -p kanalib-core --lib`（190 通过，27 例本机环境失败）、`cargo test -p kanalib-ui --lib`（79 通过） |
+| AR-09 | 已完成 | `crypto.rs` 写明重放威胁模型；Nginx 给 `/api`、`/media` 加 `limit_req` + 429；不引入 nonce 缓存，同 `batch_id` 重放由幂等键吸收，超出时间窗仍拒绝 | 代码注释 + 模板评审 + `web_flow` 签名/时间窗用例 |
 | AR-10 | 已完成 | `kanalib-sync` 补 5 个纯函数单元测试（扩展名、标签解析、SHA1 向量、meta 派生） | `cargo test -p kanalib-sync` |
 | AR-11 | 已完成 | 网络恢复后安装 `vitest@5.1.2`，新增 `pnpm test`；覆盖 `filters.ts`（解析/匹配/排除/回退）、`expand.ts`（contain 矩形/展开窗口）、`shuffle.ts`（散列/种子/追加顺序）与 AR-04 契约 fixture，共 18 例 | `pnpm test`、`pnpm typecheck` |
 
-**仍未覆盖**：AR-08 的业务层拆分（四个文件已先把测试外移并下调预算，`impl` 与自由函数尚未按扫描/标签/备份等用例继续拆）；`state.rs` 仍有写路径与测试夹具使用 `Db::open`，只读调用已切到 `open_read`。
+**仍未覆盖**：AR-08 的更细粒度方法拆分（`impl Db`、`impl AppState`、`KanalibApp` 内仍有按业务聚合的大块方法），以及正常文件系统/真实浏览器上的最终回归；功能审计项本身已无未处理项。
 
 **验证口径**：本机 Windows 沙箱不支持 SQLite 临时文件的 rename 语义（`os error 650`）与部分临时库打开（`SQLITE_CANTOPEN`），
 `kanalib-core` 库测试中涉及备份/还原/缩略图 rename 的 27 例、`kanalib-web` 中 5 例上传/回源用例、`kanalib-publish` 中写盘用例

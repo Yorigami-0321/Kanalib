@@ -71,6 +71,8 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: rustfmt
+        run: cargo fmt --check -p kanalib-ui -p kanalib
       - name: clippy（告警可见，暂不阻断）
         run: cargo clippy -p kanalib -p kanalib-ui --all-targets --message-format=short
       - name: test
