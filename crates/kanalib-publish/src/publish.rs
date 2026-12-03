@@ -235,8 +235,8 @@ pub fn run(options: &Options) -> Result<Stats> {
     if !options.db_path.is_file() {
         bail!("数据库不存在：{}", options.db_path.display());
     }
-    eprintln!("[kanalib-publish] 注意：打开库时会执行 core 迁移（补列/建索引），与桌面行为一致");
-    let db = Db::open(&options.db_path)
+    // 发布只读：用 READ_ONLY 连接，不跑迁移、不写 WAL，只读挂载上也能完成导出。
+    let db = Db::open_read(&options.db_path)
         .with_context(|| format!("打开数据库失败：{}", options.db_path.display()))?;
     let folders = resolve_folders(&db, &options.roots)?;
     if folders.is_empty() {

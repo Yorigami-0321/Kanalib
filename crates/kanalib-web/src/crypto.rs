@@ -8,6 +8,21 @@ use sha2::{Digest, Sha256};
 type HmacSha256 = Hmac<Sha256>;
 
 /// 签名允许的时钟偏移。
+///
+/// # 重放威胁模型
+///
+/// 批次签名规范串是 `POST\n{path}\n{batch_id}\n{timestamp}\n{sha256(body)}`，
+/// 路径与批次 id 都在签名内，所以：
+///
+/// - 换路径重放：签名不匹配，直接 401；
+/// - 换 body 重放：body 哈希不匹配，直接 401；
+/// - 原样重放同一个批次：时间戳落在 ±`MAX_CLOCK_SKEW_SECS` 内会通过验签，
+///   但 `db::apply_ingest_batch` 以 `push_batches.batch_id` 去重，重复批次直接返回
+///   `duplicate: true`，不产生任何写入；
+/// - 超出窗口重放：401。
+///
+/// 因此不需要额外的 nonce 缓存：唯一允许通过的重复请求在数据层是幂等的。
+/// 若将来引入非幂等写路由（例如「删除所有」），必须给它单独的批次 id 或补 nonce。
 pub const MAX_CLOCK_SKEW_SECS: i64 = 300;
 
 pub fn unix_now() -> i64 {

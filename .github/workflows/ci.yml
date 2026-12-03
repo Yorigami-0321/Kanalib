@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  architecture:
+    name: 架构守卫
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.SUBMODULE_TOKEN || github.token }}
+      - name: 依赖方向 / 文件预算 / pnpm / submodule
+        run: python3 scripts/architecture_guard.py
+
+  rust-server:
+    name: Rust · core/web/publish/ingest/sync
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.SUBMODULE_TOKEN || github.token }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+
+      - name: rustfmt
+        run: >
+          cargo fmt --check
+          -p kanalib-core -p kanalib-wall-model -p kanalib-publish
+          -p kanalib-web -p kanalib-ingest -p kanalib-sync
+
+      # 已清零的 crate 用 -D warnings 硬门禁；其余先记录告警，随 AR-08 模块拆分逐步收紧。
+      - name: clippy -D warnings
+        run: cargo clippy -p kanalib-web -p kanalib-wall-model --all-targets -- -D warnings
+
+      - name: clippy（告警可见，暂不阻断）
+        run: >
+          cargo clippy
+          -p kanalib-core -p kanalib-publish -p kanalib-ingest -p kanalib-sync
+          --all-targets --message-format=short
+
+      - name: test
+        run: >
+          cargo test
+          -p kanalib-core -p kanalib-wall-model -p kanalib-publish
+          -p kanalib-web -p kanalib-ingest -p kanalib-sync
+
+  rust-desktop:
+    name: Rust · 桌面 UI
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.SUBMODULE_TOKEN || github.token }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: clippy（告警可见，暂不阻断）
+        run: cargo clippy -p kanalib -p kanalib-ui --all-targets --message-format=short
+      - name: test
+        run: cargo test -p kanalib-ui -p kanalib
+
+  web:
+    name: 前端 · pnpm
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.SUBMODULE_TOKEN || github.token }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build

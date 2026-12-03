@@ -14,7 +14,12 @@ use axum::{
     response::Response,
     routing::{get, post},
 };
+use std::{
+    convert::Infallible,
+    task::{Context, Poll},
+};
 use tower::ServiceExt;
+use tower_http::compression::CompressionLayer;
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::{
@@ -53,8 +58,106 @@ async fn security_headers(request: Request, next: Next) -> Response {
     response
 }
 
-pub fn public_router(state: AppState) -> Router {
-    Router::new()
+/// 公网 listener 专用路由。
+///
+/// 不对 `Router` 实现 `Deref`/`From`，只能通过 [`serve_public`] 交给公开 listener；
+/// 把私网路由挂到公网在类型上就不成立。
+#[derive(Clone)]
+pub struct PublicRouter(Router);
+
+/// 私网（EasyTier）listener 专用路由。
+#[derive(Clone)]
+pub struct PrivateRouter(Router);
+
+impl tower::Service<Request<Body>> for PublicRouter {
+    type Response = Response;
+    type Error = Infallible;
+    type Future = <Router as tower::Service<Request<Body>>>::Future;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        <Router as tower::Service<Request<Body>>>::poll_ready(&mut self.0, cx)
+    }
+
+    fn call(&mut self, request: Request<Body>) -> Self::Future {
+        <Router as tower::Service<Request<Body>>>::call(&mut self.0, request)
+    }
+}
+
+impl tower::Service<Request<Body>> for PrivateRouter {
+    type Response = Response;
+    type Error = Infallible;
+    type Future = <Router as tower::Service<Request<Body>>>::Future;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        <Router as tower::Service<Request<Body>>>::poll_ready(&mut self.0, cx)
+    }
+
+    fn call(&mut self, request: Request<Body>) -> Self::Future {
+        <Router as tower::Service<Request<Body>>>::call(&mut self.0, request)
+    }
+}
+
+/// 把新type接到 axum 的 listener 上：内部仍是同一个 `Router`，只是外层类型绑定了 listener 角色。
+macro_rules! impl_incoming_service {
+    ($router:ty) => {
+        impl<'a> tower::Service<axum::serve::IncomingStream<'a, tokio::net::TcpListener>>
+            for $router
+        {
+            type Response = <Router as tower::Service<
+                axum::serve::IncomingStream<'a, tokio::net::TcpListener>,
+            >>::Response;
+            type Error = <Router as tower::Service<
+                axum::serve::IncomingStream<'a, tokio::net::TcpListener>,
+            >>::Error;
+            type Future = <Router as tower::Service<
+                axum::serve::IncomingStream<'a, tokio::net::TcpListener>,
+            >>::Future;
+
+            fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+                <Router as tower::Service<
+                    axum::serve::IncomingStream<'a, tokio::net::TcpListener>,
+                >>::poll_ready(&mut self.0, cx)
+            }
+
+            fn call(
+                &mut self,
+                stream: axum::serve::IncomingStream<'a, tokio::net::TcpListener>,
+            ) -> Self::Future {
+                <Router as tower::Service<
+                    axum::serve::IncomingStream<'a, tokio::net::TcpListener>,
+                >>::call(&mut self.0, stream)
+            }
+        }
+    };
+}
+
+impl_incoming_service!(PublicRouter);
+impl_incoming_service!(PrivateRouter);
+
+/// 公开 listener 服务循环：只接受 [`PublicRouter`]。
+pub async fn serve_public<F>(
+    listener: tokio::net::TcpListener,
+    router: PublicRouter,
+    shutdown: F,
+) -> std::io::Result<()>
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    axum::serve(listener, router)
+        .with_graceful_shutdown(shutdown)
+        .await
+}
+
+/// 私网 listener 服务循环：只接受 [`PrivateRouter`]。
+pub async fn serve_private(
+    listener: tokio::net::TcpListener,
+    router: PrivateRouter,
+) -> std::io::Result<()> {
+    axum::serve(listener, router).await
+}
+
+pub fn public_router(state: AppState) -> PublicRouter {
+    let inner = Router::new()
         .route("/api/health", get(read::health))
         .route("/api/index", get(read::index))
         .route("/api/items", get(read::items))
@@ -74,11 +177,13 @@ pub fn public_router(state: AppState) -> Router {
         .route("/original/{id}", get(original_not_available))
         .fallback(public_fallback)
         .layer(middleware::from_fn(security_headers))
-        .with_state(state)
+        .layer(CompressionLayer::new())
+        .with_state(state);
+    PublicRouter(inner)
 }
 
-pub fn private_router(state: AppState) -> Router {
-    Router::new()
+pub fn private_router(state: AppState) -> PrivateRouter {
+    let inner = Router::new()
         .route("/api/health", get(read::health))
         .route("/internal/ingest/batch", post(ingest::batch))
         .route("/internal/ingest/delete", post(ingest::delete_batch))
@@ -93,7 +198,9 @@ pub fn private_router(state: AppState) -> Router {
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .fallback(private_fallback)
         .layer(middleware::from_fn(security_headers))
-        .with_state(state)
+        .layer(CompressionLayer::new())
+        .with_state(state);
+    PrivateRouter(inner)
 }
 
 async fn private_fallback() -> Response {

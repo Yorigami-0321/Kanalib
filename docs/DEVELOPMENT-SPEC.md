@@ -169,10 +169,14 @@ node scripts/wall_shots.mjs --base http://127.0.0.1:4273/ --out web/screenshots/
 ```powershell
 cargo check --workspace
 cargo test                          # default-members：. / kanalib-core / kanalib-publish / kanalib-ui
+python scripts/architecture_guard.py   # 依赖方向 / 单文件预算 / pnpm lockfile / submodule 清单
 python scripts/wall_manifest_check.py web/public/data
 ```
 
 - **不把 `cargo test --workspace` 当门禁**（会连带 vendor 测试的既有编译失败）。
+- CI 见 `.github/workflows/ci.yml`：架构守卫、Rust（server / desktop 两个 runner）、前端 `pnpm build`。
+  `kanalib-web` 与 `kanalib-wall-model` 已用 `clippy -D warnings` 硬门禁，其余 crate 暂为告警，随模块拆分收紧。
+- 新增私网路由时同步更新 `crates/kanalib-web/tests/routes_guard.rs` 的 `PRIVATE_ONLY` 清单，否则守卫覆盖不到。
 - `cargo test` 已含 `kanalib-publish`，不必再单独跑 `cargo test -p kanalib-publish`；只有需要单独定位发布器时才用 `-p` 收窄。
 - 发布器改动必须验证**二跑幂等**（第二次不重编、不重写）。
 - 真实库重导（`LEDGER_VERSION` 升级触发全量重编）属于高成本操作，需用户单独确认，不在日常批次里执行。当前 `web/dist/data` 实测约 398 MB / 3009 张 jpg。

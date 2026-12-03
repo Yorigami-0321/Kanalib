@@ -192,7 +192,7 @@ fn parse_term(token: &str) -> Option<SearchTerm> {
     }
 
     let mut field = SearchField::Any;
-    if let Some((prefix, suffix)) = rest.split_once(|ch| ch == ':' || ch == '：')
+    if let Some((prefix, suffix)) = rest.split_once([':', '：'])
         && !prefix.is_empty()
         && let Some(alias) = field_alias(prefix)
     {

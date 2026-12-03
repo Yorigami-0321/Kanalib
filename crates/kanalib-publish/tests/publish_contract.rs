@@ -1471,6 +1471,34 @@ fn index_only_rebuild_touches_no_images_or_ledger() {
 }
 
 #[test]
+fn publish_reads_read_only_database_file() {
+    let fixture = Fixture::new("readonly-db");
+    let db = fixture.open();
+    fixture.add(&db, "a.png", 100, &sha1_of(1), true);
+    drop(db);
+
+    // 模拟只读介质：库文件加只读属性后仍必须能完成发布。
+    let original = fs::metadata(&fixture.db_path).unwrap().permissions();
+    let mut readonly = original.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(&fixture.db_path, readonly).unwrap();
+
+    // 用 dry-run 覆盖完整的「读库 + 组装导出」路径：
+    // 写盘部分依赖 rename，在部分沙箱/网络盘上不可用，不是本用例要验证的点。
+    let mut options = fixture.options();
+    options.dry_run = true;
+    let result = run(&options);
+
+    let mut restore = fs::metadata(&fixture.db_path).unwrap().permissions();
+    restore.set_readonly(false);
+    fs::set_permissions(&fixture.db_path, restore).unwrap();
+
+    let stats = result.expect("只读库文件也应能完成发布读取");
+    assert_eq!(stats.exported, 1);
+    assert!(!options.out_dir.exists(), "dry-run 不应写导出目录");
+}
+
+#[test]
 fn index_only_cli_needs_no_database() {
     let fixture = Fixture::new("search-cli");
     let db = fixture.open();

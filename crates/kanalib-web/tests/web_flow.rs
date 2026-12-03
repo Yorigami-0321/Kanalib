@@ -4,6 +4,7 @@ use axum::{
     Router,
     body::Body,
     http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header},
+    response::Response,
 };
 use http_body_util::BodyExt;
 use kanalib_wall_model::{IngestBatch, IngestDelete, IngestDeleteItem};
@@ -11,14 +12,15 @@ use kanalib_web::{AppState, crypto, db, routes, state::WriteConfig};
 use rusqlite::params;
 use serde_json::Value;
 use std::collections::HashSet;
+use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tower::ServiceExt;
 
 struct Fixture {
     _dir: tempfile::TempDir,
-    public: Router,
-    private: Router,
+    public: routes::PublicRouter,
+    private: routes::PrivateRouter,
 }
 
 fn fixture() -> Fixture {
@@ -127,12 +129,15 @@ fn extra_fixture() -> Fixture {
     fixture
 }
 
-async fn send(
-    app: &Router,
+async fn send<S>(
+    app: &S,
     method: Method,
     uri: &str,
     headers: &[(&str, &str)],
-) -> (StatusCode, HeaderMap, Vec<u8>) {
+) -> (StatusCode, HeaderMap, Vec<u8>)
+where
+    S: tower::Service<Request<Body>, Response = Response, Error = Infallible> + Clone,
+{
     let mut builder = Request::builder().method(method).uri(uri);
     for (name, value) in headers {
         builder = builder.header(*name, *value);
@@ -151,7 +156,10 @@ async fn send(
     (status, headers, body)
 }
 
-async fn get_json(app: &Router, uri: &str) -> (StatusCode, Value) {
+async fn get_json<S>(app: &S, uri: &str) -> (StatusCode, Value)
+where
+    S: tower::Service<Request<Body>, Response = Response, Error = Infallible> + Clone,
+{
     let (status, _, body) = send(app, Method::GET, uri, &[]).await;
     let value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     (status, value)
@@ -1210,7 +1218,10 @@ fn write_fixture_with_limit(upload_limit: u64) -> Fixture {
     fixture
 }
 
-async fn execute(app: &Router, request: Request<Body>) -> (StatusCode, HeaderMap, Vec<u8>) {
+async fn execute<S>(app: &S, request: Request<Body>) -> (StatusCode, HeaderMap, Vec<u8>)
+where
+    S: tower::Service<Request<Body>, Response = Response, Error = Infallible> + Clone,
+{
     let response = app.clone().oneshot(request).await.expect("response");
     let status = response.status();
     let headers = response.headers().clone();
@@ -1288,12 +1299,15 @@ fn signed_thumb_headers(
     ]
 }
 
-async fn post_signed(
-    app: &Router,
+async fn post_signed<S>(
+    app: &S,
     uri: &str,
     headers: &[(String, String)],
     body: &[u8],
-) -> (StatusCode, Value) {
+) -> (StatusCode, Value)
+where
+    S: tower::Service<Request<Body>, Response = Response, Error = Infallible> + Clone,
+{
     let mut builder = Request::builder().method(Method::POST).uri(uri);
     for (name, value) in headers {
         builder = builder.header(name, value);

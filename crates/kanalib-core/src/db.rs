@@ -3,6 +3,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
@@ -28,6 +29,96 @@ use crate::undo::{TagOrigin, TagSnapshot};
 /// `migrate` 里用 `ALTER TABLE ... DEFAULT 'image'` 补齐，否则任何读取
 /// `media_kind` 的查询都会在旧库上报 "no such column"。
 const SCHEMA_VERSION: i64 = 11;
+
+/// 单次 `busy_handler` 最多重试次数；每次 1ms，等价于 5 秒 `busy_timeout`。
+const BUSY_RETRY_LIMIT: i32 = 5000;
+
+static OPEN_COUNT: AtomicU64 = AtomicU64::new(0);
+static MIGRATION_COUNT: AtomicU64 = AtomicU64::new(0);
+static FAST_OPEN_COUNT: AtomicU64 = AtomicU64::new(0);
+static BUSY_EVENTS: AtomicU64 = AtomicU64::new(0);
+static LAST_OPEN_MICROS: AtomicU64 = AtomicU64::new(0);
+static MAX_OPEN_MICROS: AtomicU64 = AtomicU64::new(0);
+
+/// 打开数据库的进程内累计指标；桌面端批量操作时可从设置页或日志读取。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DbOpenStats {
+    /// `Db::open*` 调用次数。
+    pub opens: u64,
+    /// 真正执行迁移/补列/建索引的次数。
+    pub migrations: u64,
+    /// 命中「本进程已迁移」快路径、跳过迁移段的次数。
+    pub fast_path_opens: u64,
+    /// SQLite 返回 busy 并进入等待的次数；批量写入时观察它判断锁竞争。
+    pub busy_events: u64,
+    pub last_open_micros: u64,
+    pub max_open_micros: u64,
+}
+
+/// 读取累计值；用于测试与诊断，不影响数据库内容。
+pub fn open_stats() -> DbOpenStats {
+    DbOpenStats {
+        opens: OPEN_COUNT.load(Ordering::Relaxed),
+        migrations: MIGRATION_COUNT.load(Ordering::Relaxed),
+        fast_path_opens: FAST_OPEN_COUNT.load(Ordering::Relaxed),
+        busy_events: BUSY_EVENTS.load(Ordering::Relaxed),
+        last_open_micros: LAST_OPEN_MICROS.load(Ordering::Relaxed),
+        max_open_micros: MAX_OPEN_MICROS.load(Ordering::Relaxed),
+    }
+}
+
+/// SQLite 的 busy 回调：计数 + 1ms 退避，超过上限才放弃。
+fn counting_busy_handler(attempts: i32) -> bool {
+    BUSY_EVENTS.fetch_add(1, Ordering::Relaxed);
+    if attempts >= BUSY_RETRY_LIMIT {
+        return false;
+    }
+    std::thread::sleep(Duration::from_millis(1));
+    true
+}
+
+fn install_busy_handler(conn: &Connection) -> Result<()> {
+    conn.busy_handler(Some(counting_busy_handler))?;
+    Ok(())
+}
+
+fn record_open(started: Instant) {
+    let micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+    LAST_OPEN_MICROS.store(micros, Ordering::Relaxed);
+    MAX_OPEN_MICROS.fetch_max(micros, Ordering::Relaxed);
+}
+
+/// 本进程内已经完整跑过迁移的库文件；避免每次读写都重复 `PRAGMA table_info` 与建索引。
+static SCHEMA_READY: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+
+fn schema_cached(path: &Path) -> bool {
+    SCHEMA_READY
+        .lock()
+        .map(|guard| guard.as_ref().is_some_and(|set| set.contains(path)))
+        .unwrap_or(false)
+}
+
+fn mark_schema_ready(path: &Path) {
+    if let Ok(mut guard) = SCHEMA_READY.lock() {
+        guard
+            .get_or_insert_with(HashSet::new)
+            .insert(path.to_path_buf());
+    }
+}
+
+/// 测试用：清空进程内缓存与计数，避免用例之间互相影响。
+#[doc(hidden)]
+pub fn reset_open_state() {
+    if let Ok(mut guard) = SCHEMA_READY.lock() {
+        guard.get_or_insert_with(HashSet::new).clear();
+    }
+    OPEN_COUNT.store(0, Ordering::Relaxed);
+    MIGRATION_COUNT.store(0, Ordering::Relaxed);
+    FAST_OPEN_COUNT.store(0, Ordering::Relaxed);
+    BUSY_EVENTS.store(0, Ordering::Relaxed);
+    LAST_OPEN_MICROS.store(0, Ordering::Relaxed);
+    MAX_OPEN_MICROS.store(0, Ordering::Relaxed);
+}
 const TAG_THRESHOLDS_KEY: &str = "tags.category_thresholds";
 /// 库内是否存在内置 lower() 与 Rust Unicode 小写不同的名称；避免每次打开全表探测。
 const NAME_FOLD_KEY: &str = "search.name_fold_unicode";
@@ -721,24 +812,63 @@ impl Drop for BackupTemp {
 
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
+        let started = Instant::now();
+        OPEN_COUNT.fetch_add(1, Ordering::Relaxed);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        if let Some(version) = migration_version(path)? {
-            backup_database(path, version)?;
+        // 备份必须发生在打开连接之前：一旦以 WAL 打开就会产生 -wal/-shm，
+        // 再整文件拷贝会得到三份互相不一致的快照。
+        let cached = schema_cached(path);
+        if !cached && let Some(legacy) = migration_version(path)? {
+            backup_database(path, legacy)?;
         }
         let conn = Connection::open(path)?;
-        conn.busy_timeout(Duration::from_secs(5))?;
+        install_busy_handler(&conn)?;
         let _ = conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get::<_, String>(0));
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         register_sql_functions(&conn)?;
-        migrate(&conn)?;
-        ensure_asset_columns(&conn)?;
-        ensure_tag_columns(&conn)?;
-        ensure_thumb_sources(&conn)?;
-        ensure_search_indexes(&conn)?;
-        conn.execute_batch("CREATE INDEX IF NOT EXISTS idx_assets_path ON assets(path);")?;
+
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap_or(0);
+        let fast = version >= SCHEMA_VERSION && cached;
+        if fast {
+            FAST_OPEN_COUNT.fetch_add(1, Ordering::Relaxed);
+        } else {
+            if cached && version < SCHEMA_VERSION {
+                log::warn!("库版本被外部回退，本次没有预迁移备份：{}", path.display());
+            }
+            migrate(&conn)?;
+            ensure_asset_columns(&conn)?;
+            ensure_tag_columns(&conn)?;
+            ensure_thumb_sources(&conn)?;
+            ensure_search_indexes(&conn)?;
+            conn.execute_batch("CREATE INDEX IF NOT EXISTS idx_assets_path ON assets(path);")?;
+            MIGRATION_COUNT.fetch_add(1, Ordering::Relaxed);
+            mark_schema_ready(path);
+        }
+
+        record_open(started);
+        Ok(Self {
+            conn,
+            name_fold: Mutex::new(None),
+        })
+    }
+
+    /// 只读打开：不迁移、不建索引、不写 WAL，仅用于纯查询路径。
+    ///
+    /// 连接带 `SQLITE_OPEN_READ_ONLY` 与 `PRAGMA query_only` 双重保护，
+    /// 误写会直接返回错误而不是悄悄改库。库不存在时返回错误（不创建空库）。
+    pub fn open_read(path: &Path) -> Result<Self> {
+        let started = Instant::now();
+        OPEN_COUNT.fetch_add(1, Ordering::Relaxed);
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        install_busy_handler(&conn)?;
+        conn.pragma_update(None, "query_only", true)?;
+        register_sql_functions(&conn)?;
+        record_open(started);
         Ok(Self {
             conn,
             name_fold: Mutex::new(None),

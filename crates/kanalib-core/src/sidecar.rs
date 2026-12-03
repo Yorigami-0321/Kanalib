@@ -11,7 +11,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::model::TagHit;
@@ -83,6 +83,72 @@ pub struct Sidecar {
 /// 单次请求的等待上限；超时后调用方会丢弃整个 sidecar（Drop 负责 kill），
 /// 避免模型/CUDA 卡死时扫描线程永久阻塞。
 const SIDECAR_READY_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// 打标服务的生命周期阶段；UI 用它区分「启动中 / 就绪 / 失败退避」。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaggerPhase {
+    /// 还没开始托管（或已被停止）。
+    #[default]
+    Stopped,
+    /// 进程已拉起，等 `/health` 通过。
+    Starting,
+    /// HTTP 可用。
+    Ready,
+    /// 启动失败，按退避等待下一次重试。
+    Backoff,
+    /// 应用退出，正在回收子进程。
+    Stopping,
+}
+
+/// 打标服务托管器的可观测状态；`None` 字段表示当前阶段没有该信息。
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct TaggerSupervisorStatus {
+    pub phase: TaggerPhase,
+    pub pid: Option<u32>,
+    /// 由本进程拉起（false 表示复用了已在跑的外部服务）。
+    pub managed: bool,
+    pub restart_count: u32,
+    pub last_error: Option<String>,
+    /// 当前退避还剩多少秒；仅 `Backoff` 阶段有意义。
+    pub backoff_secs: u64,
+    /// 冷启动耗时：从拉起进程到 `/health` 通过。
+    pub startup_millis: Option<u64>,
+    /// 最近一次进入就绪的 Unix 秒。
+    pub ready_since_unix: Option<i64>,
+}
+
+static TAGGER_STATUS: Mutex<TaggerSupervisorStatus> = Mutex::new(TaggerSupervisorStatus {
+    phase: TaggerPhase::Stopped,
+    pid: None,
+    managed: false,
+    restart_count: 0,
+    last_error: None,
+    backoff_secs: 0,
+    startup_millis: None,
+    ready_since_unix: None,
+});
+
+/// 当前打标服务托管状态；未启用托管时是 `Stopped`。
+pub fn tagger_supervisor_status() -> TaggerSupervisorStatus {
+    TAGGER_STATUS
+        .lock()
+        .map(|guard| guard.clone())
+        .unwrap_or_default()
+}
+
+fn update_tagger_status(update: impl FnOnce(&mut TaggerSupervisorStatus)) {
+    if let Ok(mut guard) = TAGGER_STATUS.lock() {
+        update(&mut guard);
+    }
+}
+
+fn unix_now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| i64::try_from(duration.as_secs()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
 const SIDECAR_TAG_TIMEOUT: Duration = Duration::from_secs(600);
 
 fn read_reply(lines: &Receiver<String>, timeout: Duration, what: &str) -> Result<String> {
@@ -431,9 +497,15 @@ fn supervise_tagger(inner: Arc<TaggerSupervisorInner>) {
     let mut adopted_external = false;
     let mut next_attempt = Instant::now();
     let mut last_error: Option<String> = None;
+    let mut restarts: u32 = 0;
 
     loop {
         if inner.stop.load(Ordering::SeqCst) {
+            update_tagger_status(|status| {
+                status.phase = TaggerPhase::Stopping;
+                status.pid = None;
+                status.backoff_secs = 0;
+            });
             break;
         }
 
@@ -455,6 +527,13 @@ fn supervise_tagger(inner: Arc<TaggerSupervisorInner>) {
         }
         if exited {
             next_attempt = Instant::now() + Duration::from_secs(2);
+            restarts = restarts.saturating_add(1);
+            update_tagger_status(|status| {
+                status.phase = TaggerPhase::Backoff;
+                status.pid = None;
+                status.restart_count = restarts;
+                status.backoff_secs = 2;
+            });
         }
 
         let has_child = inner
@@ -475,6 +554,14 @@ fn supervise_tagger(inner: Arc<TaggerSupervisorInner>) {
                     adopted_external = true;
                     last_error = None;
                     next_attempt = Instant::now() + Duration::from_secs(15);
+                    update_tagger_status(|status| {
+                        status.phase = TaggerPhase::Ready;
+                        status.pid = None;
+                        status.managed = false;
+                        status.last_error = None;
+                        status.backoff_secs = 0;
+                        status.ready_since_unix = Some(unix_now_secs());
+                    });
                 }
                 Ok(_) => {
                     // 旧版网关启动即常驻模型；退出它，让新托管器拉起的服务接管。
@@ -499,28 +586,58 @@ fn supervise_tagger(inner: Arc<TaggerSupervisorInner>) {
                     }
                     next_attempt = Instant::now() + Duration::from_secs(2);
                 }
-                Err(_) => match spawn_tagger_service_process(&inner.stop) {
-                    Ok(process) => {
-                        log::info!(
-                            "tagger service started by Kanalib (pid {})",
-                            process.child.id()
-                        );
-                        if let Ok(mut guard) = inner.child.lock() {
-                            *guard = Some(process);
+                Err(_) => {
+                    update_tagger_status(|status| {
+                        status.phase = TaggerPhase::Starting;
+                        status.pid = None;
+                        status.backoff_secs = 0;
+                    });
+                    let spawned_at = Instant::now();
+                    match spawn_tagger_service_process(&inner.stop) {
+                        Ok(process) => {
+                            let startup_millis =
+                                u64::try_from(spawned_at.elapsed().as_millis()).unwrap_or(u64::MAX);
+                            log::info!(
+                                "tagger service started by Kanalib (pid {}, cold start {} ms)",
+                                process.child.id(),
+                                startup_millis
+                            );
+                            let pid = process.child.id();
+                            if let Ok(mut guard) = inner.child.lock() {
+                                *guard = Some(process);
+                            }
+                            adopted_external = false;
+                            last_error = None;
+                            next_attempt = Instant::now() + Duration::from_secs(5);
+                            update_tagger_status(|status| {
+                                status.phase = TaggerPhase::Ready;
+                                status.pid = Some(pid);
+                                status.managed = true;
+                                status.restart_count = restarts;
+                                status.last_error = None;
+                                status.backoff_secs = 0;
+                                status.startup_millis = Some(startup_millis);
+                                status.ready_since_unix = Some(unix_now_secs());
+                            });
                         }
-                        adopted_external = false;
-                        last_error = None;
-                        next_attempt = Instant::now() + Duration::from_secs(5);
-                    }
-                    Err(error) => {
-                        let message = format!("{error:#}");
-                        if last_error.as_deref() != Some(message.as_str()) {
-                            log::warn!("tagger service unavailable: {message}");
-                            last_error = Some(message);
+                        Err(error) => {
+                            let message = format!("{error:#}");
+                            if last_error.as_deref() != Some(message.as_str()) {
+                                log::warn!("tagger service unavailable: {message}");
+                                last_error = Some(message.clone());
+                            }
+                            next_attempt = Instant::now() + Duration::from_secs(5);
+                            update_tagger_status(|status| {
+                                status.phase = TaggerPhase::Backoff;
+                                status.pid = None;
+                                status.managed = false;
+                                status.restart_count = restarts;
+                                status.last_error = Some(message);
+                                status.backoff_secs = 5;
+                            });
                         }
-                        next_attempt = Instant::now() + Duration::from_secs(5);
                     }
-                },
+                }
             }
         }
 
@@ -536,6 +653,11 @@ fn supervise_tagger(inner: Arc<TaggerSupervisorInner>) {
             log::warn!("stop adopted tagger service: {error:#}");
         }
     }
+    update_tagger_status(|status| {
+        status.phase = TaggerPhase::Stopped;
+        status.pid = None;
+        status.backoff_secs = 0;
+    });
 }
 
 fn spawn_tagger_service_process(stop: &AtomicBool) -> Result<ManagedTaggerProcess> {
@@ -900,6 +1022,7 @@ pub fn repair_file(input: &Path, output: &Path, max_size: Option<u32>) -> Result
 
 impl Sidecar {
     pub fn spawn() -> Result<(Self, ReadyInfo)> {
+        let started = Instant::now();
         let root = project_root();
         let script = root.join("sidecar").join("tagger").join("server.py");
         let model = model_dir();
@@ -985,6 +1108,12 @@ impl Sidecar {
             classes: envelope.classes.unwrap_or(0),
             thresholds: envelope.thresholds.unwrap_or_default(),
         };
+        log::info!(
+            "stdio sidecar ready (device={}, classes={}, cold start {} ms)",
+            ready.device,
+            ready.classes,
+            started.elapsed().as_millis()
+        );
         Ok((sidecar, ready))
     }
 

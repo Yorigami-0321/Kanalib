@@ -128,15 +128,16 @@ async fn main() -> Result<()> {
         .with_context(|| format!("bind public listener {}", args.bind_public))?;
     tracing::info!(%args.bind_public, %args.bind_private, "kanalib-web listening");
 
-    let public = axum::serve(public_listener, routes::public_router(state.clone()))
-        .with_graceful_shutdown(shutdown_signal());
-    let private_state = state;
     let private_addr = args.bind_private;
-    tokio::spawn(async move {
-        serve_private(private_addr, private_state).await;
-    });
+    let private_state = state.clone();
+    tokio::spawn(async move { serve_private(private_addr, private_state).await });
 
-    public.await?;
+    routes::serve_public(
+        public_listener,
+        routes::public_router(state),
+        shutdown_signal(),
+    )
+    .await?;
     Ok(())
 }
 
@@ -146,7 +147,8 @@ async fn serve_private(addr: SocketAddr, state: AppState) {
         match tokio::net::TcpListener::bind(addr).await {
             Ok(listener) => {
                 tracing::info!(%addr, "private listener bound");
-                let result = axum::serve(listener, routes::private_router(state.clone())).await;
+                let result =
+                    routes::serve_private(listener, routes::private_router(state.clone())).await;
                 if let Err(error) = result {
                     tracing::warn!(%error, %addr, "private listener stopped; retrying");
                 }

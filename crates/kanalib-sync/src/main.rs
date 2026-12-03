@@ -401,3 +401,83 @@ fn unix_now() -> i64 {
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or(0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args() -> Args {
+        Args {
+            web: DEFAULT_WEB.to_string(),
+            token_file: None,
+            token: None,
+            dirs: vec![PathBuf::from(".")],
+            recursive: false,
+            limit: None,
+            dry_run: true,
+            group: "local".to_string(),
+            rating: "G".to_string(),
+            tags: Vec::new(),
+            star: 0,
+            favorite: false,
+        }
+    }
+
+    fn candidate() -> Candidate {
+        Candidate {
+            path: PathBuf::from("a.jpg"),
+            id: "abc".to_string(),
+            name: "hello world.png".to_string(),
+            ext: "png".to_string(),
+            width: 100,
+            height: 50,
+            mtime: 42,
+            bytes: 1,
+        }
+    }
+
+    #[test]
+    fn supported_ext_is_case_insensitive() {
+        assert_eq!(supported_ext(Path::new("a.JPG")).as_deref(), Some("jpg"));
+        assert_eq!(supported_ext(Path::new("a.WebP")).as_deref(), Some("webp"));
+        assert_eq!(supported_ext(Path::new("a.gif")).as_deref(), Some("gif"));
+        assert_eq!(supported_ext(Path::new("a.txt")), None);
+        assert_eq!(supported_ext(Path::new("noext")), None);
+    }
+
+    #[test]
+    fn parse_tags_defaults_and_trims() {
+        let tags = parse_tags(&["solo".to_string(), " artist : painter ".to_string()])
+            .expect("valid tags");
+        assert_eq!(tags.len(), 2);
+        assert_eq!(tags[0].name, "solo");
+        assert_eq!(tags[0].category, "general");
+        assert_eq!(tags[1].name, "artist");
+        assert_eq!(tags[1].category, "painter");
+    }
+
+    #[test]
+    fn parse_tags_rejects_empty_name_and_oversize() {
+        assert!(parse_tags(&[":general".to_string()]).is_err());
+        assert!(parse_tags(&["x".repeat(257)]).is_err());
+        assert!(parse_tags(&[format!("ok:{}", "c".repeat(65))]).is_err());
+    }
+
+    #[test]
+    fn sha1_matches_known_vector() {
+        assert_eq!(sha1_hex(b"abc"), "a9993e364706816aba3e25717850c26c9cd0d89d");
+    }
+
+    #[test]
+    fn meta_derives_title_and_clamps_star() {
+        let mut args = args();
+        args.star = 9;
+        let meta = meta(&candidate(), &args, &[]);
+        assert_eq!(meta.title, "hello world");
+        assert_eq!(meta.star, 5);
+        assert_eq!(meta.work_id, "local-abc");
+        assert_eq!(meta.page, 1);
+        assert_eq!(meta.page_count, 1);
+        assert_eq!(meta.source, "local");
+    }
+}

@@ -1,3 +1,8 @@
+# 本文件部署为 /etc/nginx/conf.d/kanalib.conf，由 http{} 直接包含，
+# 因此 limit_req_zone 可以写在文件顶部（不能写进 server{}）。
+# 公开只读面按来源 IP 限速，防止单点刷 API；私网 listener 不经 Nginx。
+limit_req_zone $binary_remote_addr zone=kanalib_api:10m rate=20r/s;
+
 server {
     listen 443 ssl;
     http2 on;
@@ -7,6 +12,22 @@ server {
     ssl_certificate_key /etc/nginx/ssl/kanalib.example.com/privkey.pem;
 
     client_max_body_size 0;
+
+    # 后端已挂 CompressionLayer；这里对静态站和未压缩的响应再兜一层。
+    # 上游带 Content-Encoding 时 Nginx 不会重复压缩。
+    gzip on;
+    gzip_comp_level 5;
+    gzip_min_length 1024;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_types
+        application/json
+        application/javascript
+        application/manifest+json
+        application/xml
+        image/svg+xml
+        text/css
+        text/plain;
 
     add_header X-Frame-Options "DENY" always;
     add_header X-Content-Type-Options "nosniff" always;
@@ -33,6 +54,8 @@ server {
 
     # 不能用 ^~：否则会跳过上面的原图正则，公开原图 404 失效。
     location /api/ {
+        limit_req zone=kanalib_api burst=40 nodelay;
+        limit_req_status 429;
         proxy_pass http://127.0.0.1:8787;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -40,6 +63,8 @@ server {
     }
 
     location ^~ /media/ {
+        limit_req zone=kanalib_api burst=200 nodelay;
+        limit_req_status 429;
         proxy_pass http://127.0.0.1:8787;
         proxy_set_header Host $host;
     }

@@ -1489,14 +1489,14 @@ fn upsert_ingest_item(
         )?;
     }
 
-    if let Some(work_id) = &item.work_id {
-        if let Some(page) = item.page {
-            tx.execute(
-                "INSERT OR REPLACE INTO work_items (work_id, item_id, page)
-                 VALUES (?1, ?2, ?3)",
-                params![work_id, &item.id, i64::from(page)],
-            )?;
-        }
+    if let Some(work_id) = &item.work_id
+        && let Some(page) = item.page
+    {
+        tx.execute(
+            "INSERT OR REPLACE INTO work_items (work_id, item_id, page)
+             VALUES (?1, ?2, ?3)",
+            params![work_id, &item.id, i64::from(page)],
+        )?;
     }
 
     Ok(match previous {

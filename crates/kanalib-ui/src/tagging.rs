@@ -28,8 +28,17 @@ use kanalib_core::model::{TagQueueStatus, TagReviewState};
 /// box 管理面在本次运行期的 UI 快照；token 存在便携数据目录/系统凭据库。
 #[derive(Clone, Debug)]
 pub(crate) enum TaggerProbe {
-    Loaded { device: String, classes: usize },
-    Idle { device: String },
+    Loaded {
+        device: String,
+        classes: usize,
+    },
+    Idle {
+        device: String,
+    },
+    /// 托管器已拉起进程、等 `/health` 通过；与「模型待加载」区分开。
+    Starting {
+        detail: String,
+    },
     Failed(String),
 }
 
@@ -454,6 +463,25 @@ impl KanalibApp {
     /// 调用本机 tagger 的 `/health`，同时验证 token 与模型是否就绪。
     pub(crate) fn probe_local_tagger(&mut self, cx: &mut Context<Self>) {
         let task = cx.background_executor().spawn(async move {
+            // 先看托管器阶段：进程还没起来或正在退避时，/health 的失败原因没有意义。
+            let status = kanalib_core::sidecar::tagger_supervisor_status();
+            match status.phase {
+                kanalib_core::sidecar::TaggerPhase::Starting => {
+                    return TaggerProbe::Starting {
+                        detail: "进程已启动，等待健康检查".to_string(),
+                    };
+                }
+                kanalib_core::sidecar::TaggerPhase::Backoff => {
+                    let error = status
+                        .last_error
+                        .unwrap_or_else(|| "打标服务启动失败".to_string());
+                    return TaggerProbe::Failed(format!(
+                        "{error}（{}s 后重试）",
+                        status.backoff_secs
+                    ));
+                }
+                _ => {}
+            }
             match kanalib_core::sidecar::tagger_service_health() {
                 Ok(health) if health.loaded => TaggerProbe::Loaded {
                     device: health.device,
@@ -1499,6 +1527,10 @@ impl KanalibApp {
                 )
                 .to_string(),
                 colors.success,
+            ),
+            Some(TaggerProbe::Starting { detail }) => (
+                t_args(cx, "tagging.local.probe_starting", &[("detail", detail)]).to_string(),
+                colors.subtle,
             ),
             Some(TaggerProbe::Failed(error)) => (
                 t_args(cx, "tagging.local.probe_failed", &[("error", error)]).to_string(),
