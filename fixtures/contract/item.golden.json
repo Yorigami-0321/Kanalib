@@ -1,0 +1,60 @@
+{
+  "_comment": "AR-04 跨端 golden fixture：ingest 推送、web 入库/API、静态导出、前端归一化必须消费同一份数据。字段值故意包含大小写与 16 位 pHash，用来锁住各端归一化规则。",
+  "ingest": {
+    "source": "contract-fixture",
+    "rules_version": "contract-v1",
+    "items": [
+      {
+        "revision": 1,
+        "decision": "allow",
+        "source_id": "9001",
+        "id": "0123456789abcdef0123456789abcdef01234567",
+        "width": 1200,
+        "height": 900,
+        "name": "contract-photo.jpg",
+        "rating": "s",
+        "star": 4,
+        "favorite": true,
+        "tags": [
+          { "name": "long_hair", "category": "general", "score": 0.5 },
+          { "name": "original", "category": "copyright", "score": 0.25 }
+        ],
+        "mtime": 1700000000,
+        "group": "contract-group",
+        "phash": "00FF1234ABCD5678",
+        "sharp": 0,
+        "work_id": "work-contract",
+        "page_count": 2,
+        "page": 0,
+        "author": "Contract Author",
+        "author_id": "author-contract",
+        "title": "Contract Work"
+      }
+    ]
+  },
+  "shared": {
+    "id": "0123456789abcdef0123456789abcdef01234567",
+    "w": 1200,
+    "h": 900,
+    "n": "contract-photo.jpg",
+    "rt": "S",
+    "st": 4,
+    "fav": true,
+    "tags": [
+      ["long_hair", "general", 0.5],
+      ["original", "copyright", 0.25]
+    ],
+    "mtime": 1700000000,
+    "g": "contract-group",
+    "ph": "00ff1234abcd5678",
+    "sharp": 0
+  },
+  "api_extra": {
+    "wid": "work-contract",
+    "pc": 2,
+    "pg": 0,
+    "au": "Contract Author",
+    "auid": "author-contract",
+    "title": "Contract Work"
+  }
+}
