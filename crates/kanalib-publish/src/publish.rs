@@ -5,7 +5,7 @@
 //! - 每个 item 的 t512 必定存在（缩略图源缺失就跳过该资产并 warn），t256 只是锦上添花；
 //! - t1024/t2048 从原图解码一次、按 ICC/EXIF 转 sRGB 与方向、Lanczos 缩放后以 q90 重编码，
 //!   源缺失/不可解码/视频宁可缺档也不放大，前端逐档回退；
-//! - 只读：除账本与产物外不改库；打开库时的补列/建索引由 core 负责（stderr 已提示）；
+//! - 只读：除账本与产物外不改库；发布器不迁移旧库，schema 过旧时直接报错；
 //! - --dry-run 不写任何文件；日志一律走 stderr。
 
 use std::collections::{HashMap, HashSet};
@@ -238,6 +238,13 @@ pub fn run(options: &Options) -> Result<Stats> {
     // 发布只读：用 READ_ONLY 连接，不跑迁移、不写 WAL，只读挂载上也能完成导出。
     let db = Db::open_read(&options.db_path)
         .with_context(|| format!("打开数据库失败：{}", options.db_path.display()))?;
+    let version = db.user_version()?;
+    if version < Db::schema_version() {
+        bail!(
+            "数据库 schema v{version} 低于当前 v{}；请先用桌面端打开一次完成迁移，或使用旧版发布器",
+            Db::schema_version()
+        );
+    }
     let folders = resolve_folders(&db, &options.roots)?;
     if folders.is_empty() {
         bail!(

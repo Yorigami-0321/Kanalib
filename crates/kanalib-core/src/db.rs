@@ -686,6 +686,14 @@ impl Db {
         SCHEMA_VERSION
     }
 
+    /// 当前连接上的 `PRAGMA user_version`；只读打开也可用，不触发迁移。
+    pub fn user_version(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap_or(0))
+    }
+
     /// 只读检查一个数据库文件（备份或候选恢复库）。
     ///
     /// 只执行 `PRAGMA integrity_check`、读取 `user_version`，并统计关键表行数；

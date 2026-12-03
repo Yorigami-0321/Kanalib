@@ -40,7 +40,7 @@ LINE_BUDGET = {
     "crates/kanalib-core/src/state.rs": 4155,
     "crates/kanalib-core/src/state/helpers.rs": 2450,
     "crates/kanalib-core/src/state/tests.rs": 2750,
-    "crates/kanalib-core/src/db.rs": 4003,
+    "crates/kanalib-core/src/db.rs": 4010,
     "crates/kanalib-core/src/db/migrate.rs": 640,
     "crates/kanalib-core/src/db/tags.rs": 440,
     "crates/kanalib-core/src/db/search_sql.rs": 545,
