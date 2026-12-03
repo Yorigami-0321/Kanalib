@@ -8,6 +8,7 @@ CI 在仓库根执行同一入口。失败时返回非 0，并打印具体条目
 from __future__ import annotations
 
 import sys
+import subprocess
 from pathlib import Path
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -118,6 +119,21 @@ def check_submodules() -> None:
     for path in REQUIRED_SUBMODULES:
         if f"path = {path}" not in text:
             fail(f".gitmodules 缺少 submodule：{path}")
+            continue
+        try:
+            result = subprocess.run(
+                ["git", "ls-files", "--stage", "--", path],
+                cwd=ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+        except (OSError, subprocess.CalledProcessError) as error:
+            fail(f"无法检查 submodule gitlink：{path}（{error}）")
+            continue
+        entries = [line for line in result.stdout.splitlines() if line.strip()]
+        if len(entries) != 1 or not entries[0].startswith("160000 "):
+            fail(f"根仓库没有把 {path} 当作 submodule 跟踪（应为单个 160000 gitlink）")
 
 
 def main() -> int:

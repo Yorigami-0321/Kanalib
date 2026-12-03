@@ -169,7 +169,7 @@ node scripts/wall_shots.mjs --base http://127.0.0.1:4273/ --out web/screenshots/
 ```powershell
 cargo check --workspace
 cargo test                          # default-members：. / kanalib-core / kanalib-publish / kanalib-ui
-python scripts/architecture_guard.py   # 依赖方向 / 单文件预算 / pnpm lockfile / submodule 清单
+python scripts/architecture_guard.py   # 依赖方向 / 单文件预算 / pnpm lockfile / submodule 清单与 gitlink
 python scripts/wall_manifest_check.py web/public/data
 ```
 

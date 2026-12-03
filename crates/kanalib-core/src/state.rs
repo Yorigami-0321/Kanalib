@@ -464,7 +464,7 @@ impl AppState {
                 .collect::<HashSet<_>>()
         };
         let mut queue_counts = JobCounts::default();
-        if let Ok(db) = Db::open(&self.db_path) {
+        if let Ok(db) = Db::open_read(&self.db_path) {
             for folder in &roots {
                 if let Ok(counts) = db.tag_job_counts(&folder.to_string_lossy()) {
                     queue_counts.pending += counts.pending;
@@ -591,7 +591,7 @@ impl AppState {
                     .map(|root| root.to_string_lossy().to_string())
                     .collect::<Vec<_>>();
                 let mut queue = JobCounts::default();
-                if let Ok(db) = Db::open(&state.db_path) {
+                if let Ok(db) = Db::open_read(&state.db_path) {
                     for root in &root_strings {
                         if let Ok(counts) = db.tag_job_counts(root) {
                             queue.pending += counts.pending;
@@ -1168,7 +1168,7 @@ impl AppState {
         *self.cancel.lock().unwrap() = Some(cancel.clone());
         let result = scan_one_root(self, root, &cancel, skip_tag, 1, 1);
         let mut queue = JobCounts::default();
-        if let Ok(db) = Db::open(&self.db_path)
+        if let Ok(db) = Db::open_read(&self.db_path)
             && let Ok(counts) = db.tag_job_counts(&root.to_string_lossy())
         {
             queue = counts;
@@ -1919,7 +1919,7 @@ impl AppState {
 
     fn reload_after_tag_change(&self, status: StatusMessage) -> Result<()> {
         let roots = self.all_folder_strings();
-        let db = Db::open(&self.db_path)?;
+        let db = Db::open_read(&self.db_path)?;
         let assets = load_tile_thumbs(db.load_library(&roots)?);
         let aliases = db.load_tag_aliases()?;
         let mut shared = self.shared.lock().unwrap();
@@ -2198,7 +2198,7 @@ impl AppState {
 
     /// 重算/审核后把受影响的资产从 DB 读回共享列表，计数与筛选同步更新。
     fn sync_assets(&self, paths: &[PathBuf]) -> Result<()> {
-        let db = Db::open(&self.db_path)?;
+        let db = Db::open_read(&self.db_path)?;
         let mut updated = Vec::new();
         for path in paths {
             if let Ok(asset) = db.load_asset(path) {
@@ -4086,7 +4086,7 @@ impl AppState {
 
     /// 只合并远端资产并刷新来源列表；不重载、不删除本地资产，扫描中也可安全调用。
     fn refresh_remote_assets(&self) -> Result<()> {
-        let db = Db::open(&self.db_path)?;
+        let db = Db::open_read(&self.db_path)?;
         let records = db.list_sources()?;
         let (roots, sources, remote) = {
             let shared = self.shared.lock().unwrap();

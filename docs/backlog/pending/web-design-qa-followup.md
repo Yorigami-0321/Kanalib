@@ -51,8 +51,8 @@
 ## 3. 验收命令
 
 ```bash
-cd web && npm run build
-npx vite preview --port 4273
+cd web && pnpm run build
+pnpm exec vite preview --port 4273
 
 # UI 细节与检查器可见性
 node scripts/wall_ui_check.mjs http://127.0.0.1:4273/ web/screenshots/design-qa-2026-12-01/followup/ui-check

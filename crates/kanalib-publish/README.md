@@ -80,7 +80,7 @@ cargo run -p kanalib-publish -- --db .kanalib/kanalib.db --out .kanalib/wall_exp
 - 锐利档依赖本地原图：源目录被移除、只剩缩略图缓存的资产只有 t256/t512；AVIF/PSD 等 ffmpeg-only 格式与视频不产出锐利档（前端逐档回退）。
 - 锐利档单线程解码；大库首次发布的主要耗时在这里，增量发布只重编源指纹变化或目标缺失的条目。
 - rclone / 对象存储同步未接入（属 F-083）；本 crate 只负责产出站点根目录。
-- 打开库会触发 core 迁移（补列 / 建索引）：发布是只读语义，但物理上仍会写 WAL；纯只读打开入口需要 core 侧提供 Db::open_readonly（本期未做）。
+- 发布器用 READ_ONLY 连接打开库，不补列、不建索引、不写 WAL；`user_version` 低于当前 schema 时直接报错，需先用桌面端完成迁移。
 - 原图只对本地来源导出；immich:// 与 webdav:// 等远程只读路径直接跳过。
 - facets.tags / facets.groups 只统计本次导出范围（用 --limit 抽样时会相应变少）。
 - 库内 tag 类别原样透传；若库里有契约枚举之外的类别（例如 rating），会原样出现在 facets 与 item.tags 里。

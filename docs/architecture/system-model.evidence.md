@@ -68,7 +68,7 @@
 | `edge.ingest-pixiv` | ingest → pixiv | calls | HTTPS/OAuth | high | `crates/kanalib-ingest/src/source/pixiv.rs` |
 | `edge.ingest-tagger` | ingest → taggerHttp | calls | HTTP 8793 | high | `crates/kanalib-ingest/src/config.rs:143`, `deploy/ingest.toml.example:60-70` |
 | `edge.ingest-web` | ingest → web | publishes | HTTP 8788 + HMAC | high | `crates/kanalib-ingest/src/push.rs:1-10,720-760`, `crates/kanalib-web/src/routes/ingest.rs` |
-| `edge.web-box` | web → ingest | reads (302) | HTTP 8790 | medium | `crates/kanalib-web/src/routes/original.rs`, `deploy/README.md:107`（端口示例存在 8789/8790 不一致，见 §5） |
+| `edge.web-box` | web → ingest | reads (302) | HTTP 8790 | high | `crates/kanalib-web/src/routes/original.rs`, `deploy/README.md:107`（2026-12-03 已统一帮助示例与部署文档为 `:8790`） |
 | `edge.web-thumbs` | web → webMedia | reads/writes | file | high | `crates/kanalib-web/src/media.rs`, `thumbs.rs` |
 
 ## 5. 未确认项与验证任务
@@ -79,7 +79,7 @@
 | U2 | Immich / WebDAV 是否已真实联调 | 适配器代码完整；项目记忆中曾记录“mock、未联真实” | medium | 实机配置一个只读来源并跑同步报告 |
 | U3 | tagger TCP 代理是否仍在生产使用 | `deploy/systemd/kanalib-tagger-proxy.service.example` 仍存在；`deploy/ingest.toml.example:63-64` 注明 2026-11-29 直连优先 | medium | 查 box 上 unit 是否启用 |
 | U4 | CDN 是否实际启用 | 前端支持绝对 URL 数据根；仓库无 CDN 配置 | low | 查部署 DNS/构建变量 |
-| U5 | 原图回源端口 | `kanalib-web --box-origin` 帮助示例 `:8789`；部署文档与 ingest 配置为 `:8790` | medium | 以实际启动参数为准，修正帮助文本 |
+| U5 | 原图回源端口 | 帮助示例、部署文档与 ingest 配置已统一为 `:8790`；生产实际启动参数仍需实机核对 | high | 查生产 systemd/启动参数 |
 | U6 | 桌面端 ingest 管理 token 的存放位置 | 代码注释：便携数据目录或系统凭据库 | medium | 查 `ingest_admin` 初始化路径 |
 | U7 | 桌面端与 `kanalib-web` 的“图片墙”功能是否仍启用 | 桌面 UI 有墙相关视图；路线图记录部分展示面冻结 | low | 查 `kanalib-ui` 入口与功能开关 |
 

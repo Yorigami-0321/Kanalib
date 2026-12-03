@@ -40,7 +40,7 @@
 | AR-02 | 仓库没有执行流水线与架构守卫，验证依赖手工脚本 | 可维护性、可测试性 | 高 | 低 | high |
 | AR-03 | 公/私 listener 仅按函数约定划分，共享同一 `AppState` | 安全性 | 中 | 低 | high |
 | AR-04 | 跨端契约缺少端到端测试，四份消费方各自实现 | 可测试性、可靠性 | 高 | 中 | high |
-| AR-05 | ~~静态/动态两种前端数据源各写一套查询逻辑~~ **已基本关闭**：`filters.ts` + `normalizeItem` 已成共享层 | 可维护性 | 低 | 低 | high |
+| AR-05 | ~~静态/动态两种前端数据源各写一套查询逻辑~~ **已关闭**：`filters.ts` + `normalizeItem` 已成共享层，并有 static/api parity 测试 | 可维护性 | 低 | 低 | high |
 | AR-06 | sidecar 生命周期只暴露“就绪/失败”，缺少状态与指标 | 可运维性 | 中 | 低–中 | high |
 | AR-07 | JSON/搜索索引无压缩（媒体缓存头已具备，原描述过时） | 性能 | 中 | 低 | high |
 | AR-08 | 核心文件过大，模块边界靠自觉 | 可维护性 | 中 | 中–高 | high |
@@ -124,7 +124,7 @@
 - 契约新增/改名字段时，未更新消费方的改动会让测试失败。
 - 两条路径对同一 fixture 输出一致。
 
-## AR-05 静态/动态数据源逻辑重复（2026-12-01 复核：已基本关闭）
+## AR-05 静态/动态数据源逻辑重复（2026-12-03：已关闭）
 
 **现状与证据**
 
@@ -132,13 +132,13 @@
 - `web/src/source/ApiSource.ts` 直接 `import { DataError, isValidItemId, normalizeItem } from './StaticSource'`，归一化与 id 校验只有一份实现。
 - 剩下只有取数与分页各自实现，属两种传输方式的正常差异。
 
-**剩余（可选）**
+**复核补充（2026-12-03）**
 
-- 补一个 parity fixture 测试：同一份数据走 static/api 两条路径，断言结果集与顺序一致。
+- `web/src/source/parity.test.ts` 用同一份 golden fixture 分别走 `StaticSource` 与 `ApiSource`，断言条目内容与顺序一致。
 
 **验收**
 
-- 同一 fixture 在两种模式下结果集与顺序一致（目前无自动化测试，仅人工比对）。
+- 同一 fixture 在两种模式下结果集与顺序一致（`pnpm test`）。
 
 ## AR-06 sidecar 生命周期可观测性
 
@@ -264,7 +264,7 @@
 | AR-02 | **成立** | `.github/` 在根与三个子仓库都不存在；测试基数 core 223 / ingest 116 / publish 50 / ui 79 / web 44 / wall-model 7 / sync 0 |
 | AR-03 | **成立** | `crates/kanalib-web/src/routes/mod.rs:56` / `:80` 两个函数返回裸 `Router`，`main.rs:125` 起两个 listener 共享同一 `AppState`（含 `WriteConfig`），边界只靠调用方自觉 |
 | AR-04 | **成立** | 各 crate `tests/` 互相独立，没有跨端 golden fixture |
-| AR-05 | **已基本关闭** | 见上方 AR-05 复核段 |
+| AR-05 | **已关闭** | 见上方 AR-05 复核段；2026-12-03 补 static/api parity 测试 |
 | AR-06 | **成立** | `crates/kanalib-core/src/sidecar.rs:85` `SIDECAR_READY_TIMEOUT = 600s`；`crates/kanalib-ui/src/tagging.rs:441` `probe_local_tagger` 只有 loaded / 模型待加载 / Err 三态，没有加载中/退避状态机 |
 | AR-07 | **前半成立，后半已过时** | 见上方 AR-07 复核段 |
 | AR-08 | **成立** | `state.rs` 9237 / `db.rs` 8044 / `app.rs` 6192 / `settings.rs` 5178 行，与文档一致 |
@@ -284,11 +284,11 @@
 
 | ID | 状态 | 落地内容 | 验证 |
 |---|---|---|---|
-| AR-01 | 已完成 | `Db::open_read`（只读连接 + `query_only`）；`Db::open` 迁移只在进程内首次执行，之后走 `user_version` 校验的快路径；`busy_handler` 计数替代 `busy_timeout`；新增 `db::open_stats()`；`kanalib-publish` 与 `state.rs` 的只读查询改用 `open_read`，写路径保留 `open` | `crates/kanalib-core/tests/db_open_metrics.rs` 3 例；发布器只读库用例；`cargo test -p kanalib-core --lib` |
-| AR-02 | 已建立 | `.github/workflows/ci.yml`：架构守卫 + Rust server/desktop + 前端 pnpm；新增 `scripts/architecture_guard.py`（依赖方向、单文件预算、pnpm lockfile、submodule 清单） | 本地 `python scripts/architecture_guard.py` 通过 |
+| AR-01 | 已完成 | `Db::open_read`（只读连接 + `query_only`）；`Db::open` 迁移只在进程内首次执行，之后走 `user_version` 校验的快路径；`busy_handler` 计数替代 `busy_timeout`；新增 `db::open_stats()`；`kanalib-publish` 与 `state.rs` 的只读查询改用 `open_read`（含队列计数、标签变更后重载、远程资产刷新），写路径保留 `open` | `crates/kanalib-core/tests/db_open_metrics.rs` 3 例；发布器只读库用例；`cargo test -p kanalib-core --lib`（190 通过，27 例本机环境失败） |
+| AR-02 | 已建立 | `.github/workflows/ci.yml`：架构守卫 + Rust server/desktop + 前端 pnpm；新增 `scripts/architecture_guard.py`（依赖方向、单文件预算、pnpm lockfile、submodule 清单与 gitlink 类型） | 本地 `python scripts/architecture_guard.py` 通过 |
 | AR-03 | 已完成 | `routes::public_router` / `private_router` 返回 `PublicRouter` / `PrivateRouter`，只能交给配套的 `serve_public` / `serve_private`；新增 `tests/routes_guard.rs` 私网路径 404 守卫 | `cargo test -p kanalib-web --test routes_guard` 5 例 |
 | AR-04 | 已完成 | 根 `fixtures/contract/item.golden.json` 单一 fixture：wall-model 生产端转换、web 私网入库→公开 API、publish 静态分片、前端 `normalizeItem`/搜索索引四条路径共用；共享字段逐项断言 | `cargo test -p kanalib-wall-model --test contract_golden`、`-p kanalib-web --test contract_golden`、`-p kanalib-publish --test contract_golden`；`pnpm test` |
-| AR-05 | 已关闭 | 见 2026-12-01 复核 | — |
+| AR-05 | 已关闭 | 共享归一化层 + `web/src/source/parity.test.ts` 的 static/api 结果与顺序对照 | `pnpm test` |
 | AR-06 | 已完成 | `sidecar::TaggerPhase`（Stopped/Starting/Ready/Backoff/Stopping）+ `TaggerSupervisorStatus`；冷启动耗时写入日志与状态；UI 新增「正在启动」分支 | `cargo check -p kanalib-ui` / `-p kanalib-core` |
 | AR-07 | 已完成 | 两个 router 都挂 `CompressionLayer`（依赖早已启用）；Nginx 模板补 `gzip` | `routes_guard::json_responses_are_gzip_encoded` |
 | AR-08 | 阶段一完成 | 测试模块外移 + 六处模块拆分：`state.rs` 9237→4150（扫描/索引/缩略图自由函数 → `state/helpers.rs`）、`db.rs` 8174→4008（迁移 → `db/migrate.rs`、标签派生 → `db/tags.rs`、搜索 SQL/游标 → `db/search_sql.rs`）、`app.rs` 6192→3964（`impl Render` → `app/render.rs`）、`settings.rs` 5178→2219（`render_settings` → `settings/render.rs`）；预算同步下调并纳入新文件 | `cargo check -p kanalib-core --tests`、`cargo check -p kanalib-ui`、`cargo test -p kanalib-core --lib`（190 通过，27 例本机环境失败）、`cargo test -p kanalib-ui --lib`（79 通过） |

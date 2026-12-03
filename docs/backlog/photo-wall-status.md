@@ -48,9 +48,9 @@
 ## 2. 验证基线
 
 ```bash
-cd web && npx tsc --noEmit            # 类型检查
+cd web && pnpm run typecheck           # 类型检查
 cd web && pnpm run build               # 生产构建（含 public/data 拷贝）
-cd web && npx vite preview --port 4273
+cd web && pnpm exec vite preview --port 4273
 node scripts/wall_shots.mjs --base http://127.0.0.1:4273/ --out web/screenshots/final
 node scripts/wall_visual_probe.mjs http://127.0.0.1:4273/
 node scripts/wall_perf.mjs --base http://127.0.0.1:4273/ --seconds 30

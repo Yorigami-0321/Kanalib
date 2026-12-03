@@ -33,7 +33,7 @@ Kanalib 是一个**本地优先的图片库**，由三个数据面组成，彼�
 ## 证据强度
 
 - L1/L2 的节点与主边均为 **high**：来自 Cargo 依赖、路由注册、配置字段、systemd/nginx 模板与 CLI 入口。
-- **medium**：`web → ingest` 原图回源（端口示例 8789/8790 不一致）；tagger 代理是否仍启用。
+- **medium**：tagger 代理是否仍启用；`web → ingest` 原图回源的生产启动参数仍需实机核对（文档端口已统一为 8790）。
 - **low**：CDN 是否实际存在（仅前端支持绝对 URL）。
 - 未确认项集中在 [system-model.evidence.md §5](system-model.evidence.md)，共 7 条，均给了验证方法。
 
