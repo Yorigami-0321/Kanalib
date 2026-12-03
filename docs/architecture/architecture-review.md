@@ -291,7 +291,7 @@
 | AR-05 | 已关闭 | 见 2026-12-01 复核 | — |
 | AR-06 | 已完成 | `sidecar::TaggerPhase`（Stopped/Starting/Ready/Backoff/Stopping）+ `TaggerSupervisorStatus`；冷启动耗时写入日志与状态；UI 新增「正在启动」分支 | `cargo check -p kanalib-ui` / `-p kanalib-core` |
 | AR-07 | 已完成 | 两个 router 都挂 `CompressionLayer`（依赖早已启用）；Nginx 模板补 `gzip` | `routes_guard::json_responses_are_gzip_encoded` |
-| AR-08 | 阶段一完成 | 四个大文件的测试模块外移：`state.rs` 9237→6528、`db.rs` 8174→5509、`app.rs` 6192→6144、`settings.rs` 5178→5023；预算同步下调，新增 `state/tests.rs`、`db/tests.rs` 纳入棘轮。业务层按用例拆分仍待后续批次 | `cargo test -p kanalib-core --lib --no-run`、`-p kanalib-ui --lib --no-run` |
+| AR-08 | 阶段一完成 | 测试模块外移 + 两处视图层拆分：`state.rs` 9237→6528、`db.rs` 8174→5509、`app.rs` 6192→3966（`impl Render` → `app/render.rs`）、`settings.rs` 5178→2222（`render_settings` → `settings/render.rs`）；预算同步下调并纳入新文件。`state.rs`/`db.rs` 业务函数按用例继续拆分待后续批次 | `cargo check -p kanalib-ui`、`cargo test -p kanalib-core --lib --no-run`、`cargo test -p kanalib-ui --lib` |
 | AR-09 | 已完成 | `crypto.rs` 写明重放威胁模型（批次幂等）；Nginx 给 `/api`、`/media` 加 `limit_req` + 429 | 代码注释 + 模板评审 |
 | AR-10 | 已完成 | `kanalib-sync` 补 5 个纯函数单元测试（扩展名、标签解析、SHA1 向量、meta 派生） | `cargo test -p kanalib-sync` |
 | AR-11 | 已完成 | 网络恢复后安装 `vitest@5.1.2`，新增 `pnpm test`；覆盖 `filters.ts`（解析/匹配/排除/回退）、`expand.ts`（contain 矩形/展开窗口）、`shuffle.ts`（散列/种子/追加顺序）与 AR-04 契约 fixture，共 18 例 | `pnpm test`、`pnpm typecheck` |
