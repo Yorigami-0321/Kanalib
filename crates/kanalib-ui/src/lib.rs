@@ -87,6 +87,7 @@ mod search;
 mod settings;
 mod sidebar;
 mod status_bar;
+mod tagging;
 mod tags;
 mod theme;
 mod thumb_cache;
@@ -558,6 +559,7 @@ enum Screen {
     Compare,
     Duplicates,
     Tags,
+    Tagging,
     Settings,
 }
 
@@ -566,6 +568,7 @@ enum Screen {
 pub(crate) enum SidebarContext {
     Library,
     Tags,
+    Tagging,
     Settings,
     Duplicates,
 }
@@ -574,6 +577,7 @@ impl SidebarContext {
     pub(crate) fn from_screen(screen: Screen) -> Self {
         match screen {
             Screen::Tags => Self::Tags,
+            Screen::Tagging => Self::Tagging,
             Screen::Settings => Self::Settings,
             Screen::Duplicates => Self::Duplicates,
             // 相似结果/图片对比仍是图库的临时视图，沿用资源管理器上下文。
@@ -586,13 +590,20 @@ impl SidebarContext {
         match self {
             Self::Library => "ui.sidebar_collapsed",
             Self::Tags => "ui.sidebar_collapsed_tags",
+            Self::Tagging => "ui.sidebar_collapsed_tagging",
             Self::Settings => "ui.sidebar_collapsed_settings",
             Self::Duplicates => "ui.sidebar_collapsed_dedup",
         }
     }
 
-    pub(crate) fn all() -> [Self; 4] {
-        [Self::Library, Self::Tags, Self::Settings, Self::Duplicates]
+    pub(crate) fn all() -> [Self; 5] {
+        [
+            Self::Library,
+            Self::Tags,
+            Self::Tagging,
+            Self::Settings,
+            Self::Duplicates,
+        ]
     }
 }
 
@@ -601,6 +612,7 @@ enum ActivityTarget {
     Library,
     Duplicates,
     Tags,
+    Tagging,
     Settings,
     Theme,
 }

@@ -179,6 +179,8 @@ pub struct KanalibApp {
     pub(crate) tag_reviews: Vec<TagCandidateReview>,
     pub(crate) tag_review_notice: Option<String>,
     pub(crate) tag_review_running: bool,
+    /// 后台静默刷新在途；不驱动「刷新」按钮的 loading。
+    pub(crate) tag_review_refreshing: bool,
     pub(crate) source_statuses: Vec<SourceScanStatus>,
     pub(crate) last_backup: Option<String>,
     pub(crate) backup_running: bool,
@@ -223,6 +225,13 @@ pub struct KanalibApp {
     pub(crate) sidebar_collapsed: HashMap<SidebarContext, HashSet<String>>,
     /// F-070 方案 A：设置页分区锚点导航的滚动句柄。
     pub(crate) settings_scroll: ScrollHandle,
+    /// 打标页分区锚点导航的滚动句柄。
+    pub(crate) tagging_scroll: ScrollHandle,
+    /// box 管理面地址；token 在便携数据目录/系统凭据库。
+    pub(crate) ingest_endpoint: String,
+    pub(crate) box_ingest: crate::tagging::BoxIngestState,
+    /// 随应用生命周期的本机打标网关；HTTP 常驻，模型由服务侧按需加载/卸载。
+    pub(crate) tagger_supervisor: Option<kanalib_core::sidecar::TaggerSupervisor>,
     pub(crate) sidebar_resizing: bool,
     pub(crate) sidebar_persist_task: Option<Task<()>>,
     pub(crate) show_extensions: bool,
@@ -939,6 +948,10 @@ impl Render for KanalibApp {
                 colors,
             )
             .into_any_element()
+        } else if self.screen == Screen::Tagging {
+            let tagging_width = (window_width - sidebar_width).max(px(640.));
+            self.render_tagging_page(&this, window, cx, tagging_width, colors)
+                .into_any_element()
         } else if self.screen == Screen::Settings {
             if !self.remote_sources.loaded {
                 self.refresh_remote_sources(cx);
@@ -2839,7 +2852,10 @@ impl KanalibApp {
     pub fn new(folder: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
         let open_dedup = std::env::var("KANALIB_OPEN_DEDUP").ok();
         let open_settings = std::env::var_os("KANALIB_OPEN_SETTINGS").is_some();
-        let screen = if open_settings {
+        let open_tagging = std::env::var_os("KANALIB_OPEN_TAGGING").is_some();
+        let screen = if open_tagging {
+            Screen::Tagging
+        } else if open_settings {
             Screen::Settings
         } else if open_dedup.is_some() {
             Screen::Duplicates
@@ -2981,6 +2997,10 @@ impl KanalibApp {
             .setting("ui.theme")
             .map(|value| value == "dark")
             .unwrap_or_else(|| cx.theme().is_dark());
+        let ingest_endpoint = state
+            .setting("ingest.admin_endpoint")
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| kanalib_core::ingest_admin::DEFAULT_ENDPOINT.to_string());
         let search_history = state
             .setting("search.history")
             .map(|raw| crate::search::parse_search_history(&raw))
@@ -3055,6 +3075,7 @@ impl KanalibApp {
             tag_reviews: Vec::new(),
             tag_review_notice: None,
             tag_review_running: false,
+            tag_review_refreshing: false,
             source_statuses,
             last_backup: None,
             backup_running: false,
@@ -3098,6 +3119,10 @@ impl KanalibApp {
             sidebar_width,
             sidebar_collapsed,
             settings_scroll: ScrollHandle::default(),
+            tagging_scroll: ScrollHandle::default(),
+            ingest_endpoint,
+            box_ingest: crate::tagging::BoxIngestState::default(),
+            tagger_supervisor: None,
             sidebar_resizing: false,
             sidebar_persist_task: None,
             show_extensions,
@@ -3204,6 +3229,8 @@ impl KanalibApp {
                 app.queue_window_state_save(window, cx);
             }));
         self.window_state_quit = Some(cx.on_app_quit(|app, _cx| {
+            // 打标网关随应用退出；Drop 会结束托管子进程/通知外部网关停止。
+            app.tagger_supervisor.take();
             if let Some(state) = app.window_state_pending.take()
                 && let Err(error) = state.save(&app.window_state_root)
             {
@@ -3249,13 +3276,21 @@ impl KanalibApp {
 
     pub fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.init_window_state(window, cx);
+        if self.tagger_supervisor.is_none() {
+            self.tagger_supervisor = Some(kanalib_core::sidecar::TaggerSupervisor::start());
+        }
         self.sync_source_statuses();
         // 启动时若有上次暂存但尚未应用的恢复请求（通常会在打开数据库前应用），
         // 给出持久提示与设置页取消入口；正常启动这里为 None。
         self.refresh_pending_restore_hint(cx);
-        if self.screen == Screen::Settings {
+        if matches!(self.screen, Screen::Settings | Screen::Tagging) {
             self.refresh_diagnostics();
             self.refresh_tag_settings(cx);
+        }
+        if self.screen == Screen::Tagging {
+            self.refresh_tag_reviews(cx);
+            self.refresh_ingest_snapshot(cx);
+            self.probe_local_tagger(cx);
         }
         // 先跑一次空查询，让首屏用上分页下推的结果。
         self.schedule_search(cx);
@@ -3269,18 +3304,38 @@ impl KanalibApp {
                 cx.background_executor()
                     .timer(Duration::from_millis(120))
                     .await;
-                // 队列状态只在设置页轮询：约 1.2s 一次队列快照，每 ~6s 连阈值与错误一起刷新。
+                // 队列状态只在设置页轮询：约 1.2s 一次本地队列快照；
+                // box 管理面与低置信度审核改为约 14s 的后台静默刷新，
+                // 不再切 loading、不再清空最后一次成功结果。
                 ticks = ticks.wrapping_add(1);
                 if ticks.is_multiple_of(10)
                     && weak
-                        .update(cx, |app, cx| {
-                            if app.screen == Screen::Settings {
+                        .update(cx, |app, cx| match app.screen {
+                            Screen::Settings => {
                                 if ticks.is_multiple_of(50) {
                                     app.refresh_tag_settings(cx);
                                 } else {
                                     app.refresh_tag_queue_status(cx);
                                 }
                             }
+                            Screen::Tagging => {
+                                if ticks.is_multiple_of(250) {
+                                    app.probe_local_tagger(cx);
+                                }
+                                if ticks.is_multiple_of(1000) {
+                                    app.refresh_box_reviews(cx);
+                                }
+                                if ticks.is_multiple_of(120) {
+                                    if ticks.is_multiple_of(240) {
+                                        app.refresh_tag_settings(cx);
+                                    }
+                                    app.refresh_tag_reviews_background(cx);
+                                    app.refresh_ingest_snapshot_background(cx);
+                                } else {
+                                    app.refresh_tag_queue_status(cx);
+                                }
+                            }
+                            _ => {}
                         })
                         .is_err()
                 {
@@ -3301,7 +3356,9 @@ impl KanalibApp {
                     if weak
                         .update(cx, |app, cx| {
                             app.sync_source_statuses();
-                            if scan_finished && app.screen == Screen::Settings {
+                            if scan_finished
+                                && matches!(app.screen, Screen::Settings | Screen::Tagging)
+                            {
                                 app.refresh_diagnostics();
                                 app.refresh_tag_settings(cx);
                             }
@@ -5138,6 +5195,7 @@ impl KanalibApp {
         } else {
             let label = match self.screen {
                 Screen::Tags => crate::localization::t(cx, "page.tags"),
+                Screen::Tagging => crate::localization::t(cx, "page.tagging"),
                 Screen::Settings => crate::localization::t(cx, "page.settings"),
                 Screen::Duplicates => crate::localization::t(cx, "page.duplicates"),
                 Screen::Similar => crate::localization::t(cx, "page.similar"),

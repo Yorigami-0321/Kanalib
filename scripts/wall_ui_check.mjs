@@ -4,8 +4,7 @@
  * 产出 1440×900 / 390×844 的首页、标签、详情截图，并断言：
  *   - 卡面标题不含图片扩展名、不含完整 32 位哈希；
  *   - 标签名不含下划线（displayTag 已转空格）；
- *   - 检查器操作区（.inspector__actions）在首屏内可点：bottom <= innerHeight；
- *   - 390 下 documentElement.scrollWidth === innerWidth；
+ *   - 检查器操作区（.inspector__actions）在首屏内可点：bottom <= innerHeight； *   - 390 下 documentElement.scrollWidth === innerWidth；
  *   - 390 下卡面标题封顶 1 行。
  * 用法：node scripts/wall_ui_check.mjs http://127.0.0.1:4318/ [outDir]
  */
@@ -85,6 +84,8 @@ const child = spawn(
   chrome,
   [
     '--headless=new',
+    // 本机 Chrome 158 在受限会话里必须关掉进程沙箱，否则 CDP 连接会立即断开。
+    '--no-sandbox',
     `--remote-debugging-port=${port}`,
     `--user-data-dir=${profile}`,
     '--no-first-run',
@@ -156,6 +157,10 @@ try {
     await cdp.send('Page.navigate', { url: base + hash });
     await sleep(wait);
   };
+  const pressKey = async (key, code, vk) => {
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: vk });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk });
+  };
 
   const TITLE_AUDIT = `(() => {
     const titles = [...document.querySelectorAll('.tile__copy strong')].map((node) => node.textContent.trim()).filter(Boolean);
@@ -225,6 +230,9 @@ try {
   const firstId = await evaluate(`document.querySelector('.tile')?.dataset.id ?? null`);
   await go('#/d/' + firstId, 2200);
   await sleep(400);
+  // 2026-12-01 起详情默认只出图；按 I 打开右侧检查器后再断言。
+  await pressKey('i', 'KeyI', 73);
+  await sleep(500);
   await shot('detail-1440');
   const desktopInspector = await evaluate(INSPECTOR_AUDIT);
   check('1440 检查器操作区在首屏内', desktopInspector.ok && desktopInspector.bottomInViewport, JSON.stringify(desktopInspector.actions));
@@ -265,6 +273,8 @@ try {
   report.mobileHome = mobileHome;
 
   await go('#/d/' + firstId, 2200);
+  await sleep(500);
+  await pressKey('i', 'KeyI', 73);
   await sleep(500);
   await shot('detail-390');
   const mobileInspector = await evaluate(INSPECTOR_AUDIT);

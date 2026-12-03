@@ -5,7 +5,7 @@
 # 词表只在本文件维护，设计文档不再内联副本（见 docs/backlog/ingest-service.md 10.4）。
 
 [rules]
-version = "2026-11-25.1"
+version = "2026-11-28.1"
 # 内容变了但版本没变 -> 拒绝重载并告警，防止"改了文件以为生效了"
 config_hash_check = true
 
@@ -57,6 +57,36 @@ tags = [
   # QOS
   "QOS", "クイーン・オブ・スペード", "スペードの女王", "queen_of_spades",
   "黑桃Q", "黑桃皇后", "黑桃女王",
+  # 封面 / 书 / 画集系（用户 2026-11-28：书封面不要）
+  # 这一组描述的是「这张图本身是封面」；模型侧 `cover` 即书籍/杂志封面，Pixiv 侧是 `表紙` / `装丁`。
+  "cover", "cover_page", "textless_cover_page", "magazine_cover",
+  "novel_cover", "manga_cover", "comic_cover", "doujin_cover", "back_cover",
+  "fake_cover", "fake_magazine_cover", "video_game_cover",
+  "dvd_cover", "blu-ray_cover", "album_cover", "artbook", "book_focus",
+  "表紙", "装丁", "ブックカバー", "画集", "単行本",
+  # 宣传 / 告知 / 周边系（用户 2026-11-28：宣传图不要）
+  "promotional_art", "key_visual", "merchandise", "merchandise_available",
+  "poster_(medium)", "announcement_celebration",
+  "宣伝", "広告", "告知", "販促", "グッズ", "商品化",
+  "キービジュアル", "プロモーション",
+  # 设定图 / 表情差分（宣传页最常见的形态）
+  # 只收 `表情差分`，不收光秃秃的 `差分`——后者是 R-18 变体作品的常用标签。
+  "multiple_views", "reference_sheet", "expression_chart", "multiple_expressions",
+  "表情差分", "設定画", "キャラ表", "三面図",
+  # Q 版 / 变形系（用户 2026-11-28：Q 版形象图不要）
+  # 只收「整张图就是 Q 版」的词；`chibi_inset` / `chibi_on_head` / `holding_chibi`
+  # 是正常比例画面里带了一个 Q 版元素，放 watch。
+  "chibi", "chibi_only", "chibigurumi", "chibikemo", "sexualized_chibi", "deformed",
+  "ちび", "ちびキャラ", "デフォルメ", "ミニキャラ", "ぷちキャラ",
+  "2頭身", "二頭身", "sdキャラ", "ゆるキャラ",
+  # 非人像 / 静物系（用户 2026-11-28：非人像的图不要）
+  # 只收「明确声明画面里没人」的词。`animal_focus` / `food_focus` / `object_focus`
+  # 是「焦点在动物/食物/物件上」，可以和 1girl 共存（少女抱着猫、角色在吃东西），
+  # 放硬拦会误杀；这类词交给下面的 non_human_only 组合条件判。
+  # 同理不收 `風景` / `背景`：那是「画面里有风景」，人物仍是主体；
+  # 用户库里三张带人物的风景图不能误杀。
+  "no_humans",
+  "人物なし", "動物のみ", "静物",
 ]
 
 # 只记录不拦截；命中后进 review，人工决定是否升级到 tags。
@@ -90,6 +120,12 @@ watch = [
   "おっぱい",
   # 用户 2026-11-22 拍板降级：本身是身材描述，非内容指向
   "巨乳",
+  # 2026-11-28 新四类里「画面内有该物件」而非「这张图就是该物料」的词。
+  # 硬拦会把校园祭横幅、街景海报、带 Q 版角标的正比例插画一起杀掉。
+  "banner", "flyer", "poster_(object)", "official_art_inset",
+  "chibi_inset", "chibi_on_head", "holding_chibi",
+  # 日文侧同样有歧义：`ポスター` / `チラシ` 既指海报设计，也指画面里贴着的海报/传单
+  "ポスター", "チラシ",
 ]
 
 # 组合条件：单个词表达不了的「只有 X、没有 Y」。
@@ -137,6 +173,30 @@ none = [
   "female", "female_focus", "woman", "women", "girl", "girls",
   "女の子", "女性", "女子", "少女", "女孩", "百合", "yuri",
   "futanari", "futa", "ふたなり",
+]
+needs_tags = true
+action = "block"
+
+[[rules.blacklist.combos]]
+# 只有景/物/动物、没有人类。用户 2026-11-28：非人像的图不要。
+# 单个词拦不住：`scenery` / `animal_focus` 常和 1girl 共存（少女站在风景里、
+# 少女抱着猫），硬拦会误杀；`風景` 又只在 Pixiv 侧出现、模型不给。
+# 所以用「有景物信号 且 没有任何人类信号」表达，跟 creature_only 同一套写法。
+name = "non_human_only"
+any = [
+  # 模型侧：焦点在景/物/动物/食物上
+  "scenery", "landscape", "architecture", "vehicle_focus", "still_life",
+  "animal_focus", "object_focus", "food_focus",
+  # Pixiv 侧：整张图就是风景 / 静物
+  # 不收 `背景`：角色插画也常用它夸「背景画得细」，放进 any 会把人物图拖进来。
+  "風景", "建物", "車", "動物", "静物画",
+]
+none = [
+  "1girl", "2girls", "3girls", "4girls", "5girls", "6+girls", "multiple_girls",
+  "1boy", "2boys", "3boys", "4boys", "5boys", "6+boys", "multiple_boys",
+  "male_focus", "female", "male", "female_focus",
+  "女の子", "男の子", "女性", "男性", "女子", "男子", "少女", "男孩", "女孩",
+  "people", "solo_focus", "crowd",
 ]
 needs_tags = true
 action = "block"

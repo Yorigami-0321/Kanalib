@@ -20,7 +20,7 @@ business configuration contain no virtual-network IP addresses.
 
   两项都由进程环境读取，不写进 unit 文件或仓库。
 - 原图回源是可选项；需要时在 `ExecStart` 追加
-  `--box-origin http://10.126.126.3:8789`。未配置时 `/api/items/{id}/original` 返回 404，
+  `--box-origin http://10.126.126.3:8790`。未配置时 `/api/items/{id}/original` 返回 404，
   前端回退 t2048。
 - 桌面设备令牌只生成一次：
 
@@ -42,6 +42,7 @@ business configuration contain no virtual-network IP addresses.
 - 健康检查脚本在 `deploy/monitor/kanalib-health.sh`，timer 为
   `kanalib-health.{service,timer}.example`。
 - box 侧保活脚本在 `deploy/keepalive/kanalib-keepalive.sh`，timer 为
-  `kanalib-keepalive.{service,timer}.example`；每分钟 ping 云端私网地址，连续 3 次失败重启
-  `kanalib-easytier`。只判断网络，不因网页/代理短停误重启。
+  `kanalib-keepalive.{service,timer}.example`；每分钟请求云端私网 HTTP 健康接口并单独探测
+  ICMP，HTTP 连续 3 次不可达或「ICMP 通、HTTP 不通」连续 5 次时重启 `kanalib-easytier`。
+  PC tagger 状态只记录，不参与重启。
 - 完整安装/恢复/回滚步骤见 `deploy/README.md`。

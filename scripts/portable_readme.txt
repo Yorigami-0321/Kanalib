@@ -5,6 +5,9 @@ Kanalib 便携版
 - 首次启动会生成 .kanalib 数据目录，但不会自动添加任何文件夹；请通过左侧「添加文件夹」选择，可添加多个。
 - 来源项支持右键菜单；「重命名」只修改图库内的显示别名，不改磁盘文件夹名。
 - 打标需要 runtime/python 与 dist/models；本目录已包含，不要单独移动 exe。
+- 让 box 调用本机打标：先启动 EasyTier，再打开 Kanalib；本机 tagger 随应用常驻，模型收到第一个打标请求才加载，空闲后自动卸载。
+- 「打标」页可查看 box 私网来源、开关 box 私网队列、管理本地队列与低置信度审核；不需要单独启停 tagger。
+- box 管理 token 保存在 .kanalib/ingest-admin.token，可随便携目录迁移；换 Windows 账户启动也能继续连接。
 - 缩略图优先使用 PATH 中的 ffmpeg；也可把 LGPL 构建放到程序目录的 runtime/ffmpeg（本包默认随附）。两者都缺失或失败时回退内置解码。
 - 需要重新获取 LGPL ffmpeg 时，可在本目录运行 fetch-ffmpeg-lgpl.ps1（固定版本/SHA256，下载到 runtime/ffmpeg）。许可证与构建信息见 runtime/ffmpeg/ 下的 LICENSE.txt、FFMPEG-SOURCE.txt 与 FFMPEG-BUILD.txt。
 

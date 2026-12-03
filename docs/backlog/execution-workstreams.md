@@ -310,12 +310,12 @@
 
 - `VITE_WALL_SOURCE=static` 行为不变。
 - `VITE_WALL_SOURCE=api` 下首页、分页、详情、媒体可用。
-- `npm run typecheck && npm run build` 两种模式各通过一次。
+- `pnpm run typecheck && pnpm run build` 两种模式各通过一次。
 - 现有 `wall_*` 探针在 static 模式全绿。
 
 **W3a 验收记录**
 
-- `npm run typecheck` 通过；`VITE_WALL_SOURCE=static` 与 `api` 两次 `npm run build` 均通过。
+- `pnpm run typecheck` 通过；`VITE_WALL_SOURCE=static` 与 `api` 两次 `pnpm run build` 均通过。
 - 静态模式：`wall_probe_state`、`wall_probe_detail_nav` 全绿（0 console error）。
 - API 模式：Rust 服务 + 样例库实测首页渲染 2 个条目、`#/d/<id>` 深链走 `fetchItem` 直接命中，无数据源错误。
 - `ApiSource` 的分页游标只在成功响应后推进；`fetchItem` 404 返回 `undefined`，其余错误照常抛出。

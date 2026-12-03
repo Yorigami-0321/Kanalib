@@ -60,13 +60,15 @@ timeout_secs = 60
 batch_items = 60
 
 [tagging]
-# 2026-11-27：GPU 打标机已回收，默认不配置 backend/endpoint。
-# 未配置时，需要补标的条目直接转 review，不影响同轮其它 allow 条目推送。
-# 标签不足 min_tags 时调用一次；endpoint 指向 box 上的 sidecar。
-# backend = "http"
-# endpoint = "http://127.0.0.1:8793/tag"
+# 默认接本机 Windows 客户端：box 经 EasyTier 直连 10.126.126.1:8793。
+# 2026-11-29 实测直连 /tag 可用，比云端 8793 代理少一跳。
+# queue_enabled 只决定首次启动的初值；运行期开关存在数据库里，
+# 管理页 /admin 的「打标队列」开关可随时开始/暂停。关闭时需补标的条目保持 pending。
+backend = "http"
+endpoint = "http://10.126.126.1:8793/tag"
+queue_enabled = false
 # 打标服务的共享 token；与 tagger 的 --token-file 内容一致。
-# token_file = "/etc/kanalib/tagger-token"
+token_file = "/etc/kanalib/tagger-token"
 concurrency = 2
 timeout_secs = 1800
 

@@ -11,6 +11,7 @@ default = []
 frame-profiler = ["dep:hdrhistogram", "gpui/profiler", "kanalib-core/frame-profiler"]
 
 [dependencies]
+async-channel = "2"
 ely-gpui-component = { path = "../../vendor/ely-gpui-components" }
 gpui = { package = "gpui-pre", version = "=0.3.10", default-features = false, features = ["stacker"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }

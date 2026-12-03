@@ -1,0 +1,9 @@
+[submodule "web"]
+	path = web
+	url = https://github.com/Yorigami-0321/Kanalib-Web.git
+[submodule "sidecar/tagger"]
+	path = sidecar/tagger
+	url = https://github.com/Yorigami-0321/Kanalib-Tagger.git
+[submodule "crates/kanalib-ingest"]
+	path = crates/kanalib-ingest
+	url = https://github.com/Yorigami-0321/Kanalib-Ingest.git

@@ -4277,6 +4277,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "blake3",
+ "getrandom 0.3.4",
  "globset",
  "ignore",
  "image",
@@ -4293,6 +4294,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "walkdir",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4352,6 +4354,7 @@ dependencies = [
 name = "kanalib-ui"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "ely-gpui-component",
  "gpui-pre",
  "hdrhistogram",

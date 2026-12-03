@@ -9,7 +9,8 @@
 /dist/
 /.kanalib/
 /sample_library/
-/target/
+# 构建产物：不锚定根目录，任意层级的 crate / 子仓库都要忽略
+target/
 
 # 会话与构建临时产物
 *.log
@@ -19,7 +20,34 @@
 /.qoder/
 /.qoder-collab-runtime/
 __pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 /crates/*/.kanalib/
+
+# 前端工具链缓存与覆盖率报告
+*.tsbuildinfo
+coverage/
+.eslintcache
+
+# 密钥与本地环境变量
+.env
+.env.*
+!.env.example
+
+# 操作系统与 IDE 垃圾文件
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
+.vs/
+
+# 显卡驱动运行时日志（NVIDIA 安装后自动落盘）
+/NVIDIA Corporation/
 
 # 本地待办记录（不入库）
 /docs/pending-issues.local.md
@@ -31,9 +59,13 @@ __pycache__/
 # 会话记忆（本地）
 /.workbuddy/
 
-# 图片墙前端（F-081）：依赖与构建产物、发布器导出数据
+# 图片墙前端（F-081）：web/ 已改为 submodule，忽略规则见 web/.gitignore；
+# 这里只保留根仓库自己的兜底（防止 submodule 未 init 时误提交目录内容）
 /web/node_modules/
-/web/dist/
-/web/dist-api*/
+/web/dist*/
 /web/public/data/
 /web/.vite/
+
+# 本地构建/探测临时产物：截图、chrome profile、pnpm store
+/.tmp/
+/.pnpm-store/

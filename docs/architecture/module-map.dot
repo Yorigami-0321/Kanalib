@@ -1,0 +1,230 @@
+// Kanalib L3 模块关系图（Rust 工作区 + Python sidecar + 前端）
+// 实线 = 进程内依赖（use/import/Cargo path）；虚线 = 进程间协议（HTTP / stdio / 文件）；
+// 灰点线 = 外部系统边界。证据见 system-model.evidence.md。
+// 渲染：dot -Tsvg module-map.dot -o module-map.svg
+
+digraph kanalib_modules {
+    graph [
+        rankdir=TB,
+        fontname="Microsoft YaHei",
+        fontsize=12,
+        labelloc="t",
+        label="Kanalib 模块关系（crate / module 级）",
+        compound=true,
+        nodesep=0.35,
+        ranksep=0.55,
+        splines=spline
+    ];
+    node [fontname="Microsoft YaHei", fontsize=9, shape=box, style="rounded,filled", fillcolor="#ffffff", margin="0.08,0.04"];
+    edge [fontname="Microsoft YaHei", fontsize=8, color="#555555", arrowsize=0.7];
+
+    // ---------------- 组合根 / 桌面 UI ----------------
+    subgraph cluster_app {
+        label="根 binary (src/main.rs)";
+        style="rounded"; color="#7a7a7a";
+        app [label="kanalib\n单实例窗口 / 组合根", fillcolor="#e9e9e9"];
+        ely [label="ely-gpui-component\n(vendor 上游组件)", fillcolor="#e9e9e9"];
+    }
+
+    subgraph cluster_ui {
+        label="kanalib-ui";
+        style="rounded"; color="#5b7cfa";
+        ui_app [label="app.rs\nKanalibApp 状态与命令", fillcolor="#e6ecff"];
+        ui_views [label="views/*\ngrid / list / grouped / details", fillcolor="#e6ecff"];
+        ui_viewer [label="viewer.rs\n内联查看器", fillcolor="#e6ecff"];
+        ui_dedup_ui [label="dedup.rs\n精确/相似审核", fillcolor="#e6ecff"];
+        ui_tagging_ui [label="tagging.rs\n打标队列 UI", fillcolor="#e6ecff"];
+        ui_tags [label="tags.rs\n标签面板/词表", fillcolor="#e6ecff"];
+        ui_settings [label="settings.rs\n根目录/缓存/来源配置", fillcolor="#e6ecff"];
+        ui_import_lab [label="import_lab.rs\n导入实验", fillcolor="#e6ecff"];
+        ui_search [label="search.rs\n查询与防抖", fillcolor="#e6ecff"];
+        ui_thumb_cache [label="thumb_cache.rs\n缩略图内存预算", fillcolor="#e6ecff"];
+    }
+
+    // ---------------- kanalib-core ----------------
+    subgraph cluster_core {
+        label="kanalib-core";
+        style="rounded"; color="#2f9e6b";
+        core_state [label="state.rs\nAppState / 扫描 / 任务", fillcolor="#dff3e6"];
+        core_watch [label="watch.rs\n目录监听与去抖", fillcolor="#dff3e6"];
+        core_db [label="db.rs\nSQLite 单写线程 + WAL 读", fillcolor="#dff3e6"];
+        core_media [label="media.rs\n解码/EXIF/缩略图/哈希", fillcolor="#dff3e6"];
+        core_ffmpeg [label="ffmpeg.rs\nffmpeg/ffprobe 发现与进程池", fillcolor="#dff3e6"];
+        core_dedup [label="dedup.rs\nSHA1/BLAKE3/pHash 去重", fillcolor="#dff3e6"];
+        core_sources [label="sources/mod.rs\n来源抽象", fillcolor="#dff3e6"];
+        core_src_local [label="sources/local.rs", fillcolor="#dff3e6"];
+        core_src_immich [label="sources/immich.rs\n只读 REST", fillcolor="#dff3e6"];
+        core_src_webdav [label="sources/webdav.rs\n只读 PROPFIND", fillcolor="#dff3e6"];
+        core_sidecar [label="sidecar.rs\nPython 子进程 JSONL 客户端", fillcolor="#dff3e6"];
+        core_trash [label="trash.rs / undo.rs\n回收站与撤销", fillcolor="#dff3e6"];
+        core_export_backup [label="export.rs / backup.rs\n导出与在线备份", fillcolor="#dff3e6"];
+        core_ingest_admin [label="ingest_admin.rs\nbox 管理 API 只读客户端", fillcolor="#dff3e6"];
+        core_model [label="model.rs / path_key.rs\n领域模型与虚拟路径", fillcolor="#dff3e6"];
+    }
+
+    // ---------------- 独立 CLI / 服务 ----------------
+    subgraph cluster_publish {
+        label="kanalib-publish (CLI)";
+        style="rounded"; color="#c47f00";
+        publish_cli [label="main.rs / publish.rs\n静态导出", fillcolor="#fff3d6"];
+    }
+
+    subgraph cluster_sync {
+        label="kanalib-sync (CLI)";
+        style="rounded"; color="#c47f00";
+        sync_cli [label="main.rs\n两阶段发布", fillcolor="#fff3d6"];
+    }
+
+    subgraph cluster_ingest {
+        label="kanalib-ingest";
+        style="rounded"; color="#b06ab3";
+        ing_main [label="main.rs\n配置 / 优雅退出", fillcolor="#f3e6f8"];
+        ing_source [label="source/*\nmock / pixiv / public", fillcolor="#f3e6f8"];
+        ing_download [label="download.rs\n并发下载 / 重试 / 恢复", fillcolor="#f3e6f8"];
+        ing_tagging [label="tagging.rs\nHTTP 打标客户端", fillcolor="#f3e6f8"];
+        ing_rules [label="rules*.rs\n黑名单/规则热重载", fillcolor="#f3e6f8"];
+        ing_review [label="review.rs\n人工审核边界", fillcolor="#f3e6f8"];
+        ing_push [label="push.rs\nHMAC 批次推送", fillcolor="#f3e6f8"];
+        ing_admin [label="admin.rs\n审核页 / 规则 / 指标", fillcolor="#f3e6f8"];
+        ing_db [label="db.rs\n入库库", fillcolor="#f3e6f8"];
+    }
+
+    subgraph cluster_web {
+        label="kanalib-web";
+        style="rounded"; color="#d1495b";
+        web_main [label="main.rs\n双 listener 启动", fillcolor="#fbe4e7"];
+        web_public [label="routes/read.rs\n公开只读 API", fillcolor="#fbe4e7"];
+        web_private [label="routes/private\ningest / desktop / original", fillcolor="#fbe4e7"];
+        web_media [label="media.rs / thumbs.rs\n四档媒体与补档", fillcolor="#fbe4e7"];
+        web_db [label="db.rs / query.rs\n网页库与查询", fillcolor="#fbe4e7"];
+        web_crypto [label="crypto.rs\n设备令牌 / 原图签名", fillcolor="#fbe4e7"];
+    }
+
+    subgraph cluster_wallmodel {
+        label="kanalib-wall-model (W0 契约)";
+        style="rounded"; color="#4a4a4a";
+        wallmodel [label="WallItemDto / IngestBatch\nStaticItem 转换", fillcolor="#ececec"];
+    }
+
+    // ---------------- Python sidecar ----------------
+    subgraph cluster_py {
+        label="Python sidecar (sidecar/tagger)";
+        style="rounded"; color="#0f7b6c";
+        py_stdio [label="server.py\nstdio 打标协议", fillcolor="#dcf2ef"];
+        py_http [label="http_server.py\n/tag /health (HTTP)", fillcolor="#dcf2ef"];
+        py_repair [label="repair.py\n损坏图容错重编码", fillcolor="#dcf2ef"];
+        py_runtime [label="runtime/python +\nmodels/pixai-tagger-v1.0", fillcolor="#dcf2ef", shape=component];
+    }
+
+    // ---------------- 图片墙前端 ----------------
+    subgraph cluster_spa {
+        label="web/ (React SPA)";
+        style="rounded"; color="#3d6fb4";
+        spa_main [label="main.tsx / App.tsx", fillcolor="#e3ecfa"];
+        spa_source [label="source/*\nStaticSource | ApiSource", fillcolor="#e3ecfa"];
+        spa_components [label="components/*\nWall / Detail / Sidebar ...", fillcolor="#e3ecfa"];
+        spa_state [label="state/*\nuseWall / filters", fillcolor="#e3ecfa"];
+    }
+
+    // ---------------- 外部 ----------------
+    subgraph cluster_ext {
+        label="外部依赖";
+        style="rounded,dashed"; color="#8a8a8a";
+        ext_sqlite [label="SQLite 文件", shape=cylinder, fillcolor="#f2f2f2"];
+        ext_fs [label="本地文件系统", shape=folder, fillcolor="#f2f2f2"];
+        ext_pixiv [label="Pixiv API", shape=ellipse, fillcolor="#f2f2f2"];
+        ext_web [label="kanalib-web\n(私网 HTTP)", shape=ellipse, fillcolor="#f2f2f2"];
+        ext_box [label="kanalib-ingest\n原图端点 :8790", shape=ellipse, fillcolor="#f2f2f2"];
+        ext_export [label="静态导出目录", shape=folder, fillcolor="#f2f2f2"];
+    }
+
+    // ---------------- 依赖边 ----------------
+    app -> ui_app [label="组合"];
+    app -> core_state;
+    app -> ely [label="主题/资产", style=dashed];
+
+    ui_app -> ui_views;
+    ui_app -> ui_viewer;
+    ui_app -> ui_dedup_ui;
+    ui_app -> ui_tagging_ui;
+    ui_app -> ui_tags;
+    ui_app -> ui_settings;
+    ui_app -> ui_import_lab;
+    ui_app -> ui_search;
+    ui_app -> ui_thumb_cache;
+    ui_app -> core_state [label="读写库/任务"];
+    ui_app -> core_sidecar;
+    ui_app -> core_ingest_admin;
+    ui_views -> ui_thumb_cache;
+
+    core_state -> core_watch;
+    core_state -> core_db;
+    core_state -> core_media;
+    core_state -> core_sources;
+    core_state -> core_sidecar;
+    core_state -> core_dedup;
+    core_state -> core_trash;
+    core_state -> core_export_backup;
+    core_state -> core_model;
+
+    core_db -> ext_sqlite;
+    core_media -> core_ffmpeg;
+    core_media -> core_db;
+    core_sources -> core_src_local;
+    core_sources -> core_src_immich;
+    core_sources -> core_src_webdav;
+    core_src_immich -> ext_fs [label="缓存预览", style=dotted];
+    core_src_webdav -> ext_fs [style=dotted];
+    core_src_local -> ext_fs;
+
+    core_sidecar -> py_stdio [label="stdio JSONL", style=dashed];
+    core_sidecar -> py_repair [label="单次命令", style=dashed];
+    py_http -> py_stdio [label="import Tagger"];
+    py_stdio -> py_runtime;
+    py_http -> py_runtime;
+
+    publish_cli -> core_db [label="只读打开"];
+    publish_cli -> core_model;
+    publish_cli -> core_sources;
+    publish_cli -> ext_fs [label="读原图"];
+    publish_cli -> ext_export [label="写清单/缩略图"];
+
+    sync_cli -> ext_fs [label="读目录"];
+    sync_cli -> ext_web [label="两阶段上传", style=dashed];
+
+    ing_main -> ing_source;
+    ing_main -> ing_download;
+    ing_main -> ing_tagging;
+    ing_main -> ing_rules;
+    ing_main -> ing_push;
+    ing_main -> ing_admin;
+    ing_source -> ext_pixiv [label="HTTPS/OAuth"];
+    ing_download -> ing_db;
+    ing_tagging -> py_http [label="POST /tag", style=dashed];
+    ing_rules -> ing_db;
+    ing_review -> ing_db;
+    ing_push -> ing_db;
+    ing_push -> wallmodel [label="批次契约"];
+    ing_push -> ext_web [label="HMAC", style=dashed];
+    ing_admin -> ing_db;
+    ing_admin -> ing_rules;
+    ing_db -> ext_sqlite;
+
+    web_main -> web_public;
+    web_main -> web_private;
+    web_public -> web_db;
+    web_public -> web_media;
+    web_private -> web_db;
+    web_private -> web_media;
+    web_private -> wallmodel;
+    web_private -> web_crypto;
+    web_media -> web_db;
+    web_db -> ext_sqlite;
+    web_private -> ext_box [label="box 原图回源 302", style=dotted];
+
+    spa_main -> spa_source;
+    spa_components -> spa_source;
+    spa_state -> spa_source;
+    spa_source -> ext_export [label="静态分片 fetch", style=dashed];
+    spa_source -> ext_web [label="/api fetch", style=dashed];
+}

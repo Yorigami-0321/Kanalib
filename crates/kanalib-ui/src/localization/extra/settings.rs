@@ -1,6 +1,6 @@
 //! 设置页目录分片：分区标题、区块说明、按钮、提示与动作反馈。
 pub(crate) const ZH: &[(&str, &str)] = &[
-    ("settings.section.tagging", "打标与队列"),
+    ("settings.section.tagging", "打标阈值"),
     ("settings.section.review", "低置信度审核"),
     ("settings.section.sources", "本地来源"),
     ("settings.section.remote", "网络来源"),
@@ -102,6 +102,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("settings.tag.prioritize", "提升选中优先级"),
     ("settings.tag.retag_selected", "重打标选中"),
     ("settings.tag.retag_view", "重打标当前视图"),
+    ("settings.tag.errors", "最近失败"),
     ("settings.tag.no_errors", "最近失败：无"),
     (
         "settings.tag.error_row",
@@ -753,7 +754,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
 ];
 
 pub(crate) const EN: &[(&str, &str)] = &[
-    ("settings.section.tagging", "Tagging and queue"),
+    ("settings.section.tagging", "Tag thresholds"),
     ("settings.section.review", "Low-confidence review"),
     ("settings.section.sources", "Local sources"),
     ("settings.section.remote", "Remote sources"),
@@ -864,6 +865,7 @@ pub(crate) const EN: &[(&str, &str)] = &[
     ("settings.tag.prioritize", "Raise selection priority"),
     ("settings.tag.retag_selected", "Retag selection"),
     ("settings.tag.retag_view", "Retag current view"),
+    ("settings.tag.errors", "Recent failures"),
     ("settings.tag.no_errors", "Latest failures: none"),
     (
         "settings.tag.error_row",

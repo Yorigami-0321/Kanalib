@@ -174,10 +174,23 @@ pub(crate) fn group_reviews_by_asset(
 impl KanalibApp {
     /// 读取待审的低置信度候选：分数低于有效阈值、尚未处理过的候选。
     pub(crate) fn refresh_tag_reviews(&mut self, cx: &mut Context<Self>) {
-        if self.tag_review_running {
+        self.refresh_tag_reviews_inner(cx, true);
+    }
+
+    /// 自动轮询：不显示按钮 loading，失败时保留已有列表。
+    pub(crate) fn refresh_tag_reviews_background(&mut self, cx: &mut Context<Self>) {
+        self.refresh_tag_reviews_inner(cx, false);
+    }
+
+    fn refresh_tag_reviews_inner(&mut self, cx: &mut Context<Self>, show_loading: bool) {
+        if self.tag_review_running || self.tag_review_refreshing {
             return;
         }
-        self.tag_review_running = true;
+        if show_loading {
+            self.tag_review_running = true;
+        } else {
+            self.tag_review_refreshing = true;
+        }
         let state = self.state.clone();
         let task = cx
             .background_executor()
@@ -187,6 +200,7 @@ impl KanalibApp {
             let result = task.await;
             let _ = weak.update(cx, |app, cx| {
                 app.tag_review_running = false;
+                app.tag_review_refreshing = false;
                 match result {
                     Ok(reviews) => {
                         app.tag_reviews = reviews;
@@ -207,7 +221,9 @@ impl KanalibApp {
             });
         })
         .detach();
-        cx.notify();
+        if show_loading {
+            cx.notify();
+        }
     }
 
     /// 接受或忽略单条候选。

@@ -6,6 +6,7 @@ pub(crate) mod misc;
 pub(crate) mod settings;
 pub(crate) mod sidebar;
 pub(crate) mod status;
+pub(crate) mod tagging;
 pub(crate) mod tags;
 pub(crate) mod viewer;
 pub(crate) mod views;

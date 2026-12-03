@@ -20,6 +20,7 @@
 | [PLAN.md](PLAN.md) | 项目总体调研与实施方案：模型事实、架构、数据模型、索引/缩略图/去重、sidecar、来源接入、阶段与基准 |
 | [FFMPEG.md](FFMPEG.md) | FFmpeg 许可与进程模型（F-040）：LGPL/GPL 边界、二进制发现、进程池与冷导入基准 |
 | [AUDIT.md](AUDIT.md) | 审计与修复台账：2026-11-25 三服务缺陷、2026-11-27 修复记录、2026-11-29 文档↔代码核对 |
+| [architecture/](architecture/) | 当前架构模型：C4 上下文/容器、模块关系 DOT、信任边界与证据索引（2026-12-01） |
 
 ## 状态与登记
 
@@ -58,6 +59,7 @@
 | [backlog/pending/ops.md](backlog/pending/ops.md) | 性能/可靠性与交付：F-038/F-039、F-061–F-063 |
 | [backlog/pending/ingest-i2-handoff.md](backlog/pending/ingest-i2-handoff.md) | F-089 I2 当前实现进度与剩余项 |
 | [backlog/pending/tagger-easytier-handoff.md](backlog/pending/tagger-easytier-handoff.md) | box → 云端代理 → 本机 GPU 打标链路 |
+| [backlog/pending/web-design-qa-followup.md](backlog/pending/web-design-qa-followup.md) | F-092 网页墙 Design QA 后续：移动底栏、标题文案、设计债务与探针 |
 
 ## 状态定义
 

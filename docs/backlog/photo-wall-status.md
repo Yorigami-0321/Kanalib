@@ -3,6 +3,10 @@
 > 分支 `feature/cloud-photo-wall` · 计划 [cloud-photo-wall.md](cloud-photo-wall.md) · 契约 [photo-wall-contract.md](photo-wall-contract.md) · 视觉规格 [photo-wall-v3.md](photo-wall-v3.md)
 >
 > **口径：代码是事实来源。** 本文只写当前可验证的功能、基线、已知问题与下一批任务；早期开发日志与审计副本已于 2026-11-29 删除，追溯查 git 历史。产品上线不属于当前目标，先把手感和完整度做扎实。
+>
+> **2026-12-01 决策**：详情页采用「默认只出图 + 右侧 360px 覆盖抽屉」；旧文档的「左侧 300px 默认展开 / 55vh sheet」一律以此为准。
+>
+> **2026-12-01 晚：Design QA 后续收口**。F-092 的 DQ-01…DQ-11、DQ-13 已实现并通过探针：移动底栏按 F-087 补文字与「更多」浮层、卡面标题不再用「文件日期」当主标题、字体/颜色/圆角/按钮收敛为 token 与原语、强调色只做描边、reduced-motion 保留淡入、`wall_shots` 390 误报修复、状态矩阵与 a11y 探针进仓库。证据在 `web/screenshots/design-qa-2026-12-01/followup/`。仅剩 DQ-12（真实触控板/触屏/高分屏复验）待实机执行；headless 下 `wheel.*` 三条合成长帧断言仍会失败，属已知环境限制。
 
 ## 1. 功能面（2026-11-11 代码核对）
 
@@ -27,7 +31,7 @@
 | 画布 | 左键拖拽、滚轮/Ctrl+滚轮/双指缩放、方向键/PageUp/PageDown/Home/缩放键、360° 无限格位、有限墙边界回弹、缩放比例瞬态提示；画布全幅铺满（图垫在左侧 76% 半透明导航下，玻璃可见），导航区在画布 pointer/wheel 层硬拦截（不拖动、不缩放、不选中）；标签墙点顶部卡片时四周自动补图。**导航宽度/排向以 F-087 [photo-wall-v3.md](photo-wall-v3.md) 附录为准：208px 横排、60px 折叠；下表 120px/64px 为 v3 历史实测值。** |
 | 卡片 | 单击原位聚焦（邻图挤压、不居中）、双击/Enter 进详情、长按概要、hover 微缩放、渐进模糊加载、入场波次 |
 | 详情 | 键盘/侧栏翻页、触摸横滑、Ctrl/双指缩放与放大后平移、双击复位、自动放映（P）、单色（N）、留白视图（M）、复制深链、全屏；停留 800ms 后预取前后 ±2/±3 的 t512（弱网跳过，同 URL 只取一次） |
-| 信息 | 侧栏 300px 检查器：元数据、按类别折叠标签、相似条、原图；窄屏为底部 sheet |
+| 信息 | 右侧 360px 覆盖抽屉（默认收起，按 `I` / 信息钮打开）：元数据、按类别折叠标签、相似条、原图；≤900px 为底部 sheet（最高 68vh） |
 | 列表 | 文件名 + 全库搜索、排序（随机/文件名/时间等）、标签/分级/分组筛选、四个入口两级结构；各类空态带可执行动作（清空搜索 / 回对应总览 / 回首页） |
 
 ### 1.3 数据与发布管线
@@ -45,7 +49,7 @@
 
 ```bash
 cd web && npx tsc --noEmit            # 类型检查
-cd web && npm run build               # 生产构建（含 public/data 拷贝）
+cd web && pnpm run build               # 生产构建（含 public/data 拷贝）
 cd web && npx vite preview --port 4273
 node scripts/wall_shots.mjs --base http://127.0.0.1:4273/ --out web/screenshots/final
 node scripts/wall_visual_probe.mjs http://127.0.0.1:4273/
@@ -105,7 +109,7 @@ cargo test -p kanalib-publish         # 25 单元 + 23 集成契约测试
 | 6 | ~~详情深链最多补拉 8 个分片~~ **已完成（2026-11-21）**：去掉固定上限，按序读到命中或整库读完；`StaticSource` 只在成功后才推进游标，失败片不会被反复重试 | `useWall.ts` `findItem` | — | 回归：`wall_probe_state`（无效深链 8s 内落到缺失页、console 0）、`wall_probe_detail_nav`（深链刷新/翻页不拉分片） |
 | 7 | ~~未知 hash 静默回落首页~~ **已完成**：未知非空路径解析为 `notfound`，渲染缺失页（说明 + 回首页 / 去搜索），不进全量拉取；有效路由与历史前进后退正常 | `lib/router.ts`、`App.tsx` | — | 回归：`wall_probe_edge` |
 | 8 | ~~标签/分组墙为空时动作不足~~ **已完成**：五类空态各带动作（清空搜索 / 回标签·分级·分组总览 / 回首页） | `App.tsx`、`Wall.tsx`、`BucketGallery.tsx` | — | 回归：`wall_probe_edge` |
-| 9 | ~~移动端检查器为底部 sheet，遮挡较多画面~~ **已完成（2026-11-21）**：把手改成真实按钮（`aria-expanded`），收起只留 88px 标题条，再点恢复 55vh；桌面把手隐藏、300px 侧栏不变 | `Inspector.tsx`、`inspector.css` | — | 回归：`wall_probe_inspector_sheet` |
+| 9 | ~~详情检查器形态~~ **已完成（2026-11-21，2026-12-01 更新）**：详情默认只出图，按 `I` / 信息钮打开右侧 360px 覆盖抽屉；≤900px 为底部 sheet（最高 68vh）；Esc/关闭按钮收起并归还焦点 | `App.tsx`、`Detail.tsx`、`Inspector.tsx`、`inspector.css` | — | 回归：`wall_ui_check`、a11y 审计 |
 | 10 | ~~发布非原子：中断可能留下半套产物~~ **已完成（2026-11-21）**：同级暂存目录 + 硬链接预置旧产物，成功后整体 rename 替换，失败清理暂存并保留旧目录；`fs::copy` 前先断开硬链接避免截断旧文件 | `crates/kanalib-publish` `Staging`、`sync_file` | — | 回归：`cargo test -p kanalib-publish`（49 项，含 `publish_replaces_output_atomically_and_keeps_old_on_failure`） |
 | 11 | 语义搜索缺失 | — | 只能按文件名/标签找图 | 候选：CLIP（F-016），先不做 |
 | 12 | ~~同一张图在无限墙中出现两次时，两张会同时被判定为聚焦/当前项并高亮~~ **已修复（2026-11-23）**：选择态改为 `items` 实例下标；点击时 App 保存 `spotlightIndex`，Wall 用它选英雄并只高亮这一张，下标失效才回退按 id 找第一张。 | `Wall.tsx` `spotlightIndex` / `activeIndex`、`App.tsx` `spotlightIndex`、`world.ts` `layoutSpotlightCell(..., heroIndex)` / `layoutFeaturedWorld(..., heroIndex)` | — | 验证：重复 id 布局断言（有限墙选第 4 个实例并保留另一张；无限格 12 张同 id 只选指定下标且不丢图）；`tsc` / `vite build` 通过。 |
@@ -158,6 +162,8 @@ cargo test -p kanalib-publish         # 25 单元 + 23 集成契约测试
 **残余风险**：① 卡片外 1px 仍可见图片自身抗锯齿透过半透明遮罩，亮度低于内部（采样在卡片内，不参与判定），要压平只能把遮罩边缘做成不透明；② 概要挂载瞬间图片裁切层外扩 1px（被 160ms 淡入盖住）；③ 概要态不显示 current/hover 装饰环（键盘焦点环保留），属有意的识别性取舍；④ `.tile:has(.tile__info)` 依赖 `:has`（Chrome 105+）。
 
 ## 5. 下一批任务（不与上线绑定）
+
+> 2026-12-01 Design QA 的剩余项单独登记在 [pending/web-design-qa-followup.md](pending/web-design-qa-followup.md)（F-092）：移动底栏 F-087 对齐、卡面标题文案、设计 token/组件债务、探针误报与 a11y 固化。
 
 ### 第一批（已完成）
 

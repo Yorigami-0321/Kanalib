@@ -702,7 +702,7 @@ cargo run -p kanalib-web -- --db .kanalib-web/kanalib-web.db --media .kanalib-we
 
 ### 11.2 网页
 
-- `npm run typecheck && npm run build`（`VITE_WALL_SOURCE=api` 与 `static` 各一次）。
+- `pnpm run typecheck && pnpm run build`（`VITE_WALL_SOURCE=api` 与 `static` 各一次）。
 - `wall_api_check.mjs`：endpoint 形状、游标、ETag、Range、`schema=1`、`capabilities.server_filter=true`；`--ui` 时还会断言页面真的发出 `q/tag/sort` 查询、不拉 `search-index.json`、不整库翻页。
 - 现有 `wall_probe_state.mjs`、`wall_probe_detail_nav.mjs` 在 static 模式回归；API 模式的首页/总览/深链用 `wall_api_check --ui` 与 headless DOM 检查。
 
@@ -1007,8 +1007,8 @@ P0 已完成（2026-11-27）；P1 已完成（2026-11-28）；P2 已完成（202
 
 验证结果（`preview` 生产包，390×844 / 1440×900）：
 
-- `npm --prefix web run typecheck` 通过。
-- `npm --prefix web run build` 通过：JS 344.18 kB（gzip 111.53 kB）、CSS 46.26 kB（gzip 9.69 kB）。
+- `pnpm --dir web run typecheck` 通过。
+- `pnpm --dir web run build` 通过：JS 344.18 kB（gzip 111.53 kB）、CSS 46.26 kB（gzip 9.69 kB）。
 - 移动详情：默认折叠 94px；展开 321px（38vh）；主图可见 69%；sheet footer 底边 788px，与底栏顶边对齐；`--seam-h` 解析为 56px；详情底栏隐藏全局导航。
 - 换图后 sheet 仍折叠；隐藏信息后换图仍保持隐藏，重新显示信息时 sheet 仍折叠。
 - 桌面检查器仍为 300px 左侧栏，把手隐藏。
@@ -1040,8 +1040,8 @@ P1-1 ~ P1-8 的主要项已实施。
 
 验证结果（`preview` 生产包）：
 
-- `npm --prefix web run typecheck` 通过。
-- `npm --prefix web run build` 通过：JS 349.75 kB（gzip 113.19 kB）、CSS 48.88 kB（gzip 10.11 kB）。
+- `pnpm --dir web run typecheck` 通过。
+- `pnpm --dir web run build` 通过：JS 349.75 kB（gzip 113.19 kB）、CSS 48.88 kB（gzip 10.11 kB）。
 - P0 探针仍通过。
 - P1 探针连续 3 次通过：
   - 桌面首页图片 2.27–2.59 MB（目标 ≤3 MB）。
@@ -1082,8 +1082,8 @@ P1-1 ~ P1-8 的主要项已实施。
 
 验证结果（`preview` 生产包）：
 
-- `npm --prefix web run typecheck` 通过。
-- `npm --prefix web run build` 通过：JS 352.75 kB（gzip 113.83 kB）、CSS 51.59 kB（gzip 10.64 kB）。
+- `pnpm --dir web run typecheck` 通过。
+- `pnpm --dir web run build` 通过：JS 352.75 kB（gzip 113.83 kB）、CSS 51.59 kB（gzip 10.64 kB）。
 - P2 探针通过：
   - 1440×900 详情：画面区 508→0px、宽度 932→1440px；导航与检查器 `visibility: hidden`；焦点交给退出按钮，`Esc` 后布局恢复且焦点回到详情页；侧栏按钮与退出按钮均可双向切换。
   - 检查器：style/meta 默认 0 个可见，展开“更多标签”后 2 个可见；展开按钮文案为“展开 32 个标签”；相关区块标题为“相关作品”。

@@ -347,7 +347,7 @@
 
 ### 11.3 网页
 
-- `npm run typecheck && npm run build`（api/static 各一次）。
+- `pnpm run typecheck && pnpm run build`（api/static 各一次）。
 - 现有 `wall_*` 探针 + 新 `wall_probe_rail.mjs`、`wall_api_check.mjs`。
 - 断网/后端 503：错误条可重试；不清空已加载；可切回静态。
 

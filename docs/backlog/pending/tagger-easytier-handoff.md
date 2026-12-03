@@ -14,6 +14,8 @@
 - 2026-11-24 Nodaroo CPU 打标已部署：EasyTier `10.126.126.5`，打标 `http://10.126.126.5:8793`，bootstrap health `http://10.126.126.5:18793/health`；公网 `se2.nodaroo.fun:25926` 改为 EasyTier TCP 监听，不再提供 HTTP health。
 - 本机已添加并持久化直连 peer `tcp://se2.nodaroo.fun:25926`，peer 为 `p2p`、`tunnel_proto=tcp`、路由 `DIRECT`；真实打标返回 39 个标签，耗时 206 秒，ingest 默认超时改为 1800 秒。
 - 云端新增 `kanalib-nodaroo-tagger-proxy.service`：`10.126.126.2:18793 → 10.126.126.5:8793`；box 已切到该端点、并发 1、超时 1800，并重启 `kanalib-ingest`。box 经云端代理的真实打标返回 26 个标签，耗时 74.5 秒；24.6MB 大图重跑返回 51 个标签，条目转 `allow` 且已推送，端到端约 20 分 30 秒。
+- 2026-11-30 Octopus 容器 CPU 打标已部署：EasyTier `10.126.126.6`（no-tun，容器 `CapBnd=0` 建不了 TUN），打标 `http://10.126.126.6:8793`；云端实测 health 401、约 20ms。容器无 systemd，`start.sh` + `keepalive.sh`（60s 巡检）负责拉起与自愈；PC ↔ octo 仍为 relay(2)、0B。
+- 2026-11-30 晚 box 切换完成：box ↔ octo 同样落 relay，直连不可用，云端新增 `kanalib-octo-tagger-proxy.service`（`10.126.126.2:18794 → 10.126.126.6:8793`）；容器 token 已与 box 对齐（旧值备份 `token.bak-20261130`）；box `[tagging]` 指向 `http://10.126.126.2:18794/tag`、并发 1、超时 1800，打标队列已启用。首批真实打标返回 49 / 36 个标签并正常落 `block`，`model_errors=0`，积压 30 条按并发 1 顺序消化。详见 §12.3。
 
 ## 2. 拓扑
 
@@ -27,7 +29,7 @@ kanalib-ingest (box 10.126.126.3)
 
 为什么需要云端代理：当前拓扑下 box 与 PC 在 EasyTier 里显示 `relay(2)`，但 relay 不转发负载（`rx/tx` 恒为 `0 B`），box 直连 `10.126.126.1:8793` 不通。box ↔ cloud、cloud ↔ PC 各自都是 p2p，所以由云端做一次 TCP 终结与再发起。代理不是 SSH 隧道，走 EasyTier 虚拟网络。
 
-开关语义：打标服务只绑 EasyTier 地址 `10.126.126.1`。本机 EasyTier 服务停止 → 该地址消失 → 代理上游连接失败 → box 条目落 `review`，不会误放行。启动脚本也会先检查该地址是否存在。
+开关语义：打标服务只绑 EasyTier 地址 `10.126.126.1`。本机 EasyTier 服务停止 → 该地址消失 → 代理上游连接失败 → box 条目落 `review`，不会误放行。托管器启动前也会检查该地址是否可绑定。
 
 ## 3. 本机 EasyTier 客户端
 
@@ -81,18 +83,17 @@ accept_dns = false
 ## 5. 打标服务
 
 - 代码：`sidecar/tagger/http_server.py`（提交 `cfb2adf`），协议 `POST /tag`（multipart `image`）→ `{"tags": [...]}`，`GET /health`。
-- 启动：`.\deploy\tagger\start-local-tagger.ps1`（可选 `-BindAddress`、`-Port`）。
-  - 先校验 `10.126.126.1` 存在，否则直接报错。
-  - 用 `%TEMP%\kanalib-tagger.pid` 判重，已在跑只做健康检查。
-  - 绑定 `10.126.126.1:8793`，日志 `%TEMP%\kanalib-tagger.log|.err`。
+- 启动：桌面端 Rust 托管器随应用启动 `sidecar/tagger/http_server.py`；应用退出时结束子进程。
+  - 绑定 `10.126.126.1:8793`，日志 `.kanalib/tagger-service.log`。
+  - HTTP 服务常驻；模型在首个 `/tag` 到达时加载，空闲后按 `KANALIB_TAGGER_IDLE_SECONDS`（默认 300 秒）卸载。
 - 依赖 `dist/Kanalib/runtime/python`（torch/transformers）与 `models/pixai-tagger-v1.0`。
 - 单张推理 1–4 秒；实际请求耗时受网络影响更大。
 - 打标结果与来源标签合并；`tag_source` 为 `merged`。标签预算按来源标签行数计数，译名不再重复计入（`9fd683d`）。
 
 ## 6. box 侧状态
 
-box 在线，`kanalib-ingest` active，配置 `[tagging].endpoint = "http://10.126.126.2:8793/tag"`。
-当前 10 allow / 4 block / 0 review / `push_pending=0`，规则版本 `2026-11-23.3`。
+box 在线，`kanalib-ingest` active。2026-11-30 起配置 `[tagging].endpoint = "http://10.126.126.2:18794/tag"`（云端 Octopus 代理）。
+切换时库内 65 allow / 156 block / 28 待打标，`push_pending=0`，规则版本 `2026-11-28.1`。
 
 更新与部署：
 
@@ -161,3 +162,88 @@ curl -s --noproxy '*' http://10.126.126.2:8793/health
 - `fa99d36` fix(tagger): 用 PID 文件判断本机进程，避免误判隧道
 - `851d695` fix(ingest): 已推送作品被 block 时生成删除批次
 - `9fd683d` fix(ingest): 标签预算按标签计数，不再把译名重复计入
+
+## 12. Octopus 容器节点与 box 切换交接（2026-11-30）
+
+### 12.1 部署现状
+
+| 项 | 值 |
+|---|---|
+| 主机 | Octopus Cloud 容器 `octo@6986f6e0c2d8`（Ubuntu 24.04，Xeon 8259CL @2.5GHz，48 vCPU / 62GB） |
+| 公网 | `103.214.172.31`；11010 不可从公网入站 |
+| EasyTier | v2.6.4，`10.126.126.6`（`kanalib-octo`），**no-tun + smoltcp**：容器 `CapBnd=0`，sudo 也拿不到 NET_ADMIN，TUN 不可用 |
+| 打标 | 绑 `127.0.0.1:8793`，CPU，token 鉴权；模型启动即载（30877 类），单张 1008px 约 165–168 秒 |
+| 鉴权 | 容器 token 已与 box `/etc/kanalib/tagger-token` 一致（2026-11-30 同步，旧值在 `~/kanalib-tagger/token.bak-20261130`） |
+| 入站暴露 | `--tcp-whitelist 8793`：虚拟 IP:8793 由 EasyTier NAT 到本机 `127.0.0.1:8793`（`easytier/src/gateway/tcp_proxy.rs` 的 `is_ip_local_virtual_ip` 分支确认） |
+| 进程托管 | 容器无 systemd（PID1=`octopus-host`）；`~/kanalib-tagger/keepalive.sh` 每 60s 巡检，`~/kanalib-tagger/start.sh` 幂等拉起 |
+| 网络实测 | 云端 ↔ octo：p2p，约 10ms，有正常 rx/tx；PC ↔ octo：relay(2)、0B（relay 不转发负载，见 §4） |
+
+文件位置（全部在容器 home，无 root 依赖）：
+
+- `~/kanalib-et/kanalib.toml`（600，含网络密钥与 secure-mode 私钥）、`~/kanalib-et/easytier-linux-x86_64/`
+- `~/kanalib-tagger/{venv,model,token,start.sh,keepalive.sh,heartbeat,tagger.log,keepalive.log}`
+- `~/Kanalib`（GitHub main，depth 1）
+
+启动 / 自愈：
+
+```bash
+~/kanalib-tagger/start.sh                 # 拉起 keepalive（幂等；容器重启后跑一次）
+cat ~/kanalib-tagger/heartbeat            # 每分钟刷新，证明巡检在走
+tail -n 20 ~/kanalib-tagger/keepalive.log # 只在重启服务时写
+```
+
+限制：
+
+- 容器重启后两个进程都会没，需要手动 `start.sh`；按用户选择**不写** `~/.bashrc` 自启。
+- 平台级休眠/冻结无法由容器内守护对抗；只能保持 Octopus 客户端在线，或看平台是否提供休眠设置。
+- 无 root、无 TUN：no-tun 语义下该节点**不能主动访问**其他节点，只作为可被访问端（打标服务）。
+- 远端跑的是 GitHub main 的 tagger；本机工作区 `sidecar/tagger/http_server.py`、`server.py` 有未提交改动（懒加载/空闲卸载版），未部署。
+
+### 12.2 验证记录
+
+```bash
+# 容器内
+curl -s -H "x-tagger-token: $(cat ~/kanalib-tagger/token)" http://127.0.0.1:8793/health  # 200
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8793/health                   # 401
+
+# 云端（yorigami@10.126.126.2，本机 ~/.ssh/kanalib_deploy 可登）
+curl -s --noproxy '*' -o /dev/null -w '%{http_code} %{time_total}\n' http://10.126.126.6:8793/health
+# 实测 3/3：401，约 20ms —— 入站链路成立，无需云端代理
+```
+
+- 真实打标（容器内，模型仓库 banner 图）：`200`，标签正常（`1girl`、`cat_ears`、`sailor_collar`、`:d` 等），167.5s / 165.4s。
+- 模型 `model.safetensors` sha256 `f29e475205cbcbc25b52a075840c7809d6215be15f45375113ba09c49bf90292`，与 `tools/model_probe` 记录的 ModelScope 校验一致。
+- 保活：keepalive 心跳连续推进（65s 间隔实测 +1 分钟）；服务被杀的自动重启路径未做破坏性实测（安全闸门未放行 kill 测试）。
+
+### 12.3 box 切换（2026-11-30 已执行）
+
+实际结论：box ↔ octo 落 relay，直连 `10.126.126.6:8793` 6 秒超时（000），采用云端代理。
+
+1. **连通性**：云端装 `kanalib-octo-tagger-proxy.service`，`KANALIB_TAGGER_PROXY_BIND=10.126.126.2`、监听 `18794`、上游 `10.126.126.6:8793`（复用 `/usr/local/bin/kanalib-tagger-proxy.py`）。实测云端经 18794 为 `401`/约 25ms，box 经 18794 为 `401`/约 0.5s；box 直连 octo 仍为 `000`。
+2. **token 对齐**：容器原 token 备份为 `~/kanalib-tagger/token.bak-20261130`，写入 box 的 `/etc/kanalib/tagger-token`（sha256 `5c740627…`）；`pkill` 后由 keepalive 拉起新进程。`keepalive.sh`/`start.sh` 不会重新生成 token，重启后指纹保持不变。
+3. **ingest 配置**：`/etc/kanalib/ingest.toml` 已备份 `ingest.toml.bak-20261130`，现为：
+   ```toml
+   [tagging]
+   backend = "http"
+   endpoint = "http://10.126.126.2:18794/tag"
+   token_file = "/etc/kanalib/tagger-token"
+   concurrency = 1
+   timeout_secs = 1800
+   ```
+   注意配置文件属主需保持 `root:kanalib`（0640），改成 `root:root` 会导致 ingest 启动报 `Permission denied`。
+4. **队列启用**：打标队列开关存在 DB 里，配置了 backend 也必须打开：
+   ```bash
+   sudo curl -s --noproxy '*' -X POST -H "x-admin-token: $(sudo cat /etc/kanalib/admin-token)" \
+     -H 'content-type: application/json' -d '{"enabled":true}' \
+     http://10.126.126.3:8792/admin/api/tagging/queue
+   sudo systemctl restart kanalib-ingest
+   # 日志应出现 tagging queue state ready enabled=true endpoint="http://10.126.126.2:18794/tag"
+   ```
+5. **验证**：容器 `tagger.log` 连续 `POST /tag 200`；积压条目分别得到 49 / 36 个标签并落 `block`（combo rule / tag blacklist），`model_errors_total=0`、`push_pending=0`；单张约 2.5–3 分钟（含下载与推送开销）。剩余 28 条按并发 1 继续消化。
+6. **回滚**：`[tagging]` 的 endpoint 注释掉（或改回旧值）后重启 ingest；云端 `sudo systemctl disable --now kanalib-octo-tagger-proxy`；容器 token 用 `token.bak-20261130` 还原后重启 tagger。
+
+### 12.4 运维入口
+
+- 云端：`ssh -i ~/.ssh/kanalib_deploy yorigami@10.126.126.2`（本机可免密登录）
+- 容器：仅 Octopus 客户端终端；无 sshd、无 systemd
+- 打标 token：容器 `~/kanalib-tagger/token`（600）

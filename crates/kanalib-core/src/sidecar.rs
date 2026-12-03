@@ -3,9 +3,12 @@ use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -235,6 +238,593 @@ fn append_sidecar_log(root: &Path, label: &str, bytes: &[u8]) {
         let _ = file.write_all(bytes);
         let _ = writeln!(file);
     }
+}
+
+/// 本机打标网关的健康状态；模型可以常驻，也可以按需加载/空闲卸载。
+#[derive(Clone, Debug, Default)]
+pub struct TaggerServiceHealth {
+    pub device: String,
+    pub classes: usize,
+    pub loaded: bool,
+    /// 新版 HTTP 服务带 `loaded` 字段，支持模型空闲卸载；旧服务没有。
+    pub idle_unload: bool,
+}
+
+fn tagger_service_log_path(root: &Path) -> PathBuf {
+    root.join(".kanalib").join("tagger-service.log")
+}
+
+fn open_tagger_service_log(root: &Path) -> Stdio {
+    let path = tagger_service_log_path(root);
+    let Some(dir) = path.parent() else {
+        return Stdio::null();
+    };
+    if let Err(error) = std::fs::create_dir_all(dir) {
+        log::warn!("create tagger service log dir {}: {error}", dir.display());
+        return Stdio::null();
+    }
+    match OpenOptions::new().create(true).append(true).open(&path) {
+        Ok(mut file) => {
+            let started = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_secs())
+                .unwrap_or(0);
+            let _ = writeln!(file, "\n=== tagger service spawn (unix {started}) ===");
+            Stdio::from(file)
+        }
+        Err(error) => {
+            log::warn!("open tagger service log {}: {error}", path.display());
+            Stdio::null()
+        }
+    }
+}
+
+fn read_log_tail(path: &Path, max_lines: usize) -> String {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return String::new();
+    };
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let start = lines.len().saturating_sub(max_lines);
+    lines[start..].join("\n")
+}
+
+fn tagger_token_path(root: &Path) -> PathBuf {
+    if let Some(dir) = std::env::var_os("PROGRAMDATA") {
+        return PathBuf::from(dir).join("Kanalib").join("tagger-token");
+    }
+    root.join(".kanalib").join("tagger-token")
+}
+
+fn ensure_tagger_token(path: &Path) -> Result<String> {
+    if let Ok(text) = std::fs::read_to_string(path) {
+        let token = text.trim().to_string();
+        if !token.is_empty() {
+            return Ok(token);
+        }
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)
+            .with_context(|| format!("创建 tagger token 目录 {}", dir.display()))?;
+    }
+    // 该 token 只在本机与 box 之间共享，必须是密码学随机数，不能用时间/PID 之类的可预测输入。
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|error| anyhow::anyhow!("读取系统随机数失败：{error}"))?;
+    let token = blake3::Hash::from_bytes(bytes).to_hex().to_string();
+    std::fs::write(path, &token)
+        .with_context(|| format!("写入 tagger token {}", path.display()))?;
+    Ok(token)
+}
+
+/// 读取本机 tagger 共享 token（与 box `/etc/kanalib/tagger-token` 相同）。
+pub fn local_tagger_token() -> Option<String> {
+    let root = project_root();
+    let text = std::fs::read_to_string(tagger_token_path(&root)).ok()?;
+    let token = text.trim().to_string();
+    (!token.is_empty()).then_some(token)
+}
+
+fn tagger_service_address() -> String {
+    std::env::var("KANALIB_TAGGER_ADDR").unwrap_or_else(|_| "10.126.126.1:8793".to_string())
+}
+
+fn tagger_service_url(path: &str) -> String {
+    format!("http://{}{path}", tagger_service_address())
+}
+
+fn tagger_service_health_with_timeout(timeout: Duration) -> Result<TaggerServiceHealth> {
+    let token = local_tagger_token().context("未找到 tagger token")?;
+    let client = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .timeout(timeout)
+        .build()
+        .context("创建 tagger 健康检查客户端失败")?;
+    let response = client
+        .get(tagger_service_url("/health"))
+        .header("x-tagger-token", token)
+        .send()
+        .context("连接 tagger 失败")?;
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        bail!("tagger token 不匹配");
+    }
+    if !response.status().is_success() {
+        bail!("tagger 返回 HTTP {}", response.status());
+    }
+    let value: serde_json::Value = response.json().context("解析 tagger 健康响应失败")?;
+    let device = value
+        .get("device")
+        .and_then(|item| item.as_str())
+        .unwrap_or("unknown")
+        .to_string();
+    let classes = value
+        .get("classes")
+        .and_then(|item| item.as_u64())
+        .unwrap_or(0) as usize;
+    let loaded_field = value.get("loaded").and_then(|item| item.as_bool());
+    let idle_unload = loaded_field.is_some();
+    // 旧版网关没有 loaded 字段；启动时模型一定已经加载。
+    let loaded = loaded_field.unwrap_or(true);
+    Ok(TaggerServiceHealth {
+        device,
+        classes,
+        loaded,
+        idle_unload,
+    })
+}
+
+/// 查询本机打标网关的 `/health`。
+pub fn tagger_service_health() -> Result<TaggerServiceHealth> {
+    tagger_service_health_with_timeout(Duration::from_secs(8))
+}
+
+struct ManagedTaggerProcess {
+    child: Child,
+    _job: Option<ProcessJob>,
+}
+
+/// 本机打标网关的常驻托管器。
+///
+/// HTTP 服务随应用启动并常驻；模型由 Python 侧按首个 `/tag` 加载、空闲卸载。
+/// 进程退出/崩溃时由后台线程按退避重启；应用退出时子进程随之结束。
+pub struct TaggerSupervisor {
+    inner: Arc<TaggerSupervisorInner>,
+    thread: Option<JoinHandle<()>>,
+}
+
+struct TaggerSupervisorInner {
+    stop: AtomicBool,
+    child: Mutex<Option<ManagedTaggerProcess>>,
+}
+
+impl TaggerSupervisor {
+    pub fn start() -> Self {
+        let inner = Arc::new(TaggerSupervisorInner {
+            stop: AtomicBool::new(false),
+            child: Mutex::new(None),
+        });
+        let worker = Arc::clone(&inner);
+        let thread = std::thread::Builder::new()
+            .name("kanalib-tagger-supervisor".into())
+            .spawn(move || supervise_tagger(worker))
+            .map_err(|error| log::warn!("spawn tagger supervisor: {error}"))
+            .ok();
+        Self { inner, thread }
+    }
+
+    pub fn stop(&self) {
+        self.inner.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Drop for TaggerSupervisor {
+    fn drop(&mut self) {
+        self.stop();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn supervise_tagger(inner: Arc<TaggerSupervisorInner>) {
+    let mut adopted_external = false;
+    let mut next_attempt = Instant::now();
+    let mut last_error: Option<String> = None;
+
+    loop {
+        if inner.stop.load(Ordering::SeqCst) {
+            break;
+        }
+
+        let mut exited = false;
+        if let Ok(mut guard) = inner.child.lock() {
+            if let Some(process) = guard.as_mut() {
+                match process.child.try_wait() {
+                    Ok(Some(status)) => {
+                        log::warn!("tagger service exited: {status}");
+                        exited = true;
+                    }
+                    Ok(None) => {}
+                    Err(error) => log::warn!("poll tagger service: {error}"),
+                }
+            }
+            if exited {
+                let _ = guard.take();
+            }
+        }
+        if exited {
+            next_attempt = Instant::now() + Duration::from_secs(2);
+        }
+
+        let has_child = inner
+            .child
+            .lock()
+            .map(|guard| guard.is_some())
+            .unwrap_or(false);
+        if !has_child && Instant::now() >= next_attempt {
+            match tagger_service_health_with_timeout(Duration::from_secs(1)) {
+                Ok(health) if health.idle_unload => {
+                    if !adopted_external {
+                        log::info!(
+                            "tagger service already running (loaded={}, device={})",
+                            health.loaded,
+                            health.device
+                        );
+                    }
+                    adopted_external = true;
+                    last_error = None;
+                    next_attempt = Instant::now() + Duration::from_secs(15);
+                }
+                Ok(_) => {
+                    // 旧版网关启动即常驻模型；退出它，让新托管器拉起的服务接管。
+                    log::info!("retiring old tagger service without idle unload");
+                    match request_tagger_shutdown() {
+                        Ok(()) => {}
+                        Err(error) => {
+                            // 旧版 http_server.py 没有 /shutdown；按旧脚本留下的
+                            // PID 文件结束它，避免旧进程一直占着 8793。
+                            log::warn!("retire old tagger service via HTTP: {error:#}");
+                            match stop_legacy_tagger_process() {
+                                Ok(true) => log::info!("stopped legacy tagger process"),
+                                Ok(false) => log::warn!(
+                                    "legacy tagger still owns {}; end it once manually",
+                                    tagger_service_address()
+                                ),
+                                Err(error) => {
+                                    log::warn!("stop legacy tagger process: {error:#}")
+                                }
+                            }
+                        }
+                    }
+                    next_attempt = Instant::now() + Duration::from_secs(2);
+                }
+                Err(_) => match spawn_tagger_service_process(&inner.stop) {
+                    Ok(process) => {
+                        log::info!(
+                            "tagger service started by Kanalib (pid {})",
+                            process.child.id()
+                        );
+                        if let Ok(mut guard) = inner.child.lock() {
+                            *guard = Some(process);
+                        }
+                        adopted_external = false;
+                        last_error = None;
+                        next_attempt = Instant::now() + Duration::from_secs(5);
+                    }
+                    Err(error) => {
+                        let message = format!("{error:#}");
+                        if last_error.as_deref() != Some(message.as_str()) {
+                            log::warn!("tagger service unavailable: {message}");
+                            last_error = Some(message);
+                        }
+                        next_attempt = Instant::now() + Duration::from_secs(5);
+                    }
+                },
+            }
+        }
+
+        std::thread::sleep(Duration::from_millis(500));
+    }
+
+    let process = inner.child.lock().ok().and_then(|mut guard| guard.take());
+    if let Some(mut process) = process {
+        let _ = process.child.kill();
+        let _ = process.child.wait();
+    } else if adopted_external {
+        if let Err(error) = request_tagger_shutdown() {
+            log::warn!("stop adopted tagger service: {error:#}");
+        }
+    }
+}
+
+fn spawn_tagger_service_process(stop: &AtomicBool) -> Result<ManagedTaggerProcess> {
+    let address_text = tagger_service_address();
+    let address: std::net::SocketAddr = address_text
+        .parse()
+        .with_context(|| format!("无效的打标服务地址 {address_text}"))?;
+    // EasyTier 尚未分配地址时不反复拉起 Python；端口被别的进程占用时也直接报错。
+    match std::net::TcpListener::bind(address) {
+        Ok(listener) => drop(listener),
+        Err(error) => bail!("打标地址 {address_text} 尚不可用：{error}"),
+    }
+    let root = project_root();
+    let script = root.join("sidecar").join("tagger").join("http_server.py");
+    if !script.exists() {
+        bail!("打标服务脚本不存在：{}", script.display());
+    }
+    let model = model_dir();
+    if !model.join("model.safetensors").exists() {
+        bail!("打标模型不存在：{}", model.display());
+    }
+    let python = python_executable(&root);
+    if python.is_absolute() && !python.exists() {
+        bail!("Python 运行时不存在：{}", python.display());
+    }
+    let token_path = tagger_token_path(&root);
+    ensure_tagger_token(&token_path)?;
+
+    let log_path = tagger_service_log_path(&root);
+    log::info!("tagger service: {} -> {}", python.display(), address_text);
+    let mut command = Command::new(&python);
+    command
+        .arg(&script)
+        .arg("--model")
+        .arg(&model)
+        .arg("--device")
+        .arg("auto")
+        .arg("--host")
+        .arg(address.ip().to_string())
+        .arg("--port")
+        .arg(address.port().to_string())
+        .arg("--token-file")
+        .arg(&token_path)
+        .current_dir(&root)
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .env("PYTHONUNBUFFERED", "1")
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8")
+        .env("HF_HUB_OFFLINE", "1")
+        .env("TRANSFORMERS_OFFLINE", "1")
+        .stdin(Stdio::null())
+        .stdout(open_tagger_service_log(&root))
+        .stderr(open_tagger_service_log(&root));
+    hide_console(&mut command);
+    let mut child = command
+        .spawn()
+        .with_context(|| format!("启动打标服务失败：{}", python.display()))?;
+    let job = attach_kill_on_close_job(&child).unwrap_or_else(|error| {
+        log::warn!("attach tagger service to job object: {error:#}");
+        None
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(45);
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("打标服务启动已取消");
+        }
+        if let Ok(health) = tagger_service_health_with_timeout(Duration::from_secs(1)) {
+            log::info!(
+                "tagger service ready at {address_text} (loaded={}, device={})",
+                health.loaded,
+                health.device
+            );
+            return Ok(ManagedTaggerProcess { child, _job: job });
+        }
+        if let Some(status) = child.try_wait().context("查询打标服务状态失败")? {
+            let tail = read_log_tail(&log_path, 12);
+            if tail.is_empty() {
+                bail!(
+                    "打标服务启动后退出（{status}），详情见 {}",
+                    log_path.display()
+                );
+            }
+            bail!("打标服务启动后退出（{status}）：\n{tail}");
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let tail = read_log_tail(&log_path, 12);
+            if tail.is_empty() {
+                bail!(
+                    "打标服务 45 秒内未监听 {address_text}，详情见 {}",
+                    log_path.display()
+                );
+            }
+            bail!("打标服务 45 秒内未监听 {address_text}：\n{tail}");
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
+fn request_tagger_shutdown() -> Result<()> {
+    let address_text = tagger_service_address();
+    let address: std::net::SocketAddr = address_text
+        .parse()
+        .with_context(|| format!("无效的打标服务地址 {address_text}"))?;
+    if std::net::TcpStream::connect_timeout(&address, Duration::from_millis(300)).is_err() {
+        return Ok(());
+    }
+    let token = local_tagger_token().context("未找到 tagger token")?;
+    let client = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(2))
+        .build()
+        .context("创建 tagger 客户端失败")?;
+    let response = client
+        .post(tagger_service_url("/shutdown"))
+        .header("x-tagger-token", token)
+        .send()
+        .context("连接 tagger 失败")?;
+    if !response.status().is_success() {
+        bail!("tagger 拒绝停止：HTTP {}", response.status());
+    }
+    Ok(())
+}
+
+/// 旧版 PowerShell 启动脚本把 PID 写在 `%TEMP%\kanalib-tagger.pid`。
+/// 旧版服务不支持 `/shutdown`，这里在确认镜像名是 Python 后原生结束进程。
+#[cfg(windows)]
+fn stop_legacy_tagger_process() -> Result<bool> {
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows_sys::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+        QueryFullProcessImageNameW, TerminateProcess,
+    };
+
+    fn filetime_ticks(value: FILETIME) -> u64 {
+        ((value.dwHighDateTime as u64) << 32) | value.dwLowDateTime as u64
+    }
+
+    /// Unix 纪元到 Windows FILETIME 纪元的秒数差。
+    const EPOCH_DIFF_SECS: u64 = 11_644_473_600;
+
+    let Some(temp) = std::env::var_os("TEMP") else {
+        return Ok(false);
+    };
+    let pid_file = PathBuf::from(temp).join("kanalib-tagger.pid");
+    let Ok(text) = std::fs::read_to_string(&pid_file) else {
+        return Ok(false);
+    };
+    let Ok(pid_written) = std::fs::metadata(&pid_file).and_then(|meta| meta.modified()) else {
+        return Ok(false);
+    };
+    let Ok(pid_written) = pid_written.duration_since(std::time::UNIX_EPOCH) else {
+        return Ok(false);
+    };
+    let pid_written = (pid_written.as_secs() + EPOCH_DIFF_SECS) * 10_000_000
+        + pid_written.subsec_nanos() as u64 / 100;
+    let Ok(pid) = text.trim().parse::<u32>() else {
+        return Ok(false);
+    };
+    if pid == 0 || pid == std::process::id() {
+        return Ok(false);
+    }
+    let handle = unsafe {
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE,
+            0,
+            pid,
+        )
+    };
+    if handle.is_null() {
+        return Ok(false);
+    }
+    let mut buffer = vec![0u16; 32768];
+    let mut size = buffer.len() as u32;
+    let queried = unsafe { QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut size) };
+    if queried == 0 {
+        unsafe { CloseHandle(handle) };
+        return Ok(false);
+    }
+    // PID 会被复用：旧 PID 文件可能指向一个完全无关的进程。旧脚本先启动
+    // 进程再写 PID，因此进程创建时间应不晚于 PID 文件时间；晚于则说明这个
+    // PID 是后来复用的，直接放弃，避免误杀用户的 Python 进程。
+    let mut created = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let mut exited = created;
+    let mut kernel = created;
+    let mut user = created;
+    let times_ok =
+        unsafe { GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) };
+    if times_ok == 0 {
+        unsafe { CloseHandle(handle) };
+        return Ok(false);
+    }
+    let created = filetime_ticks(created);
+    if created > pid_written.saturating_add(60 * 10_000_000) {
+        unsafe { CloseHandle(handle) };
+        return Ok(false);
+    }
+    let image = String::from_utf16_lossy(&buffer[..size as usize]);
+    let name = Path::new(&image)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if !name.starts_with("python") {
+        unsafe { CloseHandle(handle) };
+        return Ok(false);
+    }
+    let terminated = unsafe { TerminateProcess(handle, 1) };
+    unsafe { CloseHandle(handle) };
+    if terminated == 0 {
+        bail!("TerminateProcess({pid}) failed");
+    }
+    let _ = std::fs::remove_file(&pid_file);
+    Ok(true)
+}
+
+#[cfg(not(windows))]
+fn stop_legacy_tagger_process() -> Result<bool> {
+    Ok(false)
+}
+
+#[cfg(windows)]
+struct ProcessJob(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+unsafe impl Send for ProcessJob {}
+
+#[cfg(windows)]
+impl Drop for ProcessJob {
+    fn drop(&mut self) {
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn attach_kill_on_close_job(child: &Child) -> Result<Option<ProcessJob>> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject,
+    };
+
+    let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+    if job.is_null() {
+        bail!("CreateJobObjectW failed");
+    }
+    let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    let configured = unsafe {
+        SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const std::ffi::c_void,
+            std::mem::size_of_val(&info) as u32,
+        )
+    };
+    if configured == 0 {
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(job);
+        }
+        bail!("SetInformationJobObject failed");
+    }
+    let process = child.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE;
+    let assigned = unsafe { AssignProcessToJobObject(job, process) };
+    if assigned == 0 {
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(job);
+        }
+        bail!("AssignProcessToJobObject failed");
+    }
+    Ok(Some(ProcessJob(job)))
+}
+
+#[cfg(not(windows))]
+type ProcessJob = ();
+
+#[cfg(not(windows))]
+fn attach_kill_on_close_job(_child: &Child) -> Result<Option<ProcessJob>> {
+    Ok(None)
 }
 
 pub fn repair_file(input: &Path, output: &Path, max_size: Option<u32>) -> Result<RepairOutcome> {
@@ -519,5 +1109,52 @@ mod tests {
         assert!(output.exists());
 
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "spawns the real Python tagger on loopback"]
+    fn supervisor_keeps_http_up_without_loading_model() {
+        let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..");
+        let previous = std::env::var_os("KANALIB_TAGGER_ADDR");
+        let previous_root = std::env::var_os("KANALIB_ROOT");
+        // SAFETY: this ignored test runs alone and only points the tagger at loopback.
+        unsafe {
+            std::env::set_var("KANALIB_TAGGER_ADDR", "127.0.0.1:18794");
+            std::env::set_var("KANALIB_ROOT", workspace);
+        }
+        let supervisor = super::TaggerSupervisor::start();
+        let deadline = super::Instant::now() + super::Duration::from_secs(30);
+        let health = loop {
+            match super::tagger_service_health() {
+                Ok(health) => break health,
+                Err(_) if super::Instant::now() < deadline => {
+                    std::thread::sleep(super::Duration::from_millis(250));
+                }
+                Err(error) => panic!("supervisor did not start tagger: {error:#}"),
+            }
+        };
+        assert!(health.idle_unload);
+        assert!(!health.loaded);
+        drop(supervisor);
+        std::thread::sleep(super::Duration::from_millis(500));
+        assert!(super::tagger_service_health().is_err());
+        match previous {
+            Some(value) => unsafe {
+                std::env::set_var("KANALIB_TAGGER_ADDR", value);
+            },
+            None => unsafe {
+                std::env::remove_var("KANALIB_TAGGER_ADDR");
+            },
+        }
+        match previous_root {
+            Some(value) => unsafe {
+                std::env::set_var("KANALIB_ROOT", value);
+            },
+            None => unsafe {
+                std::env::remove_var("KANALIB_ROOT");
+            },
+        }
     }
 }

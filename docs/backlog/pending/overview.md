@@ -26,6 +26,7 @@
 | F-088 | 网页轻量后端与动态化 | 高 | W0–W3 与 W4 `/internal/ingest/*`、`/api/desktop/{pull,push,items,upload}` 已上线；W5 systemd/备份/健康 timer、keepalive、告警收件箱已上线；`kanalib-sync` 已实现本地目录→web 单向发布；剩桌面 pull/回传客户端与完整双向桥接 | 2026-11-29 代码复核 |
 | F-089 | 入库过滤服务（box） | 高 | 实机闭环：10 allow / 4 block / 0 review；打标走 box → 云端代理 → 本机 EasyTier 直连；剩 I5 现场项（桌面直连、断网/重启复验、告警阈值）与 ugoira/真实令牌冒烟 | 2026-11-29 代码复核 |
 | F-090 | 三端互联与 EasyTier | 高 | 已部署 EasyTier `kanalib` 网络（web `10.126.126.2`、box `10.126.126.3`、本机 `10.126.126.1`）；公网 HTTPS 只读、私网 ingest/原图、box 管理口按设计运行；魔法 DNS 未生效（仍用 IP）；PC↔box 走 relay，桌面 P2P 直连未验收 | 2026-11-29 代码复核 |
+| F-092 | 网页墙 Design QA 后续 | 中 | DQ-01…DQ-11、DQ-13 已落地并通过探针（移动底栏/卡面标题/token/组件/390 误报/状态矩阵/a11y），只剩 DQ-12 真实设备复验；见 [web-design-qa-followup.md](web-design-qa-followup.md) | 2026-12-01 Design QA |
 
 > 2026-11-02：F-069、F-070、F-071、F-072、F-073、F-074 由用户截图/口述登记；F-073 为用户指定的当前最高优先级，F-074 与 F-069 联动。细节与调研见 [browse.md](browse.md) 与 [../ui-refactor.md](../ui-refactor.md)。
 >

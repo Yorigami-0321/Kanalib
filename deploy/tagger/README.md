@@ -1,28 +1,29 @@
 # 打标后端（本机 GPU，经 EasyTier 直连）
 
 box 只负责入库与规则；标签不足 `min_tags` 时通过 HTTP 调本机 GPU 打标。
-链路全部走 EasyTier，没有 SSH 隧道。EasyTier 的 relay 在本拓扑下不转发负载，
-所以云端做一次 TCP 终结与再发起（不是 SSH 隧道，也不经过公网明文）：
+链路全部走 EasyTier，没有 SSH 隧道。2026-11-29 实测 box 可直连本机，
+默认不再经过云端 8793 代理：
 
 ```text
 kanalib-ingest (box 10.126.126.3)
-  └─ http://10.126.126.2:8793/tag      ← EasyTier 直连（box ↔ cloud）
-       └─ cloud: kanalib-tagger-proxy   监听 10.126.126.2:8793，转发到 10.126.126.1:8793
-            └─ 10.126.126.1:8793        ← EasyTier 直连（cloud ↔ 本机，wss 经 Cloudflare）
-                 └─ Windows: sidecar/tagger/http_server.py（CUDA/FP16）
+  └─ http://10.126.126.1:8793/tag      ← EasyTier 直连（box ↔ 本机）
+       └─ Windows: sidecar/tagger/http_server.py（CUDA/FP16）
 ```
 
 ## 为什么能当开关
 
 打标服务只绑定 EasyTier 虚拟地址 `10.126.126.1`，不监听 `127.0.0.1` 或 `0.0.0.0`。
 本地 EasyTier 客户端（Windows 服务 `easytier-gui`）停掉后该地址消失，box 的连接直接失败，
-条目落到 `review`，不会误放行。启动脚本也会先检查该地址，缺失就拒绝启动。
+条目落到 `review`，不会误放行。
 
-## 本机启动
+## 随应用运行
 
-```powershell
-.\deploy\tagger\start-local-tagger.ps1
-```
+桌面端启动时由 Rust 托管器启动 `sidecar/tagger/http_server.py`，HTTP 服务常驻；
+应用退出时子进程随之结束。没有独立的启动脚本，也不需要手动点「启动打标服务」。
+
+模型不在进程启动时加载。第一个 `/tag` 请求到达时才加载模型；空闲超过
+`KANALIB_TAGGER_IDLE_SECONDS`（默认 300 秒）后自动卸载并释放显存，HTTP 端口继续监听。
+`/health` 会返回 `loaded`、`classes`、`idle_seconds` 等状态。
 
 依赖：
 
@@ -30,12 +31,11 @@ kanalib-ingest (box 10.126.126.3)
 - `models/pixai-tagger-v1.0`
 - EasyTier 已连上 `kanalib` 网络并拿到 `10.126.126.1`
 
-日志：`%TEMP%\kanalib-tagger.log`、`%TEMP%\kanalib-tagger.err`；PID：`%TEMP%\kanalib-tagger.pid`。
-脚本可重复执行，已在跑时只做健康检查。
+日志：`.kanalib/tagger-service.log`。
 
 ## 鉴权与配额
 
-打标服务不再接受匿名请求。启动脚本首次运行会生成
+打标服务不再接受匿名请求。托管器首次启动会生成
 `C:\ProgramData\Kanalib\tagger-token`（32 字节 hex），并作为
 `--token-file` 传给 `http_server.py`；把同一份内容放到 box 的
 `/etc/kanalib/tagger-token`，让 ingest 的 `[tagging].token_file` 指向它。
@@ -53,7 +53,7 @@ kanalib-ingest (box 10.126.126.3)
 ```toml
 [tagging]
 backend = "http"
-endpoint = "http://10.126.126.2:8793/tag"
+endpoint = "http://10.126.126.1:8793/tag"
 token_file = "/etc/kanalib/tagger-token"
 concurrency = 2
 timeout_secs = 1800
@@ -81,10 +81,10 @@ curl -H "x-tagger-token: $(cat /etc/kanalib/tagger-token)" http://10.126.126.1:8
 curl -s --noproxy '*' -H "x-tagger-token: $(cat /etc/kanalib/tagger-token)" \
   http://10.126.126.1:8793/health
 
-# box（经云端代理）
+# box（直连本机）
 sudo curl -s --noproxy '*' -F "image=@/var/lib/kanalib-ingest/media/originals/<id>.png" \
   -H "x-tagger-token: $(cat /etc/kanalib/tagger-token)" \
-  http://10.126.126.2:8793/tag
+  http://10.126.126.1:8793/tag
 
 # Nodaroo CPU（经云端第二代理）
 curl -s --noproxy '*' -H "x-tagger-token: $(cat /etc/kanalib/tagger-token)" \
@@ -94,11 +94,11 @@ sudo curl -s --noproxy '*' -F "image=@/var/lib/kanalib-ingest/media/originals/<i
   http://10.126.126.2:18793/tag
 ```
 
-单张推理约 1–4 秒（RTX 4060 Laptop，FP16）。实测 box 端到端约 7 秒（含两跳 EasyTier 传输）。
+单张推理约 1–4 秒（RTX 4060 Laptop，FP16）；模型被空闲卸载后的首个请求还要先加载模型（本机实测约 6.5 秒）。实测 box 端到端约 7 秒（含两跳 EasyTier 传输）。
 Nodaroo CPU 实测单张 206 秒；24.6MB 原图经 EasyTier 上传加推理端到端约 20 分 30 秒，因此 CPU 部署使用 `timeout_secs = 1800`。
 
 ## 限制
 
-- 本机必须在线；休眠、重启或退出 EasyTier 后，box 只能进 `review`。
+- 本机 Kanalib 必须运行；休眠、退出应用、重启或退出 EasyTier 后，box 只能进 `review`。
 - 这是过渡方案。长期应迁到常驻 GPU 主机，或给 box/云端换足算力。
 - 网络密钥与 secure-mode 私钥都在本机 EasyTier 配置里，见 `docs/backlog/pending/tagger-easytier-handoff.md`。

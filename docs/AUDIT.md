@@ -175,7 +175,7 @@
 | W-15 | 静态模式关闭虚拟化与按键全量重排；与 W-12 同一处数据层改造。 |
 
 验证：`cargo fmt --check`、`cargo test -p kanalib-ingest -p kanalib-web --offline`（ingest 101 项、web 38 项，含 4 项 `#[ignore]`）、
-`npm --prefix web run build`、tagger 与代理 `py_compile`、`start-local-tagger.ps1` 解析均通过。
+`pnpm --dir web run build`、tagger 与代理 `py_compile`、Rust 托管器集成测试均通过。
 新增覆盖：管理 API 强制 token（`tests/admin_flow.rs`）、random seed 稳定性与游标指纹绑定、缩略图批次 id 必填（`tests/web_flow.rs`）。
 
 ## 2026-11-27 修复台账
@@ -253,7 +253,7 @@
 & 'C:\Users\Administrator\.cargo\bin\cargo.exe' test -p kanalib-web --offline         # 7 lib + 34 integration, 4 ignored
 & 'C:\Users\Administrator\.cargo\bin\cargo.exe' clippy -p kanalib-core -p kanalib-ingest -p kanalib-web -p kanalib-publish --all-targets --offline --message-format=short
 & 'D:\Code\Kanalib\web\node_modules\.bin\tsc.cmd' --noEmit --project 'D:\Code\Kanalib\web\tsconfig.json'
-npm --prefix web run build
+pnpm --dir web run build
 ```
 
 ## 2026-11-29 文档 ↔ 代码逐项核对
@@ -387,7 +387,7 @@ F-075、F-076：`crates/kanalib-ui/src/lib.rs:54-70` 的 `disable_tab_focus_trav
 
 - `docs/backlog/ingest-service.md` 同属另一批次未提交改动；本轮只同步了导航链接，未改写正文。
 - `docs/PLAN.md` 是带日期的总体方案与历史进度记录，未按现状重写；现行状态以 registry/overview 与代码为准。
-- 本轮未运行 `cargo test`、`npm build` 或线上探针；性能/契约测试数字沿用既有记录，未重新认证。
+- 本轮未运行 `cargo test`、`pnpm build` 或线上探针；性能/契约测试数字沿用既有记录，未重新认证。
 
 ### 6. 验证
 

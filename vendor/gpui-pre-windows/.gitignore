@@ -1,0 +1,10 @@
+/target/
+
+# 说明：Cargo.toml.orig 是上游 crate 打包产物，已被跟踪，不要忽略
+
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
+.vs/

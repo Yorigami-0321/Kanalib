@@ -8,7 +8,7 @@
         wall.png        整墙截图（找不到浏览器时输出「未截图」）
         dom.html        浏览器渲染后的 DOM（--dump-dom）
         report.json     本次验收的结构化结果
-        build.log       npm run build 输出
+        build.log       pnpm run build 输出
         server.*.log    静态服务日志（python -m http.server 或 vite preview）
 
     检查项：
@@ -34,7 +34,7 @@
 .PARAMETER PageWaitMs
     传给浏览器的 --virtual-time-budget（毫秒），给懒加载图片留时间。
 .PARAMETER NoBuild
-    跳过 npm run build，直接用已有 web/dist。
+    跳过 pnpm run build，直接用已有 web/dist。
 .PARAMETER SkipScreenshot
     完全跳过浏览器，只做 HTTP 检查（等价于强制降级）。
 
@@ -147,19 +147,13 @@ function Invoke-Headless([string]$BrowserPath, [string[]]$Arguments, [string]$St
     return $true
 }
 
-# Node/npm 解析：优先 node + npm-cli.js，绕开 npm.ps1 的执行策略问题。
-function Resolve-NpmInvocation {
-    $node = Get-Command node -ErrorAction SilentlyContinue
-    if (-not $node) { return $null }
-    $nodeDir = Split-Path -Parent $node.Source
-    $npmCli = Join-Path $nodeDir "node_modules\npm\bin\npm-cli.js"
-    if (Test-Path $npmCli) {
-        return [pscustomobject]@{ File = $node.Source; Prefix = @($npmCli) }
-    }
-    $npmCmd = Get-Command npm.cmd -ErrorAction SilentlyContinue
-    if (-not $npmCmd) { $npmCmd = Get-Command npm -ErrorAction SilentlyContinue }
-    if (-not $npmCmd) { return $null }
-    return [pscustomobject]@{ File = $npmCmd.Source; Prefix = @() }
+# Node/pnpm 解析：优先 pnpm.cmd，绕开 pnpm.ps1 包装脚本的执行策略问题。
+function Resolve-PnpmInvocation {
+    if (-not (Get-Command node -ErrorAction SilentlyContinue)) { return $null }
+    $pnpmCmd = Get-Command pnpm.cmd -ErrorAction SilentlyContinue
+    if (-not $pnpmCmd) { $pnpmCmd = Get-Command pnpm -ErrorAction SilentlyContinue }
+    if (-not $pnpmCmd) { return $null }
+    return [pscustomobject]@{ File = $pnpmCmd.Source; Prefix = @() }
 }
 
 function Find-BrowserPath([string]$Explicit) {
@@ -277,16 +271,16 @@ try {
         Write-Note "跳过构建（-NoBuild），直接用已有 dist"
         $result.build = "skipped"
     } else {
-        $npm = Resolve-NpmInvocation
-        if (-not $npm) {
-            Write-FailLine "找不到 node/npm，无法构建；装 Node 或改用 -NoBuild 复用已有 dist"
+        $pnpm = Resolve-PnpmInvocation
+        if (-not $pnpm) {
+            Write-FailLine "找不到 node/pnpm，无法构建；装 Node + pnpm 或改用 -NoBuild 复用已有 dist"
             $exitCode = 2
             return
         }
-        Write-Note ("运行：{0} {1} run build（cwd={2}）" -f $npm.File, ($npm.Prefix -join ' '), $webPath)
+        Write-Note ("运行：{0} {1} run build（cwd={2}）" -f $pnpm.File, ($pnpm.Prefix -join ' '), $webPath)
         Push-Location $webPath
         try {
-            $buildOutput = & $npm.File @($npm.Prefix) run build 2>&1
+            $buildOutput = & $pnpm.File @($pnpm.Prefix) run build 2>&1
             $buildExit = $LASTEXITCODE
         } finally {
             Pop-Location
@@ -295,7 +289,7 @@ try {
         $buildOutput | Select-Object -Last 25 | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
         if ($buildExit -ne 0) {
             $result.build = "failed"
-            Write-FailLine "npm run build 失败（exit $buildExit），完整日志：$buildLog"
+            Write-FailLine "pnpm run build 失败（exit $buildExit），完整日志：$buildLog"
             $exitCode = 2
             return
         }
@@ -306,7 +300,7 @@ try {
             return
         }
         $result.build = "ok"
-        Write-Ok "npm run build 通过（日志 $buildLog）"
+        Write-Ok "pnpm run build 通过（日志 $buildLog）"
     }
 
     # ---------------- 3. 站点副本与数据落位 ----------------
@@ -666,7 +660,7 @@ createServer(async (req, res) => {
     Add-Failure "脚本异常：$($_.Exception.Message)"
     if ($_.ScriptStackTrace) { Write-Host $_.ScriptStackTrace -ForegroundColor DarkGray }
 } finally {
-    # 只停自己启动的 PID（不按名字 kill，避免误伤用户已有的 python/npm）。
+    # 只停自己启动的 PID（不按名字 kill，避免误伤用户已有的 python/pnpm）。
     if ($serverProc -and -not $serverProc.HasExited) {
         try {
             Stop-Process -Id $serverProc.Id -Force -ErrorAction Stop

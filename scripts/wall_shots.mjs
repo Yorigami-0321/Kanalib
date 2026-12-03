@@ -173,6 +173,8 @@ async function main() {
     chrome,
     [
       '--headless=new',
+    // 本机 Chrome 158 在受限会话里必须关掉进程沙箱，否则 CDP 连接会立即断开。
+    '--no-sandbox',
       `--remote-debugging-port=${port}`,
       `--user-data-dir=${profile}`,
       '--no-first-run',
@@ -720,7 +722,15 @@ async function main() {
     // 7) 规则 11：任意方向连续拖拽 20000px 都不"到头"，且视野里没有空白带
     const coverage = () =>
       evaluate(`(() => {
-        const seam = document.querySelector('.seam')?.getBoundingClientRect().right ?? 120;
+        // 导航有两种形态：>760 是左侧缝（按 right 让位），≤760 是底部条（按 top 让位）。
+        // 旧版一律取 .seam.right，窄屏时那是底部条宽（390），采样起点落到视口外，
+        // total 恒为 0，才出现"390 空白带"的误报。
+        const seam = document.querySelector('.seam')?.getBoundingClientRect();
+        const narrow = !!seam && seam.height < innerHeight * 0.5;
+        const left = narrow ? 16 : Math.round(seam ? seam.right : 0) + 12;
+        const right = innerWidth - 16;
+        const top = 16;
+        const bottom = narrow ? Math.round(seam.top) - 12 : innerHeight - 16;
         let hit = 0;
         let total = 0;
         // 8px 的缝会造成零星漏点，所以按 40px 网格密采样，只看"成片的空白"。
@@ -730,8 +740,8 @@ async function main() {
           const el = document.elementFromPoint(x, y);
           return !!(el && el.closest('.tile'));
         };
-        for (let x = seam + 20; x < innerWidth - 20; x += 40) {
-          for (let y = 20; y < innerHeight - 20; y += 40) {
+        for (let x = left + 8; x < right - 8; x += 40) {
+          for (let y = top + 4; y < bottom - 4; y += 40) {
             total += 1;
             if (hitsTile(x, y) || hitsTile(x + 12, y) || hitsTile(x, y + 12) || hitsTile(x + 12, y + 12)) hit += 1;
           }
@@ -810,6 +820,8 @@ async function main() {
       const world = document.querySelector('.world');
       return {
         seam: seam ? Math.round(seam.width) : 0,
+        seamH: seam ? Math.round(seam.height) : 0,
+        layout: seam && seam.height < innerHeight * 0.5 ? 'bottom' : 'side',
         tiles: document.querySelectorAll('.tile').length,
         scrollW: document.documentElement.scrollWidth,
         worldTransform: world ? getComputedStyle(world).transform : '',
@@ -825,8 +837,11 @@ async function main() {
 
       // 触屏长按概要：按住一张卡 700ms 再松手，应该出概要且不开灯箱。
       const touchSpot = await evaluate(`(() => {
-        const seam = document.querySelector('.seam')?.getBoundingClientRect().right ?? 64;
-        const safe = { left: seam + 20, top: 120, right: innerWidth - 20, bottom: innerHeight - 140 };
+        const seam = document.querySelector('.seam')?.getBoundingClientRect();
+        const narrow = !!seam && seam.height < innerHeight * 0.5;
+        const safe = narrow
+          ? { left: 20, top: 40, right: innerWidth - 20, bottom: Math.round(seam.top) - 20 }
+          : { left: Math.round(seam ? seam.right : 64) + 20, top: 120, right: innerWidth - 20, bottom: innerHeight - 60 };
         let best = null;
         for (const tile of document.querySelectorAll('.tile')) {
           const box = tile.getBoundingClientRect();

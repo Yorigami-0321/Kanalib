@@ -23,6 +23,12 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("sidebar.source.renamed", "已将来源重命名为 {name}"),
     ("sidebar.source.rename_failed", "重命名来源失败：{error}"),
     ("sidebar.sources.empty", "还没有图库文件夹"),
+    (
+        "sidebar.sources.empty_hint",
+        "添加本地文件夹，或连接网络来源。",
+    ),
+    ("sidebar.sources.empty_add", "添加文件夹"),
+    ("sidebar.sources.empty_remote", "网络来源"),
     ("sidebar.menu.rename", "重命名…"),
     ("sidebar.collections.save", "保存当前视图为智能集合"),
     (
@@ -124,7 +130,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("sidebar.tags_nav.note", "只排序/筛选展示，不会自动删除标签"),
     ("sidebar.tags_nav.sort", "排序"),
     ("sidebar.settings.nav", "分区导航"),
-    ("sidebar.settings.section.tagging", "打标与队列"),
+    ("sidebar.settings.section.tagging", "打标阈值"),
     ("sidebar.settings.section.review", "低置信度审核"),
     ("sidebar.settings.section.local_sources", "本地来源"),
     ("sidebar.settings.section.remote_sources", "网络来源"),
@@ -248,6 +254,12 @@ pub(crate) const EN: &[(&str, &str)] = &[
         "Failed to rename the source: {error}",
     ),
     ("sidebar.sources.empty", "No library folders yet"),
+    (
+        "sidebar.sources.empty_hint",
+        "Add a local folder, or connect a read-only network source.",
+    ),
+    ("sidebar.sources.empty_add", "Add folder"),
+    ("sidebar.sources.empty_remote", "Network sources"),
     ("sidebar.menu.rename", "Rename…"),
     (
         "sidebar.collections.save",
@@ -382,7 +394,7 @@ pub(crate) const EN: &[(&str, &str)] = &[
     ),
     ("sidebar.tags_nav.sort", "Sort"),
     ("sidebar.settings.nav", "Sections"),
-    ("sidebar.settings.section.tagging", "Tagging and queue"),
+    ("sidebar.settings.section.tagging", "Tag thresholds"),
     ("sidebar.settings.section.review", "Low-confidence review"),
     ("sidebar.settings.section.local_sources", "Local sources"),
     ("sidebar.settings.section.remote_sources", "Remote sources"),

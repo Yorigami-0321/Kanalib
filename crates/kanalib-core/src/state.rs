@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use image::{ImageFormat, Rgb, RgbImage};
 use serde::Deserialize;
 
@@ -3888,6 +3888,103 @@ impl AppState {
     pub fn has_source_api_key(&self, id: i64) -> Result<bool> {
         let info = self.source_info_by_id(id)?;
         self.credentials.has_secret(&info.credential_account())
+    }
+
+    /// 便携包的 box token 落盘位置。
+    ///
+    /// Windows Credential Manager 按登录用户隔离；同一台机器上用另一个账户
+    /// 启动便携包时会读不到之前保存的 token。这里额外在 `.kanalib` 下存一份
+    /// 便携 token（目录 ACL 决定可读范围），系统凭据库仍继续写入。
+    fn ingest_admin_token_file(&self) -> PathBuf {
+        self.data_dir().join("ingest-admin.token")
+    }
+
+    fn read_ingest_admin_token_file(&self) -> Result<Option<String>> {
+        let path = self.ingest_admin_token_file();
+        match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                let token = text.trim();
+                Ok((!token.is_empty()).then(|| token.to_string()))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error).with_context(|| format!("读取 {} 失败", path.display())),
+        }
+    }
+
+    fn write_ingest_admin_token_file(&self, token: &str) -> Result<()> {
+        let path = self.ingest_admin_token_file();
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("创建 {} 失败", parent.display()))?;
+        }
+        let mut file = std::fs::File::create(&path)
+            .with_context(|| format!("写入 {} 失败", path.display()))?;
+        file.write_all(token.trim().as_bytes())
+            .with_context(|| format!("写入 {} 失败", path.display()))?;
+        file.sync_all()
+            .with_context(|| format!("同步 {} 失败", path.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        }
+        Ok(())
+    }
+
+    /// box 管理面 token；优先读便携文件，兼容旧的系统凭据库记录。
+    pub fn set_ingest_admin_token(&self, token: &str) -> Result<()> {
+        let token = token.trim();
+        let file_result = self.write_ingest_admin_token_file(token);
+        let keyring_result = self.credentials.set_secret("ingest-admin", token);
+        match (file_result, keyring_result) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Ok(()), Err(error)) => {
+                log::warn!("系统凭据写入失败，已仅保存便携 token：{error:#}");
+                Ok(())
+            }
+            (Err(error), Ok(())) => {
+                log::warn!("便携 token 写入失败，已仅保存系统凭据：{error:#}");
+                Ok(())
+            }
+            (Err(file_error), Err(keyring_error)) => Err(anyhow!(
+                "保存 box token 失败：便携文件 {file_error:#}；系统凭据 {keyring_error:#}"
+            )),
+        }
+    }
+
+    pub fn clear_ingest_admin_token(&self) -> Result<()> {
+        let path = self.ingest_admin_token_file();
+        let file_result = match std::fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error).with_context(|| format!("删除 {} 失败", path.display())),
+        };
+        let keyring_result = self.credentials.clear_secret("ingest-admin");
+        match (file_result, keyring_result) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(file_error), Ok(())) => Err(file_error),
+            (Ok(()), Err(keyring_error)) => Err(keyring_error),
+            (Err(file_error), Err(keyring_error)) => Err(anyhow!(
+                "清除 box token 失败：便携文件 {file_error:#}；系统凭据 {keyring_error:#}"
+            )),
+        }
+    }
+
+    pub fn ingest_admin_token(&self) -> Result<Option<String>> {
+        match self.read_ingest_admin_token_file() {
+            Ok(Some(token)) => return Ok(Some(token)),
+            Ok(None) => {}
+            Err(error) => log::warn!("读取便携 box token 失败，回退系统凭据：{error:#}"),
+        }
+        let token = self.credentials.secret("ingest-admin")?;
+        if let Some(token) = token.as_deref() {
+            // 旧版本只写过 Credential Manager；首次读到后补一份便携文件，
+            // 这样换账户启动也能继续连接。
+            if let Err(error) = self.write_ingest_admin_token_file(token) {
+                log::warn!("迁移 box token 到便携文件失败：{error:#}");
+            }
+        }
+        Ok(token)
     }
 
     /// 测试连接（阻塞）；调用方应在后台线程执行。
@@ -9108,5 +9205,33 @@ mod tests {
                 .any(|tag| tag.tag == "feline")
         );
         cleanup_dir(&base);
+    }
+
+    #[test]
+    fn ingest_admin_token_reads_portable_file_across_credential_backends() {
+        let dir = temp_dir("ingest-token");
+        let state =
+            AppState::open_for_test_with_credentials(dir.clone(), None, Credentials::in_memory());
+        state
+            .set_ingest_admin_token("  portable-admin-token  ")
+            .unwrap();
+        assert_eq!(
+            state.ingest_admin_token().unwrap().as_deref(),
+            Some("portable-admin-token")
+        );
+        assert!(dir.join(".kanalib").join("ingest-admin.token").is_file());
+
+        // 另一个 Windows 账户看不到前一个账户的 Credential Manager，
+        // 但共享便携数据目录，仍应读到同一份 token。
+        let other =
+            AppState::open_for_test_with_credentials(dir.clone(), None, Credentials::in_memory());
+        assert_eq!(
+            other.ingest_admin_token().unwrap().as_deref(),
+            Some("portable-admin-token")
+        );
+
+        other.clear_ingest_admin_token().unwrap();
+        assert!(other.ingest_admin_token().unwrap().is_none());
+        cleanup_dir(&dir);
     }
 }

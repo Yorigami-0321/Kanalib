@@ -196,5 +196,5 @@ manifest 契约要点（F-080 首产物）：分片按排序键切（每片 ≤5
 | 视觉改版 v3 | [photo-wall-v3.md](photo-wall-v3.md) | **已实施** | 空间画布 + 黑白竖排缝 + 动态强调色 + 两级入口 + 全屏详情；硬规则 1–11 全部通过。**导航层由 F-087 改为 208px 横排，见该文附录** |
 
 - 当前实现状态、数据规模、性能与已知问题：见 [photo-wall-status.md](photo-wall-status.md)。
-- 数据：发布器导出到 `web/public/data/`（已 gitignore），`npm run dev` 直接以 `/data/` 读取；构建产物 `web/dist` 与 `data/` 一起上传。
+- 数据：发布器导出到 `web/public/data/`（已 gitignore），`pnpm run dev` 直接以 `/data/` 读取；构建产物 `web/dist` 与 `data/` 一起上传。
 - 未做（后续）：rclone 校验推送与自动回滚（F-083）、发布器线程池、桌面 pull/回传客户端；原子发布与动态后端迁移（F-088）已完成。

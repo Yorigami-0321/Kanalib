@@ -67,7 +67,7 @@
 - **边界**：不做账号/多用户、不做 SSR、不引入 ORM；`search-index.json` 在 api 模式不再使用。
 - **依赖**：F-089 的 item DTO 先行；F-080 静态契约保持兼容（新增字段全部可选）；动态 `/api/index` 的 `schema` 仍为 1，用 `api_version` + `capabilities` 区分，不升 2。
 - **容量**：2c2g 上内存目标 <150MB，只存缩略图；压测不达标时先降 `limit` 上限与并发，不引入重型缓存。
-- **验收**：`kanalib-web` 集成测试；`wall_api_check.mjs`；静态/动态同形状；`npm run typecheck && npm run build` 两种模式各一次；2c2g 上 32 并发读无 5xx；公网写路由 404、EasyTier 私网内可用。
+- **验收**：`kanalib-web` 集成测试；`wall_api_check.mjs`；静态/动态同形状；`pnpm run typecheck && pnpm run build` 两种模式各一次；2c2g 上 32 并发读无 5xx；公网写路由 404、EasyTier 私网内可用。
 
 ## F-090 三端互联与 EasyTier（2026-11-22 登记）
 

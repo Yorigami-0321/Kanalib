@@ -1,0 +1,85 @@
+// Kanalib 信任/网络边界视图（静态边界，不是完整运行拓扑）
+// 实线 = 代码/配置确认的跨边界调用；虚线 = 可选或过渡方案；点线 = 显式拒绝。
+// 完整运行拓扑（节点、systemd、ACL 时序）交给 deployment-topology-analyzer。
+// 渲染：dot -Tsvg system-context.dot -o system-context.svg
+
+digraph kanalib_boundaries {
+    graph [
+        rankdir=TB,
+        fontname="Microsoft YaHei",
+        fontsize=12,
+        labelloc="t",
+        label="Kanalib 边界视图（2026-12-01 取证）",
+        splines=spline,
+        nodesep=0.45,
+        ranksep=0.7
+    ];
+    node [fontname="Microsoft YaHei", fontsize=10, shape=box, style="rounded,filled", fillcolor="#ffffff"];
+    edge [fontname="Microsoft YaHei", fontsize=9, color="#555555"];
+
+    // ---------- 公网 ----------
+    subgraph cluster_internet {
+        label="公网 / Internet";
+        style="rounded,dashed";
+        color="#999999";
+
+        visitor [label="浏览器访客", shape=ellipse, fillcolor="#e8f0fe"];
+        pixiv   [label="Pixiv API\n(OAuth)", shape=ellipse, fillcolor="#fdf1e3"];
+        cdn     [label="CDN / 静态托管\n(可选)", shape=ellipse, fillcolor="#f1f1f1", style="rounded,dashed,filled"];
+    }
+
+    // ---------- 云主机 ----------
+    subgraph cluster_cloud {
+        label="云主机（公网侧）";
+        style="rounded";
+        color="#5b7cfa";
+
+        nginx [label="Nginx :443\nTLS + 静态 dist\n/api /media 反代", fillcolor="#e6ecff"];
+        web_public [label="kanalib-web\n公开只读 listener\n127.0.0.1:8787", fillcolor="#e6ecff"];
+        web_private [label="kanalib-web\n私网 listener\n10.126.126.2:8788", fillcolor="#dff3e6"];
+        tagger_proxy [label="tagger TCP 代理\n(可选过渡)\n10.126.126.2:8793", fillcolor="#f1f1f1", style="rounded,dashed,filled"];
+    }
+
+    // ---------- EasyTier 私网 ----------
+    subgraph cluster_easytier {
+        label="EasyTier 私网（10.126.126.0/24）";
+        style="rounded";
+        color="#2f9e6b";
+
+        ingest [label="kanalib-ingest\nbox 入库服务\n10.126.126.3:8790 原图\n:8792 管理面", fillcolor="#dff3e6"];
+        desktop [label="桌面端 kanalib\n(Windows, GPUI)", fillcolor="#dff3e6"];
+        sync [label="kanalib-sync CLI", fillcolor="#dff3e6"];
+    }
+
+    // ---------- 本机 GPU / 桌面工作站 ----------
+    subgraph cluster_local {
+        label="本机 GPU 工作站";
+        style="rounded";
+        color="#c47f00";
+
+        tagger_http [label="本机 Tagger HTTP\n10.126.126.1:8793", fillcolor="#fff3d6"];
+        publish [label="kanalib-publish CLI", fillcolor="#fff3d6"];
+        export_dir [label="静态导出目录\n(可由 CDN 托管)", shape=cylinder, fillcolor="#fff3d6"];
+    }
+
+    // ---------- 跨边界调用 ----------
+    public_block [label="私网路径\n/internal /api/desktop /original\n在 Nginx 直接 404", shape=note, fillcolor="#fdecea"];
+
+    visitor -> nginx [label="443 HTTPS"];
+    nginx -> web_public [label="反代 /api /media"];
+    nginx -> public_block [label="拒绝", style=dotted, color="#c0392b"];
+
+    web_private -> ingest [label="原图回源 302\n→ :8790", dir=both];
+    ingest -> web_private [label="HMAC 批次 / 删除 / 缩略图"];
+    desktop -> ingest [label="管理面 :8792\nx-admin-token"];
+    sync -> web_private [label="device token 上传"];
+
+    ingest -> tagger_http [label="POST /tag\n2026-11-29 起直连优先"];
+    ingest -> tagger_proxy [label="过渡路径", style=dashed];
+    tagger_proxy -> tagger_http [label="转发 :8793", style=dashed];
+
+    ingest -> pixiv [label="HTTPS + OAuth"];
+    publish -> export_dir [label="写入"];
+    cdn -> export_dir [label="托管", style=dashed];
+    visitor -> cdn [label="静态模式 fetch", style=dashed];
+}

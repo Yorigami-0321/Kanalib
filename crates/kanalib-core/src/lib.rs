@@ -5,6 +5,7 @@ pub mod dedup;
 pub mod diagnostics;
 pub mod export;
 pub mod ffmpeg;
+pub mod ingest_admin;
 pub mod media;
 pub mod model;
 pub mod open;

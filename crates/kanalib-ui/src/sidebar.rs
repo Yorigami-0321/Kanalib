@@ -21,11 +21,10 @@ pub(crate) const SIDEBAR_SECTIONS: [&str; 8] = [
     "organize",
 ];
 
-/// F-070 方案 A：设置页分区导航，值为目录键；顺序与 `render_settings` 的 15 个 `*_section` 一致，
+/// F-070 方案 A：设置页分区导航，值为目录键；顺序与 `render_settings` 的 14 个 `*_section` 一致，
 /// 下标同时用作 `ScrollHandle::scroll_to_top_of_item` 的锚点索引。
-pub(crate) const SETTINGS_SECTIONS: [&str; 15] = [
+pub(crate) const SETTINGS_SECTIONS: [&str; 14] = [
     "sidebar.settings.section.tagging",
-    "sidebar.settings.section.review",
     "sidebar.settings.section.local_sources",
     "sidebar.settings.section.remote_sources",
     "sidebar.settings.section.protected_paths",
@@ -39,6 +38,16 @@ pub(crate) const SETTINGS_SECTIONS: [&str; 15] = [
     "sidebar.settings.section.scan",
     "sidebar.settings.section.exclusions",
     "sidebar.settings.section.ignored",
+];
+
+/// 打标页分区导航；下标同时用作 `tagging_scroll.scroll_to_top_of_item` 的锚点。
+pub(crate) const TAGGING_SECTIONS: [&str; 6] = [
+    "sidebar.tagging.section.box_queue",
+    "sidebar.tagging.section.pending",
+    "sidebar.tagging.section.sources",
+    "sidebar.tagging.section.box_reviews",
+    "sidebar.tagging.section.local_queue",
+    "sidebar.tagging.section.review",
 ];
 
 /// F-070 方案 A：每个侧栏上下文各自的可折叠分区。
@@ -195,6 +204,7 @@ pub(crate) fn activity_item(
                     app.open_dedup_mode(GroupKind::Exact, cx);
                 }
                 ActivityTarget::Tags => app.open_tag_manager(cx),
+                ActivityTarget::Tagging => app.open_tagging(cx),
                 ActivityTarget::Settings => app.open_settings(cx),
                 ActivityTarget::Theme => app.toggle_theme(cx),
             });
@@ -236,6 +246,42 @@ pub(crate) fn activity_item(
                 })
         }));
     item.into_any_element()
+}
+
+/// 分段导航行：统一整行宽度与高度，文字左对齐；避免 Button 按内容宽度居中。
+fn section_nav_row(
+    id: SharedString,
+    label: SharedString,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    colors: UiColors,
+) -> AnyElement {
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .tab_index(0)
+        .w_full()
+        .h(px(ROW_SM))
+        .px(px(SPACE_1_5))
+        .flex()
+        .items_center()
+        .gap(px(SPACE_1_5))
+        .rounded(px(RADIUS_SM))
+        .text_xs()
+        .text_color(colors.muted)
+        .cursor_pointer()
+        .hover(move |style| style.bg(colors.hover))
+        .on_click(on_click)
+        .child(
+            div()
+                .flex_none()
+                .w(px(2.))
+                .h(px(12.))
+                .rounded_full()
+                .bg(colors.border_strong),
+        )
+        .child(div().flex_1().min_w(px(0.)).truncate().child(label))
+        .into_any_element()
 }
 
 pub(crate) fn source_row(
@@ -528,10 +574,28 @@ pub(crate) fn filter_row(
     .child(
         div()
             .flex_none()
+            .min_w(px(24.))
+            .text_right()
             .text_xs()
-            .text_color(colors.subtle)
+            .text_color(if active { colors.accent } else { colors.subtle })
             .child(count.to_string()),
     )
+}
+
+fn tag_stat_chip(text: SharedString, colors: UiColors, tone: Hsla) -> impl IntoElement {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .px(px(SPACE_1_5))
+        .py(px(1.))
+        .rounded(px(999.))
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.sunken)
+        .text_xs()
+        .text_color(tone)
+        .child(text)
 }
 
 pub(crate) fn dedup_row(
@@ -738,7 +802,7 @@ impl KanalibApp {
             .focus(move |style| style.bg(colors.hover))
             .role(Role::Button)
             .aria_label(title.clone())
-            .flex_1()
+            .w_full()
             .min_w(px(0.))
             .h(px(ROW_SM))
             .px(px(SPACE_1_5))
@@ -770,9 +834,11 @@ impl KanalibApp {
                     .text_color(colors.subtle)
                     .child(title),
             )
-            .children(count.map(|count| {
+            .children(count.filter(|count| *count > 0).map(|count| {
                 div()
                     .flex_none()
+                    .min_w(px(18.))
+                    .text_right()
                     .text_xs()
                     .text_color(colors.subtle)
                     .child(count.to_string())
@@ -832,13 +898,96 @@ impl KanalibApp {
             ));
             if self.sidebar_section_open("sources") {
                 if roots.is_empty() {
+                    let this_add = this.clone();
+                    let this_remote = this.clone();
+                    let remote_section = SETTINGS_SECTIONS
+                        .iter()
+                        .position(|key| *key == "sidebar.settings.section.remote_sources");
                     body = body.child(
                         div()
-                            .px(px(8.))
-                            .pb(px(4.))
-                            .text_xs()
-                            .text_color(colors.subtle)
-                            .child(crate::localization::t(cx, "sidebar.sources.empty")),
+                            .id("sources-empty")
+                            .mb(px(SPACE_1))
+                            .p(px(SPACE_3))
+                            .rounded(px(RADIUS_LG))
+                            .border_1()
+                            .border_color(colors.border)
+                            .bg(colors.surface)
+                            .flex()
+                            .flex_col()
+                            .gap(px(SPACE_1_5))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(SPACE_1_5))
+                                    .child(
+                                        Icon::new(IconName::FolderPlus)
+                                            .size(IconSize::Sm)
+                                            .color(colors.accent),
+                                    )
+                                    .child(
+                                        div()
+                                            .min_w(px(0.))
+                                            .truncate()
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(colors.fg)
+                                            .child(crate::localization::t(
+                                                cx,
+                                                "sidebar.sources.empty",
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                div().text_xs().text_color(colors.muted).child(
+                                    crate::localization::t(cx, "sidebar.sources.empty_hint"),
+                                ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(SPACE_1_5))
+                                    .child(
+                                        Button::new(
+                                            "sources-empty-add",
+                                            crate::localization::t(cx, "sidebar.sources.empty_add"),
+                                        )
+                                        .size(ControlSize::Sm)
+                                        .icon(IconName::FolderOpen)
+                                        .primary()
+                                        .on_click(
+                                            move |_, _, cx| {
+                                                let _ = this_add
+                                                    .update(cx, |app, cx| app.choose_folder(cx));
+                                            },
+                                        ),
+                                    )
+                                    .when_some(remote_section, |row, index| {
+                                        row.child(
+                                            Button::new(
+                                                "sources-empty-remote",
+                                                crate::localization::t(
+                                                    cx,
+                                                    "sidebar.sources.empty_remote",
+                                                ),
+                                            )
+                                            .size(ControlSize::Sm)
+                                            .variant(ButtonVariant::Ghost)
+                                            .on_click(
+                                                move |_, _, cx| {
+                                                    let _ = this_remote.update(cx, |app, cx| {
+                                                        app.open_settings(cx);
+                                                        app.settings_scroll
+                                                            .scroll_to_top_of_item(index);
+                                                        cx.notify();
+                                                    });
+                                                },
+                                            ),
+                                        )
+                                    }),
+                            ),
                     );
                 } else {
                     for root in roots {
@@ -1003,13 +1152,20 @@ impl KanalibApp {
                     div()
                         .flex()
                         .items_center()
-                        .child(self.sidebar_section_header(
-                            "tags",
-                            crate::localization::t(cx, "sidebar.section.tags"),
-                            Some(used_tag_count),
-                            this,
-                            colors,
-                        ))
+                        .rounded(px(RADIUS_SM))
+                        .hover(move |row| row.bg(colors.hover))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .child(self.sidebar_section_header(
+                                    "tags",
+                                    crate::localization::t(cx, "sidebar.section.tags"),
+                                    Some(used_tag_count),
+                                    this,
+                                    colors,
+                                )),
+                        )
                         .child(
                             IconButton::new("tag-pane-sort", IconName::ArrowDownUp)
                                 .size(ControlSize::Sm)
@@ -1038,34 +1194,57 @@ impl KanalibApp {
                 );
                 body = body.child(
                     div()
-                        .px(px(SPACE_2))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(SPACE_1))
                         .pb(px(SPACE_1))
-                        .text_xs()
-                        .text_color(colors.subtle)
-                        .child(crate::localization::t_args(
-                            cx,
-                            "sidebar.tags.summary",
-                            &[
-                                ("used", &used_tag_count.to_string()),
-                                ("total", &tag_vocab.len().to_string()),
-                                ("blocked", &blocked_tag_count.to_string()),
-                            ],
-                        )),
+                        .child(tag_stat_chip(
+                            crate::localization::t_args(
+                                cx,
+                                "sidebar.tags.summary_used",
+                                &[("n", &used_tag_count.to_string())],
+                            ),
+                            colors,
+                            if used_tag_count > 0 {
+                                colors.fg
+                            } else {
+                                colors.subtle
+                            },
+                        ))
+                        .child(tag_stat_chip(
+                            crate::localization::t_args(
+                                cx,
+                                "sidebar.tags.summary_total",
+                                &[("n", &tag_vocab.len().to_string())],
+                            ),
+                            colors,
+                            colors.muted,
+                        ))
+                        .when(blocked_tag_count > 0, |row| {
+                            row.child(tag_stat_chip(
+                                crate::localization::t_args(
+                                    cx,
+                                    "sidebar.tags.summary_blocked",
+                                    &[("n", &blocked_tag_count.to_string())],
+                                ),
+                                colors,
+                                colors.danger,
+                            ))
+                        }),
                 );
                 if self.sidebar_section_open("tags") {
                     body = body.child(
-                        div().px(px(8.)).pb(px(4.)).child(
-                            Input::new(tag_search)
-                                .clearable()
-                                .least(crate::localization::t(
-                                    cx,
-                                    "sidebar.tags.search_placeholder",
-                                )),
-                        ),
+                        div()
+                            .w_full()
+                            .pb(px(4.))
+                            .child(Input::new(tag_search).clearable().least(
+                                crate::localization::t(cx, "sidebar.tags.search_placeholder"),
+                            )),
                     );
-                    let mut category_chips =
-                        div().flex().flex_wrap().gap(px(3.)).px(px(8.)).pb(px(4.));
-                    for (key, label) in [
+                    let mut category_grid = div().flex().flex_col().gap(px(3.)).pb(px(4.));
+                    let mut category_row = div().flex().gap(px(3.));
+                    for (index, (key, label)) in [
                         (
                             "general",
                             crate::localization::t(cx, "sidebar.tags.category.general"),
@@ -1090,16 +1269,29 @@ impl KanalibApp {
                             "manual",
                             crate::localization::t(cx, "sidebar.tags.category.manual"),
                         ),
-                    ] {
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        if index > 0 && index % 3 == 0 {
+                            category_grid = category_grid.child(category_row);
+                            category_row = div().flex().gap(px(3.));
+                        }
                         let this = this.clone();
                         let active = self.tag_pane_category == key;
-                        category_chips = category_chips.child(
+                        category_row = category_row.child(
                             div()
                                 .id(SharedString::from(format!("tag-category-{key}")))
+                                .flex_1()
+                                .min_w(px(0.))
                                 .px(px(6.))
                                 .py(px(2.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
                                 .rounded(px(RADIUS_SM))
                                 .text_xs()
+                                .truncate()
                                 .cursor_pointer()
                                 .text_color(if active { colors.fg } else { colors.muted })
                                 .when(active, |chip| chip.bg(colors.selection))
@@ -1114,7 +1306,7 @@ impl KanalibApp {
                                 .child(label),
                         );
                     }
-                    body = body.child(category_chips);
+                    body = body.child(category_grid.child(category_row));
 
                     let needle = tag_query.trim().to_lowercase();
                     let mut pane_tags = tag_vocab
@@ -1225,7 +1417,7 @@ impl KanalibApp {
                     if total > limit {
                         let this_more = this.clone();
                         body = body.child(
-                            div().px(px(8.)).pb(px(4.)).child(
+                            div().pb(px(4.)).child(
                                 Button::new(
                                     "tag-pane-more",
                                     if self.tag_pane_expanded {
@@ -1256,13 +1448,20 @@ impl KanalibApp {
                 div()
                     .flex()
                     .items_center()
-                    .child(self.sidebar_section_header(
-                        "collections",
-                        crate::localization::t(cx, "sidebar.section.collections"),
-                        Some(saved_searches.len()),
-                        this,
-                        colors,
-                    ))
+                    .rounded(px(RADIUS_SM))
+                    .hover(move |row| row.bg(colors.hover))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(self.sidebar_section_header(
+                                "collections",
+                                crate::localization::t(cx, "sidebar.section.collections"),
+                                Some(saved_searches.len()),
+                                this,
+                                colors,
+                            )),
+                    )
                     .child(
                         IconButton::new("save-saved-search", IconName::Plus)
                             .size(ControlSize::Sm)
@@ -1301,13 +1500,20 @@ impl KanalibApp {
                 div()
                     .flex()
                     .items_center()
-                    .child(self.sidebar_section_header(
-                        "albums",
-                        crate::localization::t(cx, "sidebar.section.albums"),
-                        Some(albums.len()),
-                        this,
-                        colors,
-                    ))
+                    .rounded(px(RADIUS_SM))
+                    .hover(move |row| row.bg(colors.hover))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(self.sidebar_section_header(
+                                "albums",
+                                crate::localization::t(cx, "sidebar.section.albums"),
+                                Some(albums.len()),
+                                this,
+                                colors,
+                            )),
+                    )
                     .child(
                         IconButton::new("new-album", IconName::FolderPlus)
                             .size(ControlSize::Sm)
@@ -1467,20 +1673,49 @@ impl KanalibApp {
                 );
             for (index, label) in SETTINGS_SECTIONS.iter().enumerate() {
                 let this = this.clone();
-                nav = nav.child(
-                    Button::new(
-                        SharedString::from(format!("settings-nav-{index}")),
-                        crate::localization::t(cx, *label),
-                    )
-                    .size(ControlSize::Sm)
-                    .variant(ButtonVariant::Ghost)
-                    .on_click(move |_, _, cx| {
+                nav = nav.child(section_nav_row(
+                    SharedString::from(format!("settings-nav-{index}")),
+                    crate::localization::t(cx, *label),
+                    move |_, _, cx| {
                         let _ = this.update(cx, |app, cx| {
                             app.settings_scroll.scroll_to_top_of_item(index);
                             cx.notify();
                         });
-                    }),
+                    },
+                    colors,
+                ));
+            }
+            nav.into_any_element()
+        };
+        let tagging_body = || {
+            let mut nav = div()
+                .id("sidebar-body")
+                .flex_1()
+                .min_h(px(0.))
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_1))
+                .px(px(SPACE_2))
+                .py(px(SPACE_2))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(colors.subtle)
+                        .child(crate::localization::t(cx, "sidebar.tagging.nav")),
                 );
+            for (index, label) in TAGGING_SECTIONS.iter().enumerate() {
+                let this = this.clone();
+                nav = nav.child(section_nav_row(
+                    SharedString::from(format!("tagging-nav-{index}")),
+                    crate::localization::t(cx, *label),
+                    move |_, _, cx| {
+                        let _ = this.update(cx, |app, cx| {
+                            app.tagging_scroll.scroll_to_top_of_item(index);
+                            cx.notify();
+                        });
+                    },
+                    colors,
+                ));
             }
             nav.into_any_element()
         };
@@ -1547,6 +1782,7 @@ impl KanalibApp {
         let body: AnyElement = match ctx {
             SidebarContext::Library => library_body(),
             SidebarContext::Tags => tags_body(),
+            SidebarContext::Tagging => tagging_body(),
             SidebarContext::Settings => settings_body(),
             SidebarContext::Duplicates => dedup_body(),
         };
@@ -1557,12 +1793,14 @@ impl KanalibApp {
             _ => match ctx {
                 SidebarContext::Library => crate::localization::t(cx, "sidebar.explorer"),
                 SidebarContext::Tags => crate::localization::t(cx, "sidebar.tags_nav"),
+                SidebarContext::Tagging => crate::localization::t(cx, "sidebar.tagging"),
                 SidebarContext::Settings => crate::localization::t(cx, "sidebar.settings"),
                 SidebarContext::Duplicates => crate::localization::t(cx, "sidebar.duplicates"),
             },
         };
 
         let this_choose = this.clone();
+        let this_header_add = this.clone();
         let this_rescan = this.clone();
         let this_stop = this.clone();
         let this_retry = this.clone();
@@ -1656,8 +1894,24 @@ impl KanalibApp {
                             .child(screen_title),
                     )
                     .child(
-                        OverflowMenu::new("sidebar-more", more_menu)
-                            .tooltip(crate::localization::t(cx, "sidebar.more.tooltip")),
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(SPACE_HALF))
+                            .children((ctx == SidebarContext::Library).then(|| {
+                                IconButton::new("sidebar-add-folder", IconName::FolderPlus)
+                                    .size(ControlSize::Sm)
+                                    .tooltip(crate::localization::t(cx, "sidebar.more.add_folder"))
+                                    .on_click(move |_, _, cx| {
+                                        let _ = this_header_add
+                                            .update(cx, |app, cx| app.choose_folder(cx));
+                                    })
+                            }))
+                            .child(
+                                OverflowMenu::new("sidebar-more", more_menu)
+                                    .tooltip(crate::localization::t(cx, "sidebar.more.tooltip")),
+                            ),
                     ),
             )
             .child(body)
@@ -1733,9 +1987,11 @@ impl KanalibApp {
         let this_library = this.clone();
         let this_duplicates = this.clone();
         let this_tags = this.clone();
+        let this_tagging = this.clone();
         let this_settings = this.clone();
         let this_theme = this.clone();
         let library_badge = counts.failed;
+        let review_badge = self.tag_reviews.len();
         let activity = div()
             .id("activity-bar")
             .role(Role::Toolbar)
@@ -1781,6 +2037,15 @@ impl KanalibApp {
                         screen == Screen::Tags,
                         0,
                         this_tags,
+                        colors,
+                    ))
+                    .child(activity_item(
+                        ActivityTarget::Tagging,
+                        IconName::Zap,
+                        crate::localization::t(cx, "nav.tagging"),
+                        screen == Screen::Tagging,
+                        review_badge,
+                        this_tagging,
                         colors,
                     )),
             )
@@ -2668,7 +2933,7 @@ mod tests {
 
     #[test]
     fn settings_sections_are_unique() {
-        assert_eq!(SETTINGS_SECTIONS.len(), 15);
+        assert_eq!(SETTINGS_SECTIONS.len(), 14);
         let unique = SETTINGS_SECTIONS.iter().collect::<HashSet<_>>();
         assert_eq!(unique.len(), SETTINGS_SECTIONS.len());
     }

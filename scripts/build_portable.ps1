@@ -83,6 +83,7 @@ $runtime = Join-Path $root "runtime"
 $python = Join-Path $runtime "python/python.exe"
 $sidecar = Join-Path $root "sidecar"
 $serverPy = Join-Path $sidecar "tagger/server.py"
+$httpServerPy = Join-Path $sidecar "tagger/http_server.py"
 $repairPy = Join-Path $sidecar "tagger/repair.py"
 $models = Join-Path $root "dist/models"
 $modelDir = Join-Path $models "pixai-tagger-v1.0"
@@ -104,13 +105,14 @@ Assert-File $python "bundled Python runtime" "expected runtime/python/python.exe
 Assert-Directory $sidecar "sidecar"
 Assert-Directory (Join-Path $sidecar "tagger") "sidecar/tagger"
 Assert-File $serverPy "tagger server" "expected sidecar/tagger/server.py"
+Assert-File $httpServerPy "tagger HTTP service" "expected sidecar/tagger/http_server.py"
 Assert-File $repairPy "repair helper" "expected sidecar/tagger/repair.py"
 Assert-Directory $models "models"
 Assert-Directory $modelDir "model directory"
 Assert-File $model "tagger model weights" "expected dist/models/pixai-tagger-v1.0/model.safetensors"
 Assert-File $readme "portable README" "expected scripts/portable_readme.txt"
 
-foreach ($path in @($exe, $python, $serverPy, $repairPy, $model, $readme)) {
+foreach ($path in @($exe, $python, $serverPy, $httpServerPy, $repairPy, $model, $readme)) {
     $item = Get-Item -LiteralPath $path
     if ($item.Length -le 0) {
         Stop-Packaging "input file is empty: $path"
@@ -224,6 +226,20 @@ if (Test-Path -LiteralPath $out) {
     Write-Output "preserving user data: $(Join-Path $out '.kanalib')"
 }
 
+# 旧包里的 PowerShell 启动脚本已由 Rust 托管器取代；重建时顺手清掉遗留副本。
+$obsoleteTaggerScript = Join-Path $out "deploy/tagger/start-local-tagger.ps1"
+if (Test-Path -LiteralPath $obsoleteTaggerScript -PathType Leaf) {
+    Remove-Item -LiteralPath $obsoleteTaggerScript -Force
+}
+foreach ($dir in @((Join-Path $out "deploy/tagger"), (Join-Path $out "deploy"))) {
+    if (Test-Path -LiteralPath $dir -PathType Container) {
+        $remaining = @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)
+        if ($remaining.Count -eq 0) {
+            Remove-Item -LiteralPath $dir -Force
+        }
+    }
+}
+
 New-Item -ItemType Directory -Path $out -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $out "dist") -Force | Out-Null
 
@@ -251,9 +267,14 @@ $dataExcludes = @(
     (Join-Path $sidecar ".kanalib"),
     (Join-Path $models ".kanalib")
 )
+# sidecar 现在是独立 git 仓库（submodule）：.git 与 Python 缓存不进便携包
+$sidecarExcludes = $dataExcludes + @(
+    (Join-Path $sidecar "tagger/.git"),
+    (Join-Path $sidecar "tagger/__pycache__")
+)
 $runtimeExcludes = @($ffmpegSource) + $dataExcludes
 Copy-Tree $runtime (Join-Path $out "runtime") $runtimeExcludes
-Copy-Tree $sidecar (Join-Path $out "sidecar") $dataExcludes
+Copy-Tree $sidecar (Join-Path $out "sidecar") $sidecarExcludes
 Copy-Tree $models (Join-Path $out "dist/models") $dataExcludes
 
 if (Test-Path -LiteralPath (Join-Path $out ".kanalib")) {
@@ -311,6 +332,7 @@ if (Test-Path -LiteralPath (Join-Path $out "runtime/python/pythonw.exe") -PathTy
     Add-ManifestFile $manifestEntries $out "runtime/python/pythonw.exe" "runtime"
 }
 Add-ManifestFile $manifestEntries $out "sidecar/tagger/server.py" "sidecar"
+Add-ManifestFile $manifestEntries $out "sidecar/tagger/http_server.py" "sidecar"
 Add-ManifestFile $manifestEntries $out "sidecar/tagger/repair.py" "sidecar"
 Add-ManifestFile $manifestEntries $out "dist/models/pixai-tagger-v1.0/model.safetensors" "models"
 foreach ($name in $optionalModelFiles) {

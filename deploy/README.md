@@ -111,8 +111,10 @@ iifname "et0" tcp dport { 8790, 8792 } accept
 
 ## Box keepalive
 
-`kanalib-keepalive.timer` 每分钟 ping 云端 `10.126.126.2`，连续 3 次失败重启
-`kanalib-easytier`；本地 ingest 健康只记录，不触发网络重启，避免网页/代理短停误判。
+`kanalib-keepalive.timer` 每分钟请求云端 `10.126.126.2:8788/api/health`，同时单独探测
+ICMP：云端 HTTP 连续 3 次不可达（且本机 ingest 健康）才重启 `kanalib-easytier`；
+ICMP 通但 HTTP 不通按降级处理，连续 5 次也重启隧道。本地 ingest 不健康只记录，
+避免网页/代理短停误判。PC tagger 只记录 `pc=up/down`，不影响重启决策。
 同时屏蔽 OS 级休眠：
 
 ```bash

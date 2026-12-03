@@ -37,7 +37,7 @@ struct Args {
     #[arg(long, value_name = "SECRET")]
     ingest_secret: Option<String>,
 
-    /// box 原图回源根地址，例如 http://10.126.126.3:8789。
+    /// box 原图回源根地址，例如 http://10.126.126.3:8790。
     #[arg(long, value_name = "URL")]
     box_origin: Option<String>,
 

@@ -130,19 +130,19 @@
 
 ```powershell
 Push-Location web
-npm run build                      # 已含 tsc --noEmit，无需再单独跑
+pnpm run build                      # 已含 tsc --noEmit，无需再单独跑
 Pop-Location
 
 # preview 是常驻进程：后台起，别前台阻塞
 Start-Process pwsh -WindowStyle Hidden -ArgumentList '-NoLogo','-NoProfile','-Command',
-  'cd D:\Code\Kanalib\web; npx vite preview --port 4273 --strictPort --host 127.0.0.1 *> $env:TEMP\kanalib-preview.log'
+  'cd D:\Code\Kanalib\web; pnpm exec vite preview --port 4273 --strictPort --host 127.0.0.1 *> $env:TEMP\kanalib-preview.log'
 Start-Sleep 5; (Invoke-WebRequest http://127.0.0.1:4273/ -UseBasicParsing -TimeoutSec 5).StatusCode   # 期望 200
 
 # 探针必须在仓库根跑，--out 相对路径也按仓库根解析
 node scripts/wall_shots.mjs --base http://127.0.0.1:4273/ --out web/screenshots/<批次>
 ```
 
-- `npm run build` = `tsc --noEmit && vite build`；单独再跑 `tsc` 只用于定位类型错误，不作为额外门禁。
+- `pnpm run build` = `tsc --noEmit && vite build`；单独再跑 `tsc` 只用于定位类型错误，不作为额外门禁。
 - 探针一律从**仓库根**执行（`scripts/` 在根目录，不在 `web/scripts`）。
 - **先确认探针真的跑了**：必须有新生成的 `report.json`。本机 Chrome 157 / Edge 158 在缺 `--remote-allow-origins=*` 时会连上 CDP 后立刻断开，进程以 `0` 退出且不写报告——这是假通过。跑完先 `Test-Path <out>\report.json` 并看 `LastWriteTime`。
 - 本机 headless 的 GPU 进程会崩（`GPU process isn't usable`），浏览器要带 `--disable-gpu`；现有 `scripts/*.mjs` 没带这个开关，跑之前按 14.4 处理。
@@ -150,8 +150,8 @@ node scripts/wall_shots.mjs --base http://127.0.0.1:4273/ --out web/screenshots/
 
 | 改动面 | 必跑 |
 |---|---|
-| 布局/动效/画布/交互/跨页面 | `npm run build` + `wall_shots`（判 `report.json` 的 `failures`、`consoleErrors`） |
-| 单组件样式、文案、局部颜色 | `npm run build` + 对应状态的一次真实浏览器检查（需要时补该组件的探针） |
+| 布局/动效/画布/交互/跨页面 | `pnpm run build` + `wall_shots`（判 `report.json` 的 `failures`、`consoleErrors`） |
+| 单组件样式、文案、局部颜色 | `pnpm run build` + 对应状态的一次真实浏览器检查（需要时补该组件的探针） |
 | 数据加载/失败路径 | `wall_probe_recover.mjs` |
 | 搜索/URL/深链 | `wall_probe_state.mjs`、`wall_probe_cold_search.mjs` |
 | 详情/翻页 | `wall_probe_detail_nav.mjs`（默认 `http://127.0.0.1:4288/`，必须显式传 `--base`） |
@@ -263,7 +263,7 @@ python scripts/wall_manifest_check.py web/public/data
 | 工具 | 版本 / 位置 | 备注 |
 |---|---|---|
 | PowerShell | `pwsh` 7.6.9（WindowsApps 下的 OpenAI runtime） | **唯一默认 shell**，见 14.2 |
-| Node / npm | v26.13.0 / 11.20.0 | 探针只依赖内置 `fetch` / `WebSocket` |
+| Node / pnpm | v26.13.0 / 11.22.0 | 探针只依赖内置 `fetch` / `WebSocket` |
 | Rust / Cargo | 1.98.1 / 1.98.1 | 在 `%USERPROFILE%\.cargo\bin\`，**非登录 shell 不在 PATH** |
 | Python | 3.14.7 | Windows CPython 无 `socket.AF_UNIX` |
 | Git | 2.55.0.windows.3 | 仓库 `origin` = `github.com/Yorigami-0321/Kanalib` |
@@ -293,11 +293,11 @@ rg -n "cellTilesInView" web/src
 
 # 2. 改代码（只在写域内）
 # 3. 构建（前端已含类型检查）
-Push-Location web; npm run build; Pop-Location
+Push-Location web; pnpm run build; Pop-Location
 
 # 4. 起预览（后台、固定端口）
 Start-Process pwsh -WindowStyle Hidden -ArgumentList '-NoLogo','-NoProfile','-Command',
-  'cd D:\Code\Kanalib\web; npx vite preview --port 4273 --strictPort --host 127.0.0.1 *> $env:TEMP\kanalib-preview.log'
+  'cd D:\Code\Kanalib\web; pnpm exec vite preview --port 4273 --strictPort --host 127.0.0.1 *> $env:TEMP\kanalib-preview.log'
 
 # 5. 跑探针（从仓库根，不是 web/；先确认 4273 已在监听）
 cd D:\Code\Kanalib
@@ -341,7 +341,7 @@ python scripts\wall_manifest_check.py web/public/data
 |---|---|---|
 | 搜代码/文件 | `rg`、`rg --files` | `findstr`、递归 `Get-ChildItem` 全盘 |
 | 改文件 | `apply_patch`（精确 diff） | 整文件重写、正则批量替换未核对 |
-| 前端构建 | `npm run build` | 只跑 `vite build` 跳过类型检查 |
+| 前端构建 | `pnpm run build` | 只跑 `vite build` 跳过类型检查 |
 | Rust 检查 | `cargo check` / `cargo test`（绝对路径） | `cargo test --workspace` 当门禁 |
 | 视觉验证 | 真实浏览器 + `scripts/wall_*.mjs` | 只读代码推断像素结果 |
 | 文档自检 | `& 'C:\Program Files\Git\bin\bash.exe' -lc 'cd /d/Code/Kanalib && bash scripts/check_backlog_docs.sh'`（Git Bash 已装，不需要 WSL） | 跳过一致性检查 |
@@ -363,13 +363,13 @@ EasyTier 虚拟网 10.126.126.0/24
   └─ 10.126.126.3  kanalib-box（入库，ingest 8790 / admin 8792）
 ```
 
-打标后端默认接本机 Windows 客户端：box `[tagging].backend = "http"`、`endpoint = "http://10.126.126.2:8793/tag"`（云端 8793 代理 → 本机 `10.126.126.1:8793`）。首次启动 `queue_enabled = false`，打标队列默认暂停；需要补标的条目保持 `pending`，不会推进到 review。管理页 `/admin` 的「打标队列」开关可随时开始/暂停，开启时会把原因恰为 `tag budget short; tagger unavailable` 的 review 条目重新入队。运行期开关存在 ingest DB 的 `service_state` 表，重启后保持。
+打标后端默认接本机 Windows 客户端：box `[tagging].backend = "http"`、`endpoint = "http://10.126.126.1:8793/tag"`（2026-11-29 实测 EasyTier 直连 `/tag` 可用，比云端 8793 代理少一跳）。本机 HTTP 服务由桌面端随应用启动并常驻；模型在首个 `/tag` 到达时加载，空闲 `KANALIB_TAGGER_IDLE_SECONDS`（默认 300 秒）后卸载。首次启动 `queue_enabled = false`，打标队列默认暂停；需要补标的条目保持 `pending`，不会推进到 review。管理页 `/admin` 的「打标队列」开关可随时开始/暂停，开启时会把 `tag budget short; tagger unavailable` 与 `model tagging failed` 两种原因的历史 review 重新入队。运行期开关存在 ingest DB 的 `service_state` 表，重启后保持；`/admin/api/tagging` 返回 `pending_items`（最早 40 条）供桌面端显示云端待处理队列。
 
 | 节点 | 地址 | 运行内容 | 实测 |
 |---|---|---|---|
 | 云端 web | `10.126.126.2`，公网 `128.1.132.31` / `patchouli.us.ci` | Nginx 443、`kanalib-web` public `127.0.0.1:8787`、private `10.126.126.2:8788`、`kanalib-tagger-proxy` `10.126.126.2:8793` | `https://patchouli.us.ci/api/health` → `{"ok":true,"db":true,"media_root":true}` |
 | box | `10.126.126.3` | `kanalib-ingest`（`--config /etc/kanalib/ingest.toml`）、`kanalib-easytier`、`kanalib-etproxy` | 服务 active；`/admin/api/health` 免 token `200`，其余管理接口需 `x-admin-token`；`push_batches` 无 pending/failed |
-| 本机 | `10.126.126.1` | `easytier-gui` Windows 服务；按需 `deploy/tagger/start-local-tagger.ps1`（`10.126.126.1:8793`） | `easytier-cli peer`：web `p2p ~370ms`、box `relay(2) ~680ms`（中继流量不计入该表 `rx/tx` 列，已实测可达） |
+| 本机 | `10.126.126.1` | `easytier-gui` Windows 服务；Kanalib 进程内托管 `http_server.py`（`10.126.126.1:8793`），HTTP 常驻、模型按需加载/空闲卸载 | `easytier-cli peer`：web `p2p ~370ms`、box `relay(2) ~680ms`（中继流量不计入该表 `rx/tx` 列，已实测可达） |
 
 **打标队列开关与失败语义**：开关关闭时，`pipeline::decide_item` 对 `needs_tagging` 条目直接返回 deferred，条目留在 `pending`、不调用后端；同一轮其它 `allow/block` 条目照常落库和推送。开关开启但 backend 未配置时，条目仍按 fail-closed 记 `review`（原因 `tag budget short; tagger unavailable`）。HTTP 超时、空标签与后端 5xx 同样转 review，绝不 fail-open。
 
@@ -386,7 +386,7 @@ EasyTier 虚拟网 10.126.126.0/24
 | 8792 | box | 管理页与指标 | 仅 EasyTier |
 | 11012 | web | EasyTier WSS 入口（`/easytier/` 反代） | 公网（协议自身鉴权） |
 
-`8793` 的旧云端 GPU 打标机已于 2026-11-27 被服务商回收；随后改为本机 Windows GPU：`10.126.126.1:8793` 由 `deploy/tagger/start-local-tagger.ps1` 启动，云端 `10.126.126.2:8793` 由 `kanalib-tagger-proxy` 转发。
+`8793` 的旧云端 GPU 打标机已于 2026-11-27 被服务商回收；随后改为本机 Windows GPU：`10.126.126.1:8793` 由桌面端随应用启动并托管，HTTP 服务常驻，模型随 `/tag` 请求加载、空闲后卸载；云端 `10.126.126.2:8793` 仍由 `kanalib-tagger-proxy` 转发。
 
 ### 15.2 访问方式
 
@@ -445,7 +445,7 @@ box 上还有两条容易踩的网络事实：
 1. **本地构建**
 
    ```powershell
-   Push-Location web; npm run build; Pop-Location
+   Push-Location web; pnpm run build; Pop-Location
    ```
 
    **服务端二进制不能在 Windows 上编了再传**：本机只装了 `x86_64-pc-windows-msvc` target，`cargo build` 产出的是 PE，Linux 上直接 `Exec format error`。正确做法是二选一：
@@ -492,7 +492,7 @@ box 上还有两条容易踩的网络事实：
 部署纪律：
 
 - **只有 owner 明确要求才部署**；默认交付到本地预览。
-- 部署前必须 `npm run build` + 对应探针通过；不在服务器上改代码、不手改 `dist`。
+- 部署前必须 `pnpm run build` + 对应探针通过；不在服务器上改代码、不手改 `dist`。
 - `web/public/data` 含真实库内容，上传走加密通道，不放进仓库、不贴到聊天。
 - Nginx 必须显式 404 `/internal/`、`/api/desktop/`、`/api/items/<id>/original`、`/original/`（模板已写）。
 
@@ -587,7 +587,7 @@ KANALIB_INGEST_METRICS=http://10.126.126.3:8792/admin/api/metrics \
 | 公网 502/超时 | `systemctl is-active nginx kanalib-web`、`curl 127.0.0.1:8787/api/health` | 重启 `kanalib-web`；看 `journalctl -u kanalib-web` |
 | 私网不可达 | `easytier-cli peer`、`ip -4 addr show et0` | 重启 EasyTier（需管理员）；确认 `secure_mode` 私钥存在。本机 `local_public_key` 必须由同一私钥推导（不匹配时 relay 握手静默失败，表现为 `relay(2)`/`rx,tx 0 B`） |
 | box 入库停滞 | `journalctl -u kanalib-ingest -n 50`、`/admin/api/health` | 看 `model_error_streak`、规则版本、队列 |
-| 打标失败 | 本机 `curl 10.126.126.1:8793/health`；box `curl 10.126.126.2:8793/health` | 本机打标服务与云端代理是否都在线；离线时条目应落 `review` |
+| 打标失败 | 本机 `curl 10.126.126.1:8793/health`；box `curl 10.126.126.1:8793/health` | 本机打标服务是否在线、box 到 `.1` 的 EasyTier 直连是否可达；离线时条目应落 `review` |
 | 推送失败 | box `[push]` 配置、HMAC 文件权限 | 用 `--replay-push <BATCH_ID>` 重放，不改内容 |
 | 磁盘不足 | `df -h /var/lib` | 清理旧备份/parts，先确认保留策略 |
 | 告警没收到 | `systemctl status kanalib-alert-sink`、`/etc/kanalib/health.env` 的 `KANALIB_ALERT_WEBHOOK` | 收件箱：公网 `https://patchouli.us.ci/kanalib-alert/<token>`、box 私网 `http://10.126.126.2:8795/kanalib-alert`；webhook 地址只放 `health.env`（0600） |
@@ -622,7 +622,7 @@ KANALIB_INGEST_METRICS=http://10.126.126.3:8792/admin/api/metrics \
 | 网络 | `10.126.126.3/24`（`et0`），`kanalib-easytier` 常驻 |
 | 服务 | `kanalib-ingest`、`kanalib-easytier`、`kanalib-etproxy`；定时器 `kanalib-health`（5 分钟）、`kanalib-keepalive`（1 分钟）、`kanalib-ingest-backup`（每日 04:02 UTC） |
 | 数据 | `/var/lib/kanalib-ingest/ingest.db`、`media/{originals,parts,thumbs}` |
-| 配置 | `/etc/kanalib/`（`ingest.toml`、`rules.toml`、密钥，权限见 15.4）；`[tagging].endpoint` 指向云端代理 `10.126.126.2:8793` |
+| 配置 | `/etc/kanalib/`（`ingest.toml`、`rules.toml`、密钥，权限见 15.4）；`[tagging].endpoint` 默认直连本机 `10.126.126.1:8793` |
 
 ### 16.3 使用规范
 
@@ -682,7 +682,7 @@ curl -s --noproxy '*' http://10.126.126.2:8788/api/health
 
 提交前：
 
-- [ ] `npm run build` 通过（前端）或 `cargo check` / `cargo test` 通过（Rust）
+- [ ] `pnpm run build` 通过（前端）或 `cargo check` / `cargo test` 通过（Rust）
 - [ ] 探针确实产出了新的 `report.json`（不是连不上 CDP 的空跑），再按各自口径判：`wall_shots` 看 `failures` / `consoleErrors`，其余看 `passed`
 - [ ] 改前/改后证据成对，数字带口径
 - [ ] 残余风险已写，未覆盖项标注"未跑/待实机"
