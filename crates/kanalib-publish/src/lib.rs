@@ -7,7 +7,7 @@
 //! 约束（与任务书一致）：
 //! - 导出目录内任何文件都不含本地绝对路径，也不写日志/临时文件；
 //! - 日志只走 stderr；
-//! - 不新增 schema 迁移（沿用 `kanalib_core::db::Db::open` 的既有打开流程）。
+//! - 不新增 schema 迁移：用只读连接打开，schema 过旧时直接报错。
 
 pub mod fsutil;
 pub mod ledger;

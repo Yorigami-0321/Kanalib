@@ -235,9 +235,9 @@ pub fn run(options: &Options) -> Result<Stats> {
     if !options.db_path.is_file() {
         bail!("数据库不存在：{}", options.db_path.display());
     }
-    // 发布只读：用 READ_ONLY 连接，不跑迁移、不写 WAL，只读挂载上也能完成导出。
-    let db = Db::open_read(&options.db_path)
-        .with_context(|| format!("打开数据库失败：{}", options.db_path.display()))?;
+    // 发布只读：用 READ_ONLY 连接，不跑迁移、不写 WAL。WAL 库的只读打开要求
+    // 同目录 `-shm` 可写；只读挂载在确认没有未合并 WAL 后退回 immutable 模式。
+    let db = open_read_only(&options.db_path)?;
     let version = db.user_version()?;
     if version < Db::schema_version() {
         bail!(
@@ -278,6 +278,37 @@ pub fn run(options: &Options) -> Result<Stats> {
     let stats = result?;
     staging.commit(&options.out_dir)?;
     Ok(stats)
+}
+
+fn open_read_only(path: &Path) -> Result<Db> {
+    match Db::open_read(path) {
+        Ok(db) => Ok(db),
+        Err(error) => {
+            if wal_is_empty(path) {
+                if let Ok(db) = Db::open_read_immutable(path) {
+                    return Ok(db);
+                }
+            }
+            Err(error).with_context(|| {
+                format!(
+                    "打开数据库失败：{}（WAL 只读打开需要同目录 -shm 可写；只读挂载请先 checkpoint）",
+                    path.display()
+                )
+            })
+        }
+    }
+}
+
+/// `-wal` 不存在或为 0 字节时，主库文件就是完整快照。
+fn wal_is_empty(path: &Path) -> bool {
+    let mut wal = path.as_os_str().to_owned();
+    wal.push("-wal");
+    match fs::metadata(PathBuf::from(wal)) {
+        Ok(metadata) => metadata.len() == 0,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        // 读不到 WAL 元数据时保守地认为仍有未合并数据，避免发布旧快照。
+        Err(_) => false,
+    }
 }
 
 /// 同级暂存目录：先把整套产物写在这里，再整体替换正式导出目录。
