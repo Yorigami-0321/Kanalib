@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
+use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
@@ -251,22 +252,75 @@ pub(super) fn backup_database(path: &Path, version: i64) -> Result<()> {
         .file_name()
         .map(|value| value.to_string_lossy().to_string())
         .unwrap_or_else(|| "kanalib.db".into());
-    let backup = path.with_file_name(format!("{file_name}.bak-v{version}-{stamp}"));
-    fs::copy(path, &backup).with_context(|| format!("backup database to {}", backup.display()))?;
-    for suffix in ["-wal", "-shm"] {
-        let mut source = path.as_os_str().to_owned();
-        source.push(suffix);
-        let source = PathBuf::from(source);
-        if source.exists() {
-            let mut target = backup.as_os_str().to_owned();
-            target.push(suffix);
-            fs::copy(&source, PathBuf::from(target))?;
-        }
+    let mut backup = path.with_file_name(format!("{file_name}.bak-v{version}-{stamp}"));
+    let mut attempt = 1u32;
+    while backup.exists() {
+        backup = path.with_file_name(format!("{file_name}.bak-v{version}-{stamp}-{attempt}"));
+        attempt += 1;
+    }
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let pid = std::process::id();
+    let temp = path.with_file_name(format!(".{file_name}.{pid}-{nonce}.tmp"));
+
+    // 用 SQLite Backup API 复制一致快照；逐文件复制主库/-wal 会在并发写入时得到
+    // 不同时刻的三份文件，-shm 也不应作为备份的一部分。
+    let result = copy_database_view(path, &temp);
+    if let Err(error) = result {
+        let _ = fs::remove_file(&temp);
+        return Err(error).with_context(|| format!("backup database to {}", backup.display()));
+    }
+    if let Err(error) = fs::rename(&temp, &backup) {
+        let _ = fs::remove_file(&temp);
+        return Err(error).with_context(|| format!("rename backup to {}", backup.display()));
     }
     log::warn!(
         "migrating database from v{version}; backup at {}",
         backup.display()
     );
+    Ok(())
+}
+
+fn copy_database_view(path: &Path, temp: &Path) -> Result<()> {
+    let source =
+        Connection::open(path).with_context(|| format!("打开源数据库 {}", path.display()))?;
+    source.busy_timeout(Duration::from_secs(5))?;
+    // checkpoint 只用于减少 WAL 体积；即使失败，Backup API 仍复制当前事务视图。
+    let _ = source.query_row("PRAGMA wal_checkpoint(FULL)", [], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, i64>(2)?,
+        ))
+    });
+
+    let mut target =
+        Connection::open(temp).with_context(|| format!("创建备份临时文件 {}", temp.display()))?;
+    target.busy_timeout(Duration::from_secs(5))?;
+    {
+        let backup = Backup::new(&source, &mut target)
+            .with_context(|| format!("启动数据库备份到 {}", temp.display()))?;
+        let mut busy_retries = 0u32;
+        loop {
+            match backup.step(1024)? {
+                StepResult::Done => break,
+                StepResult::More => busy_retries = 0,
+                _ => {
+                    busy_retries += 1;
+                    if busy_retries > 200 {
+                        bail!("源数据库持续被占用，备份在 10 秒内未能完成");
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+        }
+    }
+    // 备份产物改成 DELETE 模式，恢复时只依赖单个文件。
+    let _: String = target
+        .query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))
+        .unwrap_or_default();
     Ok(())
 }
 

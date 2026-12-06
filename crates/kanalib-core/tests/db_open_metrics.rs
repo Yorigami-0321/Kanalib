@@ -78,3 +78,36 @@ fn open_read_missing_file_fails_without_creating() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn immutable_read_opens_without_creating_side_files() {
+    let _guard = serial();
+    reset_open_state();
+    let dir = temp_dir("immutable");
+    let path = dir.join("library.db");
+    {
+        let db = Db::open(&path).expect("seed schema");
+        db.set_setting("immutable.probe", "42").expect("write");
+    }
+
+    let copy_dir = temp_dir("immutable-copy");
+    let copy = copy_dir.join("library.db");
+    std::fs::copy(&path, &copy).expect("copy database");
+
+    let read = Db::open_read_immutable(&copy).expect("immutable open");
+    assert_eq!(
+        read.setting("immutable.probe").expect("read").as_deref(),
+        Some("42")
+    );
+    assert!(
+        read.set_setting("immutable.probe", "changed").is_err(),
+        "immutable 连接必须拒绝写入"
+    );
+    assert!(
+        !copy_dir.join("library.db-shm").exists(),
+        "immutable 打开不应创建 -shm"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&copy_dir);
+}

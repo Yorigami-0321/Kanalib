@@ -89,6 +89,38 @@ fn record_open(started: Instant) {
 /// 本进程内已经完整跑过迁移的库文件；避免每次读写都重复 `PRAGMA table_info` 与建索引。
 static SCHEMA_READY: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
 
+/// 首次打开串行化：避免两个线程同时做预迁移备份或执行 `ALTER TABLE`。
+static MIGRATE_LOCK: Mutex<()> = Mutex::new(());
+
+/// 跨进程迁移互斥：锁文件用 OS 文件锁，进程退出（含崩溃）时自动释放，
+/// 不会留下需要手工删除的陈旧锁。桌面工作台与网页后端可能同时打开同一个库。
+struct MigrateFileLock {
+    file: fs::File,
+}
+
+impl MigrateFileLock {
+    fn acquire(path: &Path) -> Result<Self> {
+        let mut lock_path = path.as_os_str().to_owned();
+        lock_path.push(".migrate.lock");
+        let lock_path = PathBuf::from(lock_path);
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock_path)
+            .with_context(|| format!("创建迁移锁 {}", lock_path.display()))?;
+        file.lock()
+            .with_context(|| format!("等待迁移锁 {}", lock_path.display()))?;
+        Ok(Self { file })
+    }
+}
+
+impl Drop for MigrateFileLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
 fn schema_cached(path: &Path) -> bool {
     SCHEMA_READY
         .lock()
@@ -460,6 +492,30 @@ impl Drop for BackupTemp {
     }
 }
 
+/// 构造 `immutable=1` 的 SQLite URI；只转义会破坏 URI 的字符。
+fn immutable_uri(path: &Path) -> Result<String> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().context("读取当前目录")?.join(path)
+    };
+    let mut encoded = String::with_capacity(absolute.as_os_str().len() + 16);
+    for ch in absolute.to_string_lossy().chars() {
+        match ch {
+            '%' => encoded.push_str("%25"),
+            '?' => encoded.push_str("%3F"),
+            '#' => encoded.push_str("%23"),
+            '\\' => encoded.push('/'),
+            _ => encoded.push(ch),
+        }
+    }
+    #[cfg(windows)]
+    let uri = format!("file:///{encoded}?immutable=1");
+    #[cfg(not(windows))]
+    let uri = format!("file:{encoded}?immutable=1");
+    Ok(uri)
+}
+
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
         let started = Instant::now();
@@ -467,9 +523,19 @@ impl Db {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        // 备份必须发生在打开连接之前：一旦以 WAL 打开就会产生 -wal/-shm，
-        // 再整文件拷贝会得到三份互相不一致的快照。
+        // 预迁移备份用 SQLite Backup API 复制一致快照，不再逐文件拷贝。
+        // 进程内用互斥锁、跨进程用锁文件，保证备份与迁移不会交错执行。
         let cached = schema_cached(path);
+        let _migrate_guard = if cached {
+            None
+        } else {
+            let process = MIGRATE_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            Some((process, MigrateFileLock::acquire(path)?))
+        };
+        // 等锁期间可能已有另一个线程完成迁移，必须重新检查。
+        let cached = cached || schema_cached(path);
         if !cached && let Some(legacy) = migration_version(path)? {
             backup_database(path, legacy)?;
         }
@@ -501,6 +567,26 @@ impl Db {
         }
 
         record_open(started);
+        if !fast {
+            let stats = open_stats();
+            log::info!(
+                "db schema ready: opens={} migrations={} max_open_ms={} path={}",
+                stats.opens,
+                stats.migrations,
+                stats.max_open_micros / 1000,
+                path.display()
+            );
+        }
+        if started.elapsed() > Duration::from_millis(250) {
+            let stats = open_stats();
+            log::warn!(
+                "slow db open: {} ms busy_events={} max_open_ms={} path={}",
+                started.elapsed().as_millis(),
+                stats.busy_events,
+                stats.max_open_micros / 1000,
+                path.display()
+            );
+        }
         Ok(Self {
             conn,
             name_fold: Mutex::new(None),
@@ -515,6 +601,28 @@ impl Db {
         let started = Instant::now();
         OPEN_COUNT.fetch_add(1, Ordering::Relaxed);
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        install_busy_handler(&conn)?;
+        conn.pragma_update(None, "query_only", true)?;
+        register_sql_functions(&conn)?;
+        record_open(started);
+        Ok(Self {
+            conn,
+            name_fold: Mutex::new(None),
+        })
+    }
+
+    /// 以 `immutable=1` 只读打开：不创建 `-shm`/`-wal`，用于只读挂载。
+    ///
+    /// 只适用于**没有未合并 WAL** 的库；调用方必须先确认 `-wal` 不存在或为空，
+    /// 否则会读到旧快照。
+    pub fn open_read_immutable(path: &Path) -> Result<Self> {
+        let uri = immutable_uri(path)?;
+        let started = Instant::now();
+        OPEN_COUNT.fetch_add(1, Ordering::Relaxed);
+        let conn = Connection::open_with_flags(
+            uri,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+        )?;
         install_busy_handler(&conn)?;
         conn.pragma_update(None, "query_only", true)?;
         register_sql_functions(&conn)?;
