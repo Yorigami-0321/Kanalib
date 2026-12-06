@@ -100,3 +100,29 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
       - run: pnpm build
+
+  audit:
+    name: 依赖审计（可见，暂不阻断）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.SUBMODULE_TOKEN || github.token }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: 安装 cargo-audit
+        uses: taiki-e/install-action@cargo-audit
+      - name: cargo audit
+        continue-on-error: true
+        run: cargo audit
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: pnpm audit
+        continue-on-error: true
+        working-directory: web
+        run: pnpm audit --audit-level high

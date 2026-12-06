@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import sys
 import subprocess
+import tomllib
 from pathlib import Path
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -39,10 +40,13 @@ FORBIDDEN_DEPS = {
 DEFAULT_LINE_BUDGET = 2000
 LINE_BUDGET = {
     "crates/kanalib-core/src/state.rs": 4150,
-    "crates/kanalib-core/src/state/helpers.rs": 2415,
-    "crates/kanalib-core/src/state/tests.rs": 2715,
-    "crates/kanalib-core/src/db.rs": 4008,
-    "crates/kanalib-core/src/db/migrate.rs": 620,
+    # 2026-12-06：路径校验补规范化/符号链接与 Windows 大小写比较。
+    "crates/kanalib-core/src/state/helpers.rs": 2470,
+    "crates/kanalib-core/src/state/tests.rs": 2745,
+    # 2026-12-06：预迁移备份改用 SQLite Backup API，加进程内/跨进程迁移互斥，
+    # 以及只读挂载用的 immutable 打开。
+    "crates/kanalib-core/src/db.rs": 4120,
+    "crates/kanalib-core/src/db/migrate.rs": 675,
     "crates/kanalib-core/src/db/tags.rs": 425,
     "crates/kanalib-core/src/db/search_sql.rs": 520,
     "crates/kanalib-core/src/db/tests.rs": 2660,
@@ -53,9 +57,10 @@ LINE_BUDGET = {
     "crates/kanalib-ui/src/dedup.rs": 4040,
     "crates/kanalib-ui/src/sidebar.rs": 2947,
     "crates/kanalib-core/src/model.rs": 2552,
-    "crates/kanalib-web/tests/web_flow.rs": 2452,
+    "crates/kanalib-web/tests/web_flow.rs": 2530,
     "crates/kanalib-core/src/dedup.rs": 2398,
-    "crates/kanalib-web/src/db.rs": 2240,
+    # 2026-12-06：入库批次的字段长度校验、同 revision 不复活删除项、批次保留期。
+    "crates/kanalib-web/src/db.rs": 2275,
     "crates/kanalib-ui/src/tagging.rs": 2067,
 }
 
@@ -74,9 +79,19 @@ def check_dependencies() -> None:
         if not path.is_file():
             fail(f"缺失清单：{manifest}")
             continue
-        text = path.read_text(encoding="utf-8", errors="replace")
+        try:
+            data = tomllib.loads(path.read_text(encoding="utf-8", errors="replace"))
+        except tomllib.TOMLDecodeError as error:
+            fail(f"无法解析清单：{manifest}（{error}）")
+            continue
+        dependencies: set[str] = set()
+        for key in ("dependencies", "dev-dependencies", "build-dependencies"):
+            dependencies.update(data.get(key, {}))
+        for target in data.get("target", {}).values():
+            for key in ("dependencies", "dev-dependencies", "build-dependencies"):
+                dependencies.update(target.get(key, {}))
         for name in forbidden:
-            if f'"{name}"' in text or f"{name} =" in text:
+            if name in dependencies:
                 fail(f"依赖方向违规：{manifest} 依赖了 {name}")
 
 
@@ -134,6 +149,19 @@ def check_submodules() -> None:
         entries = [line for line in result.stdout.splitlines() if line.strip()]
         if len(entries) != 1 or not entries[0].startswith("160000 "):
             fail(f"根仓库没有把 {path} 当作 submodule 跟踪（应为单个 160000 gitlink）")
+            continue
+        try:
+            contains = subprocess.run(
+                ["git", "-C", str(ROOT / path), "branch", "-r", "--contains", "HEAD"],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+        except (OSError, subprocess.CalledProcessError) as error:
+            fail(f"无法检查 submodule 远端可达性：{path}（{error}）")
+            continue
+        if "origin/" not in contains.stdout:
+            fail(f"{path} 的 HEAD 未推送到远端；根仓库 pin 在 clone/CI 中不可达")
 
 
 def main() -> int:

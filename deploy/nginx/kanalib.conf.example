@@ -3,6 +3,11 @@
 # 公开只读面按来源 IP 限速，防止单点刷 API；私网 listener 不经 Nginx。
 limit_req_zone $binary_remote_addr zone=kanalib_api:10m rate=20r/s;
 
+# 公网若经 Cloudflare/反代：把可信边缘网段写入该文件并取消注释。
+# 未配置时 limit_req 会按代理 IP 计数，所有用户共享同一个桶。
+# include /etc/nginx/snippets/kanalib-real-ip.conf;
+# real_ip_header CF-Connecting-IP;
+
 server {
     listen 443 ssl;
     http2 on;
@@ -11,7 +16,8 @@ server {
     ssl_certificate /etc/nginx/ssl/kanalib.example.com/fullchain.pem;
     ssl_certificate_key /etc/nginx/ssl/kanalib.example.com/privkey.pem;
 
-    client_max_body_size 0;
+    # 公网 listener 只提供只读 API 和静态站，不需要上传大文件。
+    client_max_body_size 1m;
 
     # 后端已挂 CompressionLayer；这里对静态站和未压缩的响应再兜一层。
     # 上游带 Content-Encoding 时 Nginx 不会重复压缩。

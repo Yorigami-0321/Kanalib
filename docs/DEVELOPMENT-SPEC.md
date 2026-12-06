@@ -168,7 +168,7 @@ node scripts/wall_shots.mjs --base http://127.0.0.1:4273/ --out web/screenshots/
 
 ```powershell
 cargo check --workspace
-cargo test                          # default-members：. / kanalib-core / kanalib-publish / kanalib-ui
+cargo test                          # default-members：. / kanalib-core / kanalib-publish / kanalib-sync / kanalib-ui
 python scripts/architecture_guard.py   # 依赖方向 / 单文件预算 / pnpm lockfile / submodule 清单与 gitlink
 python scripts/wall_manifest_check.py web/public/data
 ```
@@ -274,7 +274,7 @@ python scripts/wall_manifest_check.py web/public/data
 | OpenSSH | 9.5p2（`C:\Windows\System32\OpenSSH\`） | 有 `ssh`/`scp`/`sftp`，**无 `rsync`** |
 | 其他 | `tar`、`curl` 随系统；无 `rsync`、无 `sqlite3` CLI | 压缩/传输用 `tar` + `scp` |
 
-仓库结构：workspace 成员 `.`、`crates/kanalib-core`、`crates/kanalib-ingest`、`crates/kanalib-publish`、`crates/kanalib-ui`、`crates/kanalib-wall-model`、`crates/kanalib-web`、`vendor/ely-gpui-components`；`default-members` 为 `.` / `kanalib-core` / `kanalib-publish` / `kanalib-ui`（不含 ingest / web / wall-model，`cargo test` 不会覆盖它们，改这些 crate 要显式 `-p`）。
+仓库结构：workspace 成员 `.`、`crates/kanalib-core`、`crates/kanalib-ingest`、`crates/kanalib-publish`、`crates/kanalib-sync`、`crates/kanalib-ui`、`crates/kanalib-wall-model`、`crates/kanalib-web`、`vendor/ely-gpui-components`；`default-members` 为 `.` / `kanalib-core` / `kanalib-publish` / `kanalib-sync` / `kanalib-ui`（不含 ingest / web / wall-model，`cargo test` 不会覆盖它们，改这些 crate 要显式 `-p`）。
 
 ### 14.2 PowerShell 7 强制规则
 

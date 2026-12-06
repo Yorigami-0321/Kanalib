@@ -52,9 +52,9 @@
 
 **现状与证据**
 
-- `Db::open` 每次都执行迁移、补列、建索引与建搜索索引：[db.rs:723](../../crates/kanalib-core/src/db.rs#L723) 起，迁移段在 [db.rs:740](../../crates/kanalib-core/src/db.rs#L740)。
+- `Db::open` 每次都执行迁移、补列、建索引与建搜索索引：[db.rs:496](../../crates/kanalib-core/src/db.rs#L496) 起，迁移段在 [db.rs:535](../../crates/kanalib-core/src/db.rs#L535)。
 - 全仓 `Db::open(` 调用点 188 处（含测试代码）；`state.rs` 单文件 112 处，覆盖收藏、评分、标签、扫描等路径。
-- 对照：网页端已区分写连接与只读连接：[db.rs:255](../../crates/kanalib-web/src/db.rs#L255)（`open`）与 [db.rs:281](../../crates/kanalib-web/src/db.rs#L281)（`open_read`，`SQLITE_OPEN_READ_ONLY`）。
+- 对照：网页端已区分写连接与只读连接：[db.rs:250](../../crates/kanalib-web/src/db.rs#L250)（`open`）与 [db.rs:284](../../crates/kanalib-web/src/db.rs#L284)（`open_read`，`SQLITE_OPEN_READ_ONLY`）。
 - SQLite 在 WAL 下仍是**单写者**：`busy_timeout` 只是排队，不增加写吞吐。
 
 **建议**
@@ -144,7 +144,7 @@
 
 **现状与证据**
 
-- `SIDECAR_READY_TIMEOUT` 为 600 秒（[sidecar.rs:85](../../crates/kanalib-core/src/sidecar.rs#L85)）；Windows 下用 Job Object 保证父进程退出时回收子进程（[sidecar.rs:997](../../crates/kanalib-core/src/sidecar.rs#L997) 附近）。
+- `SIDECAR_READY_TIMEOUT` 为 600 秒（[sidecar.rs:85](../../crates/kanalib-core/src/sidecar.rs#L85)）；Windows 下用 Job Object 保证父进程退出时回收子进程（[sidecar.rs:905](../../crates/kanalib-core/src/sidecar.rs#L905) 附近）。
 - 失败时打标队列暂停（`state.rs` 中“打标失败，已暂停”的状态文案），但没有对外暴露加载阶段、失败原因或重启退避。
 
 **建议**
@@ -203,7 +203,7 @@
 
 **现状与证据**
 
-- HMAC 签名包含路径、批次号、时间戳与正文，允许 300 秒时钟偏移（[crypto.rs:9](../../crates/kanalib-web/src/crypto.rs#L9)），没有 nonce 缓存；防重放依赖处理逻辑幂等。
+- HMAC 签名包含路径、批次号、时间戳与正文，允许 300 秒时钟偏移（[crypto.rs:26](../../crates/kanalib-web/src/crypto.rs#L26)），没有 nonce 缓存；防重放依赖处理逻辑幂等。
 - 公开 listener 没有应用层速率限制；Nginx 模板也没有 `limit_req`。
 - 端口注释不一致：`kanalib-web` 的帮助示例写 `:8789`，部署文档与 ingest 配置写 `:8790`。
 
@@ -260,12 +260,12 @@
 
 | ID | 结论 | 复核证据 |
 |---|---|---|
-| AR-01 | **成立，优先级最高** | 非测试代码 `Db::open(` 188 处、`state.rs` 112 处；`crates/kanalib-core/src/db.rs:723` 每次 open 都跑迁移 + `ensure_*` + 建索引；core 无 `open_read`（只有 `crates/kanalib-web/src/db.rs:283` 有）；`crates/kanalib-publish/src/publish.rs:239` 仍是写模式 open |
+| AR-01 | **成立，优先级最高** | 非测试代码 `Db::open(` 188 处、`state.rs` 112 处；`crates/kanalib-core/src/db.rs:496` 每次 open 都跑迁移 + `ensure_*` + 建索引；core 无 `open_read`（只有 `crates/kanalib-web/src/db.rs:284` 有）；`crates/kanalib-publish/src/publish.rs:240` 仍是写模式 open |
 | AR-02 | **成立** | `.github/` 在根与三个子仓库都不存在；测试基数 core 223 / ingest 116 / publish 50 / ui 79 / web 44 / wall-model 7 / sync 0 |
-| AR-03 | **成立** | `crates/kanalib-web/src/routes/mod.rs:56` / `:80` 两个函数返回裸 `Router`，`main.rs:125` 起两个 listener 共享同一 `AppState`（含 `WriteConfig`），边界只靠调用方自觉 |
+| AR-03 | **成立** | `crates/kanalib-web/src/routes/mod.rs:159` / `:185` 两个函数返回裸 `Router`，`main.rs:126` 起两个 listener 共享同一 `AppState`（含 `WriteConfig`），边界只靠调用方自觉 |
 | AR-04 | **成立** | 各 crate `tests/` 互相独立，没有跨端 golden fixture |
 | AR-05 | **已关闭** | 见上方 AR-05 复核段；2026-12-03 补 static/api parity 测试 |
-| AR-06 | **成立** | `crates/kanalib-core/src/sidecar.rs:85` `SIDECAR_READY_TIMEOUT = 600s`；`crates/kanalib-ui/src/tagging.rs:441` `probe_local_tagger` 只有 loaded / 模型待加载 / Err 三态，没有加载中/退避状态机 |
+| AR-06 | **成立** | `crates/kanalib-core/src/sidecar.rs:85` `SIDECAR_READY_TIMEOUT = 600s`；`crates/kanalib-ui/src/tagging.rs:464` `probe_local_tagger` 只有 loaded / 模型待加载 / Err 三态，没有加载中/退避状态机 |
 | AR-07 | **前半成立，后半已过时** | 见上方 AR-07 复核段 |
 | AR-08 | **成立** | `state.rs` 9237 / `db.rs` 8044 / `app.rs` 6192 / `settings.rs` 5178 行，与文档一致 |
 | AR-09 | **成立** | `crypto.rs` 只有 `MAX_CLOCK_SKEW_SECS = 300`，全仓无 nonce/replay 缓存；nginx 模板无 `limit_req`；端口注释不一致已修（`kanalib-web/src/main.rs:40`、`state.rs:36`、`deploy/systemd/README.md` 统一为 `:8790`） |
@@ -284,7 +284,7 @@
 
 | ID | 状态 | 落地内容 | 验证 |
 |---|---|---|---|
-| AR-01 | 已完成 | `Db::open_read`（只读连接 + `query_only`）；`Db::open` 迁移只在进程内首次执行，之后走 `user_version` 校验的快路径；`busy_handler` 计数替代 `busy_timeout`；新增 `db::open_stats()`；`kanalib-publish` 与 `state.rs` 的只读查询改用 `open_read`（含队列计数、标签变更后重载、远程资产刷新），写路径保留 `open` | `crates/kanalib-core/tests/db_open_metrics.rs` 3 例；发布器只读库用例；`cargo test -p kanalib-core --lib`（190 通过，27 例本机环境失败） |
+| AR-01 | 已完成 | `Db::open_read` / `Db::open_read_immutable`（只读连接 + `query_only`）；`Db::open` 迁移只在进程内首次执行，之后走 `user_version` 校验的快路径，并用锁文件做跨进程迁移互斥；`busy_handler` 计数替代 `busy_timeout`；新增 `db::open_stats()` 并接入慢打开日志；`kanalib-publish` 与 `state.rs` 的只读查询改用 `open_read`（含队列计数、标签变更后重载、远程资产刷新），写路径保留 `open` | `crates/kanalib-core/tests/db_open_metrics.rs` 4 例；发布器只读库用例；`cargo test -p kanalib-core`（218 + 4 通过） |
 | AR-02 | 已建立 | `.github/workflows/ci.yml`：架构守卫 + Rust server/desktop + 前端 pnpm；新增 `scripts/architecture_guard.py`（依赖方向、单文件预算、pnpm lockfile、submodule 清单与 gitlink 类型） | 本地 `python scripts/architecture_guard.py` 通过 |
 | AR-03 | 已完成 | `routes::public_router` / `private_router` 返回 `PublicRouter` / `PrivateRouter`，只能交给配套的 `serve_public` / `serve_private`；新增 `tests/routes_guard.rs` 私网路径 404 守卫 | `cargo test -p kanalib-web --test routes_guard` 5 例 |
 | AR-04 | 已完成 | 根 `fixtures/contract/item.golden.json` 单一 fixture：wall-model 生产端转换、web 私网入库→公开 API、publish 静态分片、前端 `normalizeItem`/搜索索引四条路径共用；共享字段逐项断言 | `cargo test -p kanalib-wall-model --test contract_golden`、`-p kanalib-web --test contract_golden`、`-p kanalib-publish --test contract_golden`；`pnpm test` |
