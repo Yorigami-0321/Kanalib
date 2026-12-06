@@ -2038,15 +2038,62 @@ pub(super) fn normalize_protected_entry(entry: &str) -> Result<PathBuf> {
 }
 
 pub(super) fn validate_under_roots(roots: &[PathBuf], paths: &[PathBuf]) -> Result<()> {
+    // 根目录先规范化一次：既解析符号链接，也统一 Windows 的 verbatim 前缀。
+    let roots: Vec<PathBuf> = roots.iter().map(|root| resolve_for_compare(root)).collect();
     for path in paths {
         if !path.is_absolute() {
             bail!("拒绝处理相对路径: {}", path.display());
         }
-        if !roots.iter().any(|root| path.starts_with(root)) {
+        if path
+            .components()
+            .any(|component| matches!(component, std::path::Component::ParentDir))
+        {
+            bail!("拒绝处理包含 .. 的路径: {}", path.display());
+        }
+        let resolved = resolve_for_compare(path);
+        if !roots.iter().any(|root| path_is_under(&resolved, root)) {
             bail!("拒绝处理当前图库之外的文件: {}", path.display());
         }
     }
     Ok(())
+}
+
+/// 尽量解析成真实路径；叶子不存在时规范化父目录再拼回文件名，
+/// 这样 `root/link-out/new-file` 也会按链接目标比较。
+fn resolve_for_compare(path: &Path) -> PathBuf {
+    if let Ok(canonical) = path.canonicalize() {
+        return canonical;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+        && let Ok(parent) = parent.canonicalize()
+    {
+        return parent.join(name);
+    }
+    path.to_path_buf()
+}
+
+#[cfg(windows)]
+fn path_is_under(path: &Path, root: &Path) -> bool {
+    // Windows 文件系统大小写不敏感；按组件比较，避免 `C:\lib2` 匹配 `C:\lib`。
+    let mut path = path.components();
+    for component in root.components() {
+        let Some(candidate) = path.next() else {
+            return false;
+        };
+        if !candidate
+            .as_os_str()
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&component.as_os_str().to_string_lossy())
+        {
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(not(windows))]
+fn path_is_under(path: &Path, root: &Path) -> bool {
+    path.starts_with(root)
 }
 
 /// 只读来源（Immich/WebDAV/本地只读）不能删除/移动/回收；与保护路径共用匹配器。

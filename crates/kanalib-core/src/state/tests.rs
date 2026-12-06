@@ -33,6 +33,26 @@ fn cleanup_dir(dir: &Path) {
 }
 
 #[test]
+fn validate_under_roots_rejects_parent_dir_and_prefix_escape() {
+    let dir = temp_dir("roots");
+    let root = dir.join("library");
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    let file = root.join("sub").join("a.jpg");
+    std::fs::write(&file, b"x").unwrap();
+
+    assert!(validate_under_roots(&[root.clone()], &[file]).is_ok());
+    assert!(
+        validate_under_roots(&[root.clone()], &[root.join("..").join("outside.jpg")]).is_err(),
+        ".. 必须拒绝"
+    );
+    assert!(
+        validate_under_roots(&[root.clone()], &[dir.join("library2").join("a.jpg")]).is_err(),
+        "同前缀的兄弟目录不能被当作图库内文件"
+    );
+    cleanup_dir(&dir);
+}
+
+#[test]
 fn evicted_thumbs_rebuild_from_source_mapping() {
     let dir = temp_dir("thumb-rebuild");
     let cache = dir.join("thumbs");
