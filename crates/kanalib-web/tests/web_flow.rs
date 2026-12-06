@@ -1522,6 +1522,59 @@ fn ingest_refreshes_page_count_and_cover_without_stale_pointers() {
     assert_eq!(cover(&conn).as_deref(), Some(NEW_ITEM));
 }
 
+#[test]
+fn ingest_replay_at_same_revision_keeps_tombstone() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("kanalib.db");
+    db::seed_sample(&path).expect("seed");
+    let mut conn = db::open(&path).expect("db");
+
+    let mut item = allow_item(NEW_ITEM);
+    item["revision"] = serde_json::json!(5);
+    let batch: IngestBatch =
+        serde_json::from_value(serde_json::json!({"source": "pixiv", "items": [item]}))
+            .expect("batch");
+    db::apply_ingest_batch(&mut conn, "b-rev-5", &batch, 10).expect("apply");
+
+    let delete = IngestDelete {
+        source: "pixiv".to_string(),
+        rules_version: None,
+        items: vec![IngestDeleteItem {
+            id: NEW_ITEM.to_string(),
+            revision: 5,
+        }],
+    };
+    db::apply_ingest_delete(&mut conn, "b-rev-5-del", &delete, 11).expect("delete");
+    let deleted = |conn: &rusqlite::Connection| -> i64 {
+        conn.query_row(
+            "SELECT deleted FROM items WHERE id = ?1",
+            [NEW_ITEM],
+            |row| row.get(0),
+        )
+        .expect("deleted flag")
+    };
+    assert_eq!(deleted(&conn), 1);
+
+    // 同 revision 的重放不能复活已删除条目。
+    let mut replay = allow_item(NEW_ITEM);
+    replay["revision"] = serde_json::json!(5);
+    let batch: IngestBatch =
+        serde_json::from_value(serde_json::json!({"source": "pixiv", "items": [replay]}))
+            .expect("batch");
+    let apply = db::apply_ingest_batch(&mut conn, "b-rev-5-replay", &batch, 12).expect("replay");
+    assert_eq!(apply.updated, 1);
+    assert_eq!(deleted(&conn), 1, "同 revision 重放必须保留删除标记");
+
+    // 来源显式提升 revision 时才允许恢复。
+    let mut revive = allow_item(NEW_ITEM);
+    revive["revision"] = serde_json::json!(6);
+    let batch: IngestBatch =
+        serde_json::from_value(serde_json::json!({"source": "pixiv", "items": [revive]}))
+            .expect("batch");
+    db::apply_ingest_batch(&mut conn, "b-rev-6", &batch, 13).expect("revive");
+    assert_eq!(deleted(&conn), 0, "更高 revision 应覆盖删除标记");
+}
+
 #[tokio::test]
 async fn ingest_thumb_upload_writes_media_and_rejects_bad_signature() {
     let fixture = write_fixture();
@@ -2145,6 +2198,26 @@ async fn desktop_local_publish_creates_visible_item_with_thumbs_and_original() {
         assert!(bytes.starts_with(&[0xFF, 0xD8, 0xFF]), "{tier} is jpeg");
     }
     assert!(!media.join("t2048").join(format!("{NEW_ITEM}.jpg")).exists());
+
+    // 坏图不应先删掉已经发布的旧原图。
+    let original = media.join("originals").join(format!("{NEW_ITEM}.jpg"));
+    let previous = std::fs::read(&original).expect("published original");
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/api/desktop/upload")
+        .header("authorization", &auth)
+        .header("x-kanalib-item-id", NEW_ITEM)
+        .body(Body::from(b"not-an-image".to_vec()))
+        .expect("request");
+    let (status, _, response) = execute(&fixture.private, request).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{response:?}");
+    let value: Value = serde_json::from_slice(&response).expect("json");
+    assert_eq!(value["error"]["code"], "invalid_image");
+    assert_eq!(
+        std::fs::read(&original).expect("original after failed upload"),
+        previous,
+        "坏图不能覆盖旧原图"
+    );
 
     let (status, _, body) = send(
         &fixture.public,

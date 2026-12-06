@@ -11,6 +11,7 @@ use http_body_util::BodyExt;
 use kanalib_wall_model::{IngestTag, WallItemDto, valid_item_id};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
 use crate::{
@@ -30,6 +31,8 @@ const MAX_EXT_LEN: usize = 8;
 const MAX_LOCAL_ITEMS: usize = 200;
 const MAX_UPLOAD_FILES: usize = 5_000;
 const MAX_UPLOAD_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+/// 中断上传留下的 `.part` 超过该时长即视为垃圾，在下次配额检查时清理。
+const STALE_PART_AGE: Duration = Duration::from_secs(60 * 60);
 static UPLOAD_PART_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy)]
@@ -487,6 +490,25 @@ pub async fn upload(
         return internal();
     }
     drop(file);
+
+    // 本地条目先对 `.part` 解码并生成缩略图；坏图不会先删掉旧原图。
+    let mut thumb_outcome = None;
+    if local {
+        let media_root = state.media_root.as_ref().clone();
+        match crate::thumbs::generate(media_root, id.clone(), ext.clone(), part_path.clone()).await
+        {
+            Ok(outcome) => thumb_outcome = Some(outcome),
+            Err(error) => {
+                tracing::warn!(%error, %id, "local thumbnail generation failed");
+                cleanup_part(&part_path).await;
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_image",
+                    "image cannot be decoded",
+                );
+            }
+        }
+    }
     if tokio::fs::try_exists(&final_path).await.unwrap_or(false) {
         let _ = tokio::fs::remove_file(&final_path).await;
     }
@@ -497,21 +519,11 @@ pub async fn upload(
     }
 
     if local {
-        let media_root = state.media_root.as_ref().clone();
-        let outcome =
-            match crate::thumbs::generate(media_root, id.clone(), ext.clone(), final_path.clone())
-                .await
-            {
-                Ok(outcome) => outcome,
-                Err(error) => {
-                    tracing::warn!(%error, %id, "local thumbnail generation failed");
-                    return api_error(
-                        StatusCode::BAD_REQUEST,
-                        "invalid_image",
-                        "image cannot be decoded",
-                    );
-                }
-            };
+        let Some(outcome) = thumb_outcome else {
+            tracing::error!(%id, "local upload missing thumbnail outcome");
+            let _ = tokio::fs::remove_file(&final_path).await;
+            return internal();
+        };
         let long_edge = outcome.width.max(outcome.height);
         let sharp = if long_edge >= 2048 {
             2048
@@ -540,14 +552,17 @@ pub async fn upload(
             Ok(Ok(true)) => {}
             Ok(Ok(false)) => {
                 tracing::warn!(%id, "local item disappeared before finalize");
+                let _ = tokio::fs::remove_file(&final_path).await;
                 return not_found();
             }
             Ok(Err(error)) => {
                 tracing::error!(%error, "finalize local item failed");
+                let _ = tokio::fs::remove_file(&final_path).await;
                 return internal();
             }
             Err(error) => {
                 tracing::error!(%error, "finalize local item task failed");
+                let _ = tokio::fs::remove_file(&final_path).await;
                 return internal();
             }
         }
@@ -786,6 +801,17 @@ async fn enforce_upload_quota(root: &std::path::Path) {
         let name = entry.file_name();
         if name.to_string_lossy().ends_with(".part") {
             // 正在写入的分片不参与配额淘汰；成功上传后会 rename 成正式文件。
+            // 超过一小时的残留分片来自中断上传，顺手删除。
+            let stale = entry
+                .metadata()
+                .await
+                .ok()
+                .and_then(|metadata| metadata.modified().ok())
+                .and_then(|modified| modified.elapsed().ok())
+                .is_some_and(|age| age > STALE_PART_AGE);
+            if stale {
+                let _ = tokio::fs::remove_file(entry.path()).await;
+            }
             continue;
         }
         let Ok(metadata) = entry.metadata().await else {
