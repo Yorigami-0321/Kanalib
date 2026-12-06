@@ -26,6 +26,14 @@ const PRIVATE_ONLY: &[(Method, &str)] = &[
         Method::GET,
         "/original/0000000000000000000000000000000000000001",
     ),
+    (
+        Method::GET,
+        "/api/items/0000000000000000000000000000000000000001/original",
+    ),
+    (
+        Method::GET,
+        "/api/desktop/uploads/0000000000000000000000000000000000000001.jpg",
+    ),
 ];
 
 /// 公网必须可用的路径。

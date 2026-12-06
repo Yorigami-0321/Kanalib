@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, path::Path, time::Duration};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use kanalib_wall_model::{
     AuthorDto, CollectionDto, IngestBatch, IngestBatchItem, IngestDelete, IngestTag, WallItemDto,
     WorkDto, WorkPageDto, normalize_rating, valid_item_id,
@@ -163,16 +163,16 @@ CREATE INDEX IF NOT EXISTS idx_desktop_devices_token ON desktop_devices(token_ha
 /// 重建 FTS5 搜索索引。入库批次或样本写入后调用；读连接不写库。
 pub fn rebuild_search_index(conn: &Connection) -> Result<()> {
     conn.execute("DELETE FROM item_search", [])?;
-    conn.execute(
+    let sql = format!(
         "INSERT INTO item_search (rowid, item_id, name, tags, group_name, rating)
          SELECT i.rowid, i.id, replace(i.name, '_', ' '),
                 COALESCE((SELECT group_concat(replace(t.name, '_', ' '), ' ')
                             FROM item_tags it JOIN tags t ON t.id = it.tag_id
                            WHERE it.item_id = i.id), ''),
                 replace(i.group_name, '_', ' '), i.rating
-           FROM items i WHERE i.deleted = 0 AND i.decision = 'allow'",
-        [],
-    )?;
+           FROM items i WHERE {PUBLIC_ITEM_SQL}"
+    );
+    conn.execute(&sql, [])?;
     Ok(())
 }
 
@@ -181,7 +181,7 @@ pub fn repair_search_index_if_needed(path: &Path) -> Result<bool> {
     let mut conn = open(path)?;
     let tx = conn.transaction()?;
     let items: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM items WHERE deleted = 0 AND decision = 'allow'",
+        &format!("SELECT COUNT(*) FROM items i WHERE {PUBLIC_ITEM_SQL}"),
         [],
         |row| row.get(0),
     )?;
@@ -203,15 +203,16 @@ pub fn refresh_search_index(conn: &Connection, item_ids: &[String]) -> Result<()
         "DELETE FROM item_search
           WHERE rowid = (SELECT rowid FROM items WHERE id = ?1)",
     )?;
-    let mut insert = conn.prepare_cached(
+    let insert_sql = format!(
         "INSERT INTO item_search (rowid, item_id, name, tags, group_name, rating)
          SELECT i.rowid, i.id, replace(i.name, '_', ' '),
                 COALESCE((SELECT group_concat(replace(t.name, '_', ' '), ' ')
                             FROM item_tags it JOIN tags t ON t.id = it.tag_id
                            WHERE it.item_id = i.id), ''),
                 replace(i.group_name, '_', ' '), i.rating
-           FROM items i WHERE i.id = ?1 AND i.deleted = 0 AND i.decision = 'allow'",
-    )?;
+           FROM items i WHERE i.id = ?1 AND {PUBLIC_ITEM_SQL}"
+    );
+    let mut insert = conn.prepare_cached(&insert_sql)?;
     for item_id in item_ids {
         delete.execute([item_id])?;
         insert.execute([item_id])?;
@@ -420,6 +421,14 @@ const ITEM_FROM: &str = "FROM items i \
      LEFT JOIN work_items wi ON wi.item_id = i.id \
      LEFT JOIN authors a ON a.id = w.author_id";
 
+/// 公开条目统一谓词：未删除、审核通过，且作品未整体下架。
+///
+/// 只要求 `items` 别名为 `i`；用相关子查询读取 `works`，因此不依赖外层是否
+/// JOIN 了 `works`，可以直接拼进 `WHERE` 或 `WhereParts`。
+const PUBLIC_ITEM_SQL: &str = "i.deleted = 0 AND i.decision = 'allow' \
+     AND (i.work_id IS NULL \
+          OR COALESCE((SELECT status FROM works pw WHERE pw.id = i.work_id), 'active') = 'active')";
+
 const WORK_COLUMNS: &str =
     "w.id, w.source, w.external_id, w.title, w.author_id, w.page_count, w.posted_at, w.status";
 
@@ -445,7 +454,7 @@ pub fn count_collections(conn: &Connection) -> Result<u32> {
 pub fn get_item(conn: &Connection, id: &str) -> Result<Option<WallItemDto>> {
     let sql = format!(
         "SELECT {ITEM_COLUMNS} {ITEM_FROM}
-          WHERE i.id = ?1 AND i.deleted = 0 AND i.decision = 'allow'"
+          WHERE i.id = ?1 AND {PUBLIC_ITEM_SQL}"
     );
     let mut stmt = conn.prepare(&sql)?;
     let item = stmt.query_row([id], map_item_row).optional()?;
@@ -460,7 +469,7 @@ pub fn get_item(conn: &Connection, id: &str) -> Result<Option<WallItemDto>> {
 /// 媒体 ETag 用；只取未删除条目的 `updated_at`。
 pub fn item_updated_at(conn: &Connection, id: &str) -> Result<Option<i64>> {
     conn.query_row(
-        "SELECT updated_at FROM items WHERE id = ?1 AND deleted = 0 AND decision = 'allow'",
+        &format!("SELECT updated_at FROM items i WHERE i.id = ?1 AND {PUBLIC_ITEM_SQL}"),
         [id],
         |row| row.get(0),
     )
@@ -526,15 +535,15 @@ pub fn get_work(conn: &Connection, id: &str) -> Result<Option<WorkDto>> {
 }
 
 pub fn list_authors(conn: &Connection, limit: u32, offset: u32) -> Result<Vec<AuthorDto>> {
-    let mut stmt = conn.prepare(
+    let sql = format!(
         "SELECT a.id, a.name, a.avatar_url,
                 (SELECT COUNT(*) FROM works w
                   WHERE w.author_id = a.id AND w.status = 'active'),
                 (SELECT COUNT(*) FROM items i JOIN works w ON w.id = i.work_id
-                  WHERE w.author_id = a.id AND i.deleted = 0
-                    AND i.decision = 'allow' AND w.status = 'active')
-         FROM authors a ORDER BY a.name ASC, a.id ASC LIMIT ?1 OFFSET ?2",
-    )?;
+                  WHERE w.author_id = a.id AND {PUBLIC_ITEM_SQL})
+         FROM authors a ORDER BY a.name ASC, a.id ASC LIMIT ?1 OFFSET ?2"
+    );
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params![i64::from(limit), i64::from(offset)], map_author_row)?;
     let mut authors = rows.collect::<rusqlite::Result<Vec<_>>>()?;
     for author in &mut authors {
@@ -544,19 +553,15 @@ pub fn list_authors(conn: &Connection, limit: u32, offset: u32) -> Result<Vec<Au
 }
 
 pub fn get_author(conn: &Connection, id: &str) -> Result<Option<AuthorDto>> {
-    let author = conn
-        .query_row(
-            "SELECT a.id, a.name, a.avatar_url,
-                    (SELECT COUNT(*) FROM works w
-                      WHERE w.author_id = a.id AND w.status = 'active'),
-                    (SELECT COUNT(*) FROM items i JOIN works w ON w.id = i.work_id
-                      WHERE w.author_id = a.id AND i.deleted = 0
-                        AND i.decision = 'allow' AND w.status = 'active')
-             FROM authors a WHERE a.id = ?1",
-            [id],
-            map_author_row,
-        )
-        .optional()?;
+    let sql = format!(
+        "SELECT a.id, a.name, a.avatar_url,
+                (SELECT COUNT(*) FROM works w
+                  WHERE w.author_id = a.id AND w.status = 'active'),
+                (SELECT COUNT(*) FROM items i JOIN works w ON w.id = i.work_id
+                  WHERE w.author_id = a.id AND {PUBLIC_ITEM_SQL})
+         FROM authors a WHERE a.id = ?1"
+    );
+    let author = conn.query_row(&sql, [id], map_author_row).optional()?;
     let Some(mut author) = author else {
         return Ok(None);
     };
@@ -565,18 +570,17 @@ pub fn get_author(conn: &Connection, id: &str) -> Result<Option<AuthorDto>> {
 }
 
 pub fn list_collections(conn: &Connection, limit: u32, offset: u32) -> Result<Vec<CollectionDto>> {
-    let mut stmt = conn.prepare(
+    let sql = format!(
         "SELECT c.id, c.name, c.kind,
                 (SELECT COUNT(*) FROM collection_items ci JOIN items i ON i.id = ci.item_id
-                  WHERE ci.collection_id = c.id AND i.deleted = 0
-                    AND i.decision = 'allow'),
+                  WHERE ci.collection_id = c.id AND {PUBLIC_ITEM_SQL}),
                 (SELECT COUNT(DISTINCT i.work_id)
                    FROM collection_items ci JOIN items i ON i.id = ci.item_id
-                  WHERE ci.collection_id = c.id AND i.deleted = 0
-                    AND i.decision = 'allow'
+                  WHERE ci.collection_id = c.id AND {PUBLIC_ITEM_SQL}
                     AND i.work_id IS NOT NULL)
-         FROM collections c ORDER BY c.id ASC LIMIT ?1 OFFSET ?2",
-    )?;
+         FROM collections c ORDER BY c.id ASC LIMIT ?1 OFFSET ?2"
+    );
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(
         params![i64::from(limit), i64::from(offset)],
         map_collection_row,
@@ -598,24 +602,22 @@ pub fn collection_exists(conn: &Connection, id: i64) -> Result<bool> {
 }
 
 pub fn count_collection_items(conn: &Connection, id: i64) -> Result<u32> {
-    let count: i64 = conn.query_row(
+    let sql = format!(
         "SELECT COUNT(*) FROM collection_items ci JOIN items i ON i.id = ci.item_id
-         WHERE ci.collection_id = ?1 AND i.deleted = 0 AND i.decision = 'allow'",
-        [id],
-        |row| row.get(0),
-    )?;
+         WHERE ci.collection_id = ?1 AND {PUBLIC_ITEM_SQL}"
+    );
+    let count: i64 = conn.query_row(&sql, [id], |row| row.get(0))?;
     Ok(as_u32(count))
 }
 
 pub fn count_collection_works(conn: &Connection, id: i64) -> Result<u32> {
-    let count: i64 = conn.query_row(
+    let sql = format!(
         "SELECT COUNT(DISTINCT i.work_id) FROM collection_items ci
           JOIN items i ON i.id = ci.item_id
-         WHERE ci.collection_id = ?1 AND i.deleted = 0 AND i.decision = 'allow'
-           AND i.work_id IS NOT NULL",
-        [id],
-        |row| row.get(0),
-    )?;
+         WHERE ci.collection_id = ?1 AND {PUBLIC_ITEM_SQL}
+           AND i.work_id IS NOT NULL"
+    );
+    let count: i64 = conn.query_row(&sql, [id], |row| row.get(0))?;
     Ok(as_u32(count))
 }
 
@@ -631,7 +633,7 @@ pub fn list_collection_items(
           LEFT JOIN works w ON w.id = i.work_id
           LEFT JOIN work_items wi ON wi.item_id = i.id
           LEFT JOIN authors a ON a.id = w.author_id
-         WHERE ci.collection_id = ?1 AND i.deleted = 0 AND i.decision = 'allow'
+         WHERE ci.collection_id = ?1 AND {PUBLIC_ITEM_SQL}
          ORDER BY i.updated_at DESC, i.id DESC LIMIT ?2 OFFSET ?3"
     );
     let mut stmt = conn.prepare(&sql)?;
@@ -654,8 +656,7 @@ pub fn list_collection_works(
         "SELECT DISTINCT {WORK_COLUMNS} FROM collection_items ci
           JOIN items i ON i.id = ci.item_id
           JOIN works w ON w.id = i.work_id
-         WHERE ci.collection_id = ?1 AND i.deleted = 0 AND i.decision = 'allow'
-           AND w.status = 'active'
+         WHERE ci.collection_id = ?1 AND {PUBLIC_ITEM_SQL}
          ORDER BY w.posted_at DESC, w.id DESC LIMIT ?2 OFFSET ?3"
     );
     collect_works(conn, &sql, params![id, i64::from(limit), i64::from(offset)])
@@ -995,10 +996,7 @@ impl WhereParts {
     fn new() -> Self {
         Self {
             candidates: Vec::new(),
-            clauses: vec![
-                "i.deleted = 0".to_string(),
-                "i.decision = 'allow'".to_string(),
-            ],
+            clauses: vec![PUBLIC_ITEM_SQL.to_string()],
             params: Vec::new(),
             next_param: 0,
         }
@@ -1359,7 +1357,24 @@ fn record_batch(
          VALUES (?1, ?2, ?3, ?4, ?5)",
         params![batch_id, source, item_count, rules_version, now],
     )?;
+    if changed == 1 {
+        // 去重只对近期批次有意义；30 天前的记录不必无限增长。
+        tx.execute(
+            "DELETE FROM ingest_batches WHERE received_at < ?1",
+            [now.saturating_sub(30 * 24 * 3600)],
+        )?;
+    }
     Ok(changed == 1)
+}
+
+const MAX_INGEST_ID_CHARS: usize = 128;
+
+fn check_ingest_id(value: &str, field: &str) -> Result<()> {
+    let value = value.trim();
+    if value.is_empty() || value.chars().count() > MAX_INGEST_ID_CHARS {
+        bail!("invalid {field}");
+    }
+    Ok(())
 }
 
 fn upsert_ingest_item(
@@ -1372,6 +1387,22 @@ fn upsert_ingest_item(
     if !valid_item_id(&item.id) {
         anyhow::bail!("invalid item id {}", item.id);
     }
+    if let Some(work_id) = item.work_id.as_deref() {
+        check_ingest_id(work_id, "work id")?;
+    }
+    if let Some(author_id) = item.author_id.as_deref() {
+        check_ingest_id(author_id, "author id")?;
+    }
+    if let Some(source_id) = entry.source_id.as_deref() {
+        check_ingest_id(source_id, "source id")?;
+    }
+    // pHash 只用于去重展示，格式不对时丢弃而不是拒绝整批。
+    let phash = item
+        .phash
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| value.len() == 16 && value.chars().all(|ch| ch.is_ascii_hexdigit()))
+        .map(str::to_ascii_lowercase);
     let previous: Option<i64> = tx
         .query_row(
             "SELECT revision FROM items WHERE id = ?1",
@@ -1444,7 +1475,8 @@ fn upsert_ingest_item(
             decision = excluded.decision,
             rules_version = excluded.rules_version,
             revision = excluded.revision,
-            deleted = 0,
+            -- 同 revision 的重放不能把已删除条目复活；只有更新版本才覆盖删除标记。
+            deleted = CASE WHEN excluded.revision > items.revision THEN 0 ELSE items.deleted END,
             updated_at = excluded.updated_at",
         params![
             &item.id,
@@ -1461,9 +1493,7 @@ fn upsert_ingest_item(
             i64::try_from(item.mtime).unwrap_or(i64::MAX),
             normalize_extension(item.orig.as_deref()),
             item.sharp.map(i64::from),
-            item.phash
-                .as_deref()
-                .map(|value| value.trim().to_ascii_lowercase()),
+            phash.as_deref(),
             item.group.as_deref().unwrap_or("").trim(),
             batch.rules_version.as_deref(),
             entry.revision.max(1),
@@ -1939,8 +1969,9 @@ pub fn authenticate_device(
         return Ok(None);
     };
     conn.execute(
-        "UPDATE desktop_devices SET last_seen_at = ?2 WHERE id = ?1",
-        params![&id, now],
+        "UPDATE desktop_devices SET last_seen_at = ?2
+          WHERE id = ?1 AND (last_seen_at IS NULL OR last_seen_at < ?3)",
+        params![&id, now, now.saturating_sub(60)],
     )?;
     Ok(Some(DeviceAuth {
         id,
@@ -1969,18 +2000,8 @@ pub fn item_is_live(conn: &Connection, id: &str) -> Result<bool> {
 
 /// 公开网页可见：未删除、已审核 allow，且作品未整体下架。
 pub fn item_is_public(conn: &Connection, id: &str) -> Result<bool> {
-    let exists: i64 = conn.query_row(
-        "SELECT EXISTS(
-             SELECT 1 FROM items i
-             LEFT JOIN works w ON w.id = i.work_id
-             WHERE i.id = ?1
-               AND i.deleted = 0
-               AND i.decision = 'allow'
-               AND (i.work_id IS NULL OR w.status IS NULL OR w.status = 'active')
-         )",
-        [id],
-        |row| row.get(0),
-    )?;
+    let sql = format!("SELECT EXISTS(SELECT 1 FROM items i WHERE i.id = ?1 AND {PUBLIC_ITEM_SQL})");
+    let exists: i64 = conn.query_row(&sql, [id], |row| row.get(0))?;
     Ok(exists != 0)
 }
 
@@ -2177,12 +2198,13 @@ fn work_tags(conn: &Connection, id: &str) -> Result<Vec<(String, String, f32)>> 
 }
 
 fn work_pages(conn: &Connection, id: &str) -> Result<Vec<WorkPageDto>> {
-    let mut stmt = conn.prepare(
+    let sql = format!(
         "SELECT wi.item_id, wi.page, i.width, i.height, i.sharp, i.orig_ext
            FROM work_items wi JOIN items i ON i.id = wi.item_id
-          WHERE wi.work_id = ?1 AND i.deleted = 0 AND i.decision = 'allow'
-          ORDER BY wi.page ASC",
-    )?;
+          WHERE wi.work_id = ?1 AND {PUBLIC_ITEM_SQL}
+          ORDER BY wi.page ASC"
+    );
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map([id], |row| {
         Ok(WorkPageDto {
             id: row.get(0)?,
@@ -2208,12 +2230,12 @@ fn map_author_row(row: &Row<'_>) -> rusqlite::Result<AuthorDto> {
 }
 
 fn author_covers(conn: &Connection, id: &str, limit: u32) -> Result<Vec<String>> {
-    let mut stmt = conn.prepare(
+    let sql = format!(
         "SELECT i.id FROM items i JOIN works w ON w.id = i.work_id
-          WHERE w.author_id = ?1 AND i.deleted = 0 AND i.decision = 'allow'
-            AND w.status = 'active'
-          ORDER BY i.updated_at DESC, i.id DESC LIMIT ?2",
-    )?;
+          WHERE w.author_id = ?1 AND {PUBLIC_ITEM_SQL}
+          ORDER BY i.updated_at DESC, i.id DESC LIMIT ?2"
+    );
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params![id, i64::from(limit)], |row| row.get(0))?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
@@ -2230,11 +2252,12 @@ fn map_collection_row(row: &Row<'_>) -> rusqlite::Result<CollectionDto> {
 }
 
 fn collection_covers(conn: &Connection, id: i64, limit: u32) -> Result<Vec<String>> {
-    let mut stmt = conn.prepare(
+    let sql = format!(
         "SELECT i.id FROM collection_items ci JOIN items i ON i.id = ci.item_id
-          WHERE ci.collection_id = ?1 AND i.deleted = 0
-          ORDER BY i.updated_at DESC, i.id DESC LIMIT ?2",
-    )?;
+          WHERE ci.collection_id = ?1 AND {PUBLIC_ITEM_SQL}
+          ORDER BY i.updated_at DESC, i.id DESC LIMIT ?2"
+    );
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params![id, i64::from(limit)], |row| row.get(0))?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }

@@ -212,9 +212,14 @@ fn parse_term(token: &str) -> Option<SearchTerm> {
 }
 
 /// 解析 `q`：空格 AND、`-词` 排除、`tag:`/`name:`/`group:`/`rating:` 限定。
+pub const MAX_SEARCH_CHARS: usize = 256;
+pub const MAX_SEARCH_TERMS: usize = 16;
+
 pub fn parse_search(query: &str) -> Vec<SearchTerm> {
+    let query: String = query.chars().take(MAX_SEARCH_CHARS).collect();
     split_terms(query.trim())
         .into_iter()
+        .take(MAX_SEARCH_TERMS)
         .filter_map(|token| parse_term(&token))
         .collect()
 }

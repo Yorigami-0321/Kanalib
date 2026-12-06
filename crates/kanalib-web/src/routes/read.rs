@@ -12,7 +12,9 @@ use serde_json::json;
 
 use crate::{
     AppState, db,
-    query::{Cursor, ItemFilter, ItemSort, SortKind, decode_cursor, encode_cursor},
+    query::{
+        Cursor, ItemFilter, ItemSort, MAX_SEARCH_CHARS, SortKind, decode_cursor, encode_cursor,
+    },
     response::{api_error, db_unavailable, internal, json_response, not_found},
 };
 
@@ -54,7 +56,7 @@ pub struct ItemQuery {
 impl ItemQuery {
     fn filter(&self) -> ItemFilter {
         ItemFilter {
-            q: clean(&self.q),
+            q: clean(&self.q).map(|text| text.chars().take(MAX_SEARCH_CHARS).collect()),
             tag: clean(&self.tag),
             group: clean(&self.group),
             rating: clean(&self.rating).map(|rating| rating.to_ascii_uppercase()),
