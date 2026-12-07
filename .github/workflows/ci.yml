@@ -4,29 +4,62 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
 
 jobs:
-  architecture:
-    name: 架构守卫
+  guards:
+    name: 仓库守卫 / 静态检查
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
           token: ${{ secrets.SUBMODULE_TOKEN || github.token }}
-      - name: 依赖方向 / 文件预算 / pnpm / submodule
-        run: python3 scripts/architecture_guard.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 架构守卫（依赖方向 / 文件预算 / pnpm / submodule）
+        run: python scripts/architecture_guard.py
+
+      - name: 主题对比度（WCAG 2.2 AA）
+        run: python scripts/check_theme_contrast.py
+
+      - name: Python 语法编译（scripts / model_probe / tagger）
+        run: python -m compileall -q scripts tools/model_probe sidecar/tagger
+
+      - name: Shell 语法
+        run: bash -n scripts/*.sh
+
+      - name: Node 脚本语法
+        run: |
+          for file in scripts/*.mjs; do
+            node --check "$file"
+          done
 
   rust-server:
-    name: Rust · core/web/publish/ingest/sync
-    runs-on: ubuntu-latest
+    name: Rust · server (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,6 +71,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: rustfmt
+        if: runner.os == 'Linux'
         run: >
           cargo fmt --check
           -p kanalib-core -p kanalib-wall-model -p kanalib-publish
@@ -45,23 +79,29 @@ jobs:
 
       # 已清零的 crate 用 -D warnings 硬门禁；其余先记录告警，随 AR-08 模块拆分逐步收紧。
       - name: clippy -D warnings
+        if: runner.os == 'Linux'
         run: cargo clippy -p kanalib-web -p kanalib-wall-model --all-targets -- -D warnings
 
       - name: clippy（告警可见，暂不阻断）
+        if: runner.os == 'Linux'
         run: >
           cargo clippy
           -p kanalib-core -p kanalib-publish -p kanalib-ingest -p kanalib-sync
           --all-targets --message-format=short
 
       - name: test
+        env:
+          # Runner 不自带可信的 ffmpeg 构建；外部 ffmpeg 集成测试留给本地/专用 runner。
+          KANALIB_FFMPEG: "off"
         run: >
           cargo test
           -p kanalib-core -p kanalib-wall-model -p kanalib-publish
           -p kanalib-web -p kanalib-ingest -p kanalib-sync
 
   rust-desktop:
-    name: Rust · 桌面 UI
+    name: Rust · 桌面 UI（Windows）
     runs-on: windows-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -71,16 +111,23 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+
       - name: rustfmt
         run: cargo fmt --check -p kanalib-ui -p kanalib
+
       - name: clippy（告警可见，暂不阻断）
         run: cargo clippy -p kanalib -p kanalib-ui --all-targets --message-format=short
+
       - name: test
         run: cargo test -p kanalib-ui -p kanalib
+
+      - name: build
+        run: cargo build -p kanalib-ui -p kanalib
 
   web:
     name: 前端 · pnpm
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: web
@@ -91,19 +138,21 @@ jobs:
           token: ${{ secrets.SUBMODULE_TOKEN || github.token }}
       - uses: pnpm/action-setup@v4
         with:
-          version: 11
+          version: 11.22.0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
 
   audit:
     name: 依赖审计（可见，暂不阻断）
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -118,7 +167,7 @@ jobs:
         run: cargo audit
       - uses: pnpm/action-setup@v4
         with:
-          version: 11
+          version: 11.22.0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
