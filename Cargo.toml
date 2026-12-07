@@ -149,9 +149,12 @@ windows-sys = { version = "0.61", features = [
 
 [profile.dev]
 opt-level = 1
+codegen-units = 16
+debug = 1
 
 [profile.dev.package."*"]
 opt-level = 2
+debug = false
 
 # 取证档：release 优化 + 行级符号，供分配器 backtrace 解析函数名。
 [profile.probe]

@@ -15,6 +15,7 @@ target/
 # 会话与构建临时产物
 *.log
 *.err
+/.backup-*/
 /sidecar_test.out
 /.qoder-credits/
 /.qoder/
