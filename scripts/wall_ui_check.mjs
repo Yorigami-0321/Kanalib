@@ -247,6 +247,172 @@ try {
   check('1440 标签名不含下划线', desktopTags.withUnderscore.length === 0, JSON.stringify(desktopTags.withUnderscore));
   report.desktopTags = desktopTags;
 
+  // B7：搜索框聚焦后整条搜索栏要有 ≥2px 的可见描边（输入框自身不画 outline）。
+  await go('#/', 900);
+  await settle();
+  await sleep(300);
+  await evaluate(`document.querySelector('#seam-panel-trigger-search')?.click()`);
+  await sleep(500);
+  const searchFocus = await evaluate(`(() => {
+    const field = document.querySelector('.panel .field');
+    const input = field?.querySelector('input');
+    if (!field || !input) return { ok: false };
+    input.focus();
+    const style = getComputedStyle(field);
+    return {
+      ok: true,
+      focused: document.activeElement === input,
+      outlineWidth: parseFloat(style.outlineWidth) || 0,
+      outlineStyle: style.outlineStyle,
+      inputOutline: getComputedStyle(input).outlineStyle,
+    };
+  })()`);
+  await sleep(200);
+  await shot('search-focus-1440');
+  check(
+    '1440 搜索框聚焦有 ≥2px 可见描边',
+    searchFocus.ok && searchFocus.focused && searchFocus.outlineWidth >= 2 && searchFocus.outlineStyle !== 'none',
+    JSON.stringify(searchFocus),
+  );
+  report.searchFocus = searchFocus;
+
+  // B5：键盘 Space = 聚焦（指针单击的等价物），Enter = 打开详情。
+  // 默认只出图（硬规则 4）后，键盘路径是唯一能"看见标题/角标"的路，必须实测。
+  await go('#/', 900);
+  await settle();
+  await sleep(400);
+  const focusTarget = await evaluate(`(() => {
+    const tile = document.querySelector('.tile[tabindex="0"]') ?? document.querySelector('.tile');
+    if (!tile) return null;
+    tile.focus({ preventScroll: true });
+    return {
+      id: tile.dataset.id ?? null,
+      role: tile.getAttribute('role'),
+      keyshortcuts: tile.getAttribute('aria-keyshortcuts'),
+    };
+  })()`);
+  await sleep(300);
+  await pressKey(' ', 'Space', 32);
+  await sleep(1000);
+  const spaceState = await evaluate(`(() => {
+    const tile = document.querySelector('.tile--spotlight');
+    if (!tile) return { spotlight: false };
+    const chip = tile.querySelector('.tile__chip');
+    return {
+      spotlight: true,
+      id: tile.dataset.id ?? null,
+      role: tile.getAttribute('role'),
+      chipOpacity: chip ? Number(getComputedStyle(chip).opacity) : null,
+      openButton: !!tile.querySelector('.tile__open'),
+    };
+  })()`);
+  await shot('space-spotlight-1440');
+  check(
+    'Space 聚焦卡片（.tile--spotlight + 角标可见）',
+    !!focusTarget && spaceState.spotlight === true && spaceState.id === focusTarget.id && spaceState.chipOpacity === 1,
+    JSON.stringify({ focusTarget, spaceState }),
+  );
+  check(
+    '聚焦态卡片 role 退成 group（内含真正的 button）',
+    spaceState.spotlight === true && spaceState.role === 'group' && spaceState.openButton === true,
+    JSON.stringify(spaceState),
+  );
+  check(
+    '卡片声明 aria-keyshortcuts="Enter Space"',
+    !!focusTarget && focusTarget.keyshortcuts === 'Enter Space',
+    JSON.stringify(focusTarget),
+  );
+  report.keyboardSpotlight = { focusTarget, spaceState };
+
+  // 聚焦态里再按 Enter = 打开详情（Enter 不能被"退出聚焦"或卡内按钮抢走）。
+  await evaluate(`document.querySelector('.tile--spotlight')?.focus({ preventScroll: true })`);
+  await sleep(250);
+  await pressKey('Enter', 'Enter', 13);
+  await sleep(1800);
+  const enterState = await evaluate(`(() => ({ hash: location.hash }))()`);
+  check('聚焦态 Enter 进入详情', enterState.hash.startsWith('#/d/'), JSON.stringify(enterState));
+  report.keyboardEnter = enterState;
+
+  // U6：R = 随机跳一处（相机必须真的动了，且落点不留空白带）；Home = 回起点格。
+  // 详情盖着墙时这两个键必须让给详情（U2 墙不卸载，inert 挡不住 window 级 keydown）。
+  await go('#/', 900);
+  await settle();
+  await sleep(400);
+  const CAMERA = `(() => {
+    const world = document.querySelector('.world');
+    const m = world ? new DOMMatrixReadOnly(getComputedStyle(world).transform) : null;
+    return {
+      tx: m ? Math.round(m.e * 100) / 100 : null,
+      ty: m ? Math.round(m.f * 100) / 100 : null,
+      zoom: m ? Math.round(m.a * 1000) / 1000 : null,
+      tiles: document.querySelectorAll('.tile').length,
+    };
+  })()`;
+  // 上一步是「聚焦态 Enter 进详情」：返回时墙的相机在 pullBack glide 里，
+  // 基线必须等它落定，否则会把 glide 途中的位置当成"起点"。
+  const camStable = async () => {
+    let last = await evaluate(CAMERA);
+    for (let i = 0; i < 40; i += 1) {
+      await sleep(200);
+      const now = await evaluate(CAMERA);
+      if (Math.abs(now.tx - last.tx) < 0.5 && Math.abs(now.ty - last.ty) < 0.5 && now.zoom === last.zoom) return now;
+      last = now;
+    }
+    return last;
+  };
+  const camHome0 = await camStable();
+  // Home 的语义是"回起点格"，不是"回到跳转前的位置"：先按一次 Home 立基线
+  // （Home 幂等），再 R 跳走、再 Home 回来，两次必须落在同一处。
+  await pressKey('Home', 'Home', 36);
+  await sleep(1400);
+  const camOrigin = await camStable();
+  const randomEntry = await evaluate(`(() => {
+    const button = document.querySelector('.seam__ops button[aria-keyshortcuts="R"]');
+    const home = document.querySelector('.seam__ops button[aria-keyshortcuts="Home"]');
+    return {
+      random: button ? { label: button.getAttribute('aria-label'), title: button.getAttribute('title') } : null,
+      home: home ? { label: home.getAttribute('aria-label') } : null,
+    };
+  })()`);
+  check(
+    '1440 视图操作组有「随机跳一处」（aria-keyshortcuts=R）',
+    !!randomEntry.random && randomEntry.random.label === '随机跳一处' && !!randomEntry.home,
+    JSON.stringify(randomEntry),
+  );
+  await pressKey('r', 'KeyR', 82);
+  await sleep(1600);
+  const camRandom = await camStable();
+  const randomMoved =
+    Math.abs(camRandom.tx - camOrigin.tx) > 200 || Math.abs(camRandom.ty - camOrigin.ty) > 200;
+  check(
+    'R 随机跳一处：相机位移 > 200px 且无空白带',
+    randomMoved && camRandom.tiles > 0,
+    JSON.stringify({ before: camOrigin, after: camRandom }),
+  );
+  await pressKey('Home', 'Home', 36);
+  await sleep(1400);
+  const camHome1 = await camStable();
+  check(
+    'Home 回起点：跳走后按 Home 回到起点格',
+    Math.abs(camHome1.tx - camOrigin.tx) < 1 && Math.abs(camHome1.ty - camOrigin.ty) < 1 && camHome1.tiles > 0,
+    JSON.stringify({ origin: camOrigin, after: camHome1 }),
+  );
+  // 详情期间按 Home / R 不得动背景墙的相机。
+  await go('#/d/' + firstId, 2200);
+  const camDetail = await camStable();
+  await pressKey('Home', 'Home', 36);
+  await pressKey('r', 'KeyR', 82);
+  await sleep(1200);
+  const camDetailAfter = await camStable();
+  check(
+    '详情期间 Home / R 不动背景墙相机',
+    Math.abs(camDetailAfter.tx - camDetail.tx) < 1 &&
+      Math.abs(camDetailAfter.ty - camDetail.ty) < 1 &&
+      Math.abs(camDetailAfter.zoom - camDetail.zoom) < 0.001,
+    JSON.stringify({ before: camDetail, after: camDetailAfter }),
+  );
+  report.u6 = { randomEntry, camHome0, camOrigin, camRandom, camHome1, camDetail, camDetailAfter };
+
   /* ===== 390×844 ===== */
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await go('#/', 900);

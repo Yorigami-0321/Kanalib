@@ -1,6 +1,6 @@
 //! kanalib-publish CLI：把 Kanalib 本地图库导出成云端图片墙的静态数据目录。
 //!
-//! 只读语义：不写库（打开时 core 会补列/建索引，与桌面行为一致），不改原图与缩略图。
+//! 只读语义：用只读连接打开库（不跑迁移、不写 WAL），不改原图与缩略图。
 //! 全部日志走 stderr，stdout 只留统计摘要，导出目录里只有契约规定的产物。
 
 use std::path::PathBuf;
@@ -17,7 +17,7 @@ kanalib-publish —— 把 Kanalib 本地库导出成静态站点数据目录（
 
 必填:
   --out <DIR>           导出目录（全量发布时不存在会自动创建；--index-only 必须已存在）
-  --db <PATH>           SQLite 库文件（打开时会执行 core 迁移：补列/建索引）；
+  --db <PATH>           SQLite 库文件（只读打开；低版本库会拒绝发布，需先用桌面端迁移）；
                         仅 --index-only 模式可省略
 
 选项:

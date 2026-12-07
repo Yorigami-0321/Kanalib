@@ -6,6 +6,8 @@
 - **关联模型**：[system-model.dsl](system-model.dsl)、[module-map.dot](module-map.dot)、[system-context.dot](system-context.dot)、[system-model.evidence.md](system-model.evidence.md)
 - **性质**：优化建议，不是验收结论，也不是风险登记表
 
+> 2026-12-06 增量复审（AR-14..AR-20）见 [architecture-review-2026-12-06.md](architecture-review-2026-12-06.md)。
+
 ## 结论
 
 1. 主干架构是健康的：三个数据面不共享库、契约集中在 `kanalib-wall-model`、写入面全部在私网、SQLite + WAL、推理隔离在 Python 进程。**不建议大改**。

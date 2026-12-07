@@ -185,7 +185,7 @@ async fn health_and_index() {
 
     let (status, body) = get_json(&fixture.public, "/api/index").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["schema"], 2);
+    assert_eq!(body["schema"], 1);
     assert_eq!(body["api_version"], 1);
     assert_eq!(body["count"], 2);
     assert_eq!(body["counts"]["works"], 1);

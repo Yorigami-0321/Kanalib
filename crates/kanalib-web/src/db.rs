@@ -18,14 +18,15 @@ use crate::query::{
     Cursor, ItemFilter, ItemSort, SearchField, SearchTerm, SortKey, SortKind, parse_search,
 };
 
-pub const SCHEMA_VERSION: u32 = 2;
+/// 网页库自身的 `user_version`，与墙面契约版本 `WALL_CONTRACT_SCHEMA` 无关。
+pub const DB_SCHEMA_VERSION: u32 = 2;
 
 pub const SAMPLE_ITEM_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 pub const SAMPLE_ITEM_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 pub const SAMPLE_AUTHOR: &str = "author-1";
 pub const SAMPLE_WORK: &str = "work-1";
 
-const SCHEMA_SQL: &str = r#"
+pub(crate) const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS items (
     id TEXT PRIMARY KEY,
     source TEXT NOT NULL,
@@ -256,28 +257,28 @@ pub fn open(path: &Path) -> Result<Connection> {
     }
     let conn =
         Connection::open(path).with_context(|| format!("open database {}", path.display()))?;
-    register_functions(&conn)?;
-    conn.busy_timeout(Duration::from_secs(5))?;
-    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
-    conn.execute_batch(SCHEMA_SQL)?;
-    ensure_origin_column(&conn)?;
-    conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    configure_connection(&conn)?;
+    conn.execute_batch("PRAGMA journal_mode=WAL;")?;
+    crate::migrate::ensure_schema(&conn, path)?;
     Ok(conn)
 }
 
-/// 旧库没有 `origin` 列；只做一次 additive 迁移，不改动已有行。
-fn ensure_origin_column(conn: &Connection) -> Result<()> {
-    let exists: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'origin')",
-        [],
-        |row| row.get(0),
-    )?;
-    if !exists {
-        conn.execute(
-            "ALTER TABLE items ADD COLUMN origin TEXT NOT NULL DEFAULT 'ingest'",
-            [],
-        )?;
-    }
+/// 请求路径的写连接：只配置 pragma 与自定义函数，不建表、不迁移。
+///
+/// 迁移只允许在进程启动或 CLI 初始化时执行，避免每个写请求都去
+/// `CREATE TABLE IF NOT EXISTS` 并覆盖 `user_version`。
+pub fn open_write(path: &Path) -> Result<Connection> {
+    let conn =
+        Connection::open(path).with_context(|| format!("open database {}", path.display()))?;
+    configure_connection(&conn)?;
+    crate::migrate::check_write_schema(&conn, path)?;
+    Ok(conn)
+}
+
+fn configure_connection(conn: &Connection) -> Result<()> {
+    register_functions(conn)?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    conn.execute_batch("PRAGMA foreign_keys=ON;")?;
     Ok(())
 }
 

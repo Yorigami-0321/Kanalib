@@ -8,7 +8,7 @@ use kanalib_core::model::Asset;
 use serde::{Deserialize, Serialize};
 
 /// 契约版本；加字段不升版，删字段/改语义必须升版。
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = kanalib_wall_model::WALL_CONTRACT_SCHEMA;
 /// 每片条数（契约 §2/§3）。
 pub const DEFAULT_SHARD_SIZE: usize = 5000;
 /// facets.tags 上限（契约 §2）。

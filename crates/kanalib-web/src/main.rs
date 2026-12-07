@@ -81,8 +81,8 @@ async fn main() -> Result<()> {
     if args.seed_sample {
         db::seed_sample(&args.db)
             .with_context(|| format!("seed sample database {}", args.db.display()))?;
-    } else if !args.db.exists() {
-        db::open(&args.db).with_context(|| format!("initialize database {}", args.db.display()))?;
+    } else {
+        db::open(&args.db).with_context(|| format!("migrate database {}", args.db.display()))?;
     }
     if db::repair_search_index_if_needed(&args.db)
         .with_context(|| format!("repair search index {}", args.db.display()))?

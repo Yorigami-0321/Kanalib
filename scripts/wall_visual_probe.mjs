@@ -44,7 +44,20 @@ class Cdp {
   close() { try { this.ws.close(); } catch { /* closed */ } }
 }
 
-const base = process.argv[2] ?? 'http://127.0.0.1:5274/';
+const argv = process.argv.slice(2);
+const seedIndex = argv.indexOf('--seed');
+const seedArg = seedIndex >= 0 ? argv[seedIndex + 1] : undefined;
+if (seedIndex >= 0) argv.splice(seedIndex, 2);
+const base = argv[0] ?? 'http://127.0.0.1:5274/';
+/**
+ * 布局/顺序种子。墙的顺序与布局由 `App.tsx` 的 `orderSeed` 决定，不给 `?seed=` 时每次
+ * 加载都随机 —— 那样选卡与邻图组合每次都不同，spotlight 段指标不可复现。
+ * `--seed random` 可退回随机抽样。
+ */
+const seed = seedArg === undefined ? 20261207 : seedArg === 'random' ? null : Number(seedArg);
+/** 给 hash 补上 `?seed=`（hash 里已有 query 就用 `&`）。seed 为 null 时原样返回。 */
+const withSeed = (hash) =>
+  seed === null || !Number.isFinite(seed) ? hash : hash.includes('?') ? `${hash}&seed=${seed}` : `${hash}?seed=${seed}`;
 const outDir = resolve('web/screenshots/probe');
 mkdirSync(outDir, { recursive: true });
 const chrome = CANDIDATES.find((path) => existsSync(path));
@@ -56,7 +69,7 @@ const child = spawn(chrome, [
   '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--window-size=1440,900', 'about:blank',
 ], { stdio: 'ignore' });
 
-const report = { shots: {}, consoleErrors: [] };
+const report = { seed, shots: {}, consoleErrors: [] };
 let cdp;
 try {
   for (let i = 0; i < 80; i += 1) {
@@ -101,7 +114,37 @@ try {
     return await evaluate(`(() => ({ tiles: document.querySelectorAll('.tile').length, pending: [...document.querySelectorAll('.tile img')].filter((img) => !img.complete).length, timeout: true }))()`);
   };
 
-  await cdp.send('Page.navigate', { url: base + '#/' });
+  /**
+   * 选卡前等墙稳定：卡数连续两次相同且没有未加载的图片。
+   * settle() 只保证"当前已到的卡都加载完"，挡不住之后还有分片到达；
+   * 分片到达会改变"面积最大且离中心更远"的选卡结果，邻图组合随之变化。
+   * 超时返回 null，不判失败。
+   */
+  const waitForWallStable = async (maxMs = 15000) => {
+    const started = Date.now();
+    let last = -1;
+    while (Date.now() - started < maxMs) {
+      const state = await evaluate(
+        `(() => {
+          const tiles = [...document.querySelectorAll('.tile')];
+          return {
+            tiles: tiles.length,
+            pending: tiles.filter((tile) => tile.querySelector('img:not(.is-loaded)')).length,
+          };
+        })()`,
+      ).catch(() => null);
+      if (!state) {
+        await sleep(200);
+        continue;
+      }
+      if (state.tiles > 0 && state.pending === 0 && state.tiles === last) return state;
+      last = state.tiles;
+      await sleep(250);
+    }
+    return null;
+  };
+
+  await cdp.send('Page.navigate', { url: base + withSeed('#/') });
   report.homeSettle = await settle();
   await sleep(400);
   report.home = await evaluate(`(() => {
@@ -159,6 +202,7 @@ try {
   await sleep(300);
 
   // 单击聚焦：原位放大、不重排邻卡、不做强制居中。
+  await waitForWallStable();
   const beforeFocus = await evaluate(`(() => {
     const seam = document.querySelector('.seam')?.getBoundingClientRect().right ?? 120;
     const safe = { left: seam + 340, top: 90, right: innerWidth - 40, bottom: innerHeight - 120 };
@@ -220,18 +264,28 @@ try {
       let strips = 0;
       let minW = Infinity;
       let minH = Infinity;
+      let minShort = Infinity;
+      let minShortTile = null;
       for (const tile of document.querySelectorAll('.tile')) {
         if (tile === hero) continue;
         const probe = tile.__probe;
         if (!probe) { lost += 1; continue; }
-        if (
+        const movedTile =
           Math.abs(probe.left - tile.offsetLeft) > 1 ||
           Math.abs(probe.top - tile.offsetTop) > 1 ||
           Math.abs(probe.w - tile.offsetWidth) > 1 ||
-          Math.abs(probe.h - tile.offsetHeight) > 1
-        ) moved += 1;
+          Math.abs(probe.h - tile.offsetHeight) > 1;
+        if (movedTile) moved += 1;
+        // 口径与 wall_shots.mjs 对齐：短边与细条只统计被聚焦挤动的邻图。
+        // 正常格子里的窄竖卡是墙面内容，不是挤压产物（旧口径误伤过 w63×h157 的合法竖卡）。
+        if (!movedTile) continue;
         minW = Math.min(minW, tile.offsetWidth);
         minH = Math.min(minH, tile.offsetHeight);
+        const short = Math.min(tile.offsetWidth, tile.offsetHeight);
+        if (short < minShort) {
+          minShort = short;
+          minShortTile = { id: tile.dataset.id, w: tile.offsetWidth, h: tile.offsetHeight };
+        }
         if ((tile.offsetHeight < 80 && tile.offsetWidth > 160) || (tile.offsetWidth < 80 && tile.offsetHeight > 160)) strips += 1;
       }
       const seam = document.querySelector('.seam')?.getBoundingClientRect().right ?? 120;
@@ -248,8 +302,11 @@ try {
         moved,
         lost,
         strips,
-        minW,
-        minH,
+        minScope: 'moved-only',
+        minW: minW === Infinity ? null : minW,
+        minH: minH === Infinity ? null : minH,
+        minShort: minShort === Infinity ? null : minShort,
+        minShortTile,
         inSafe: box.left >= contentLeft - 1 && box.top >= -1 && box.right <= innerWidth + 1 && box.bottom <= innerHeight + 1,
         sameNode: hero === window.__focusNode,
         anchorDelta: (() => {
@@ -317,7 +374,7 @@ try {
     // 直接进详情（双击聚焦后的坐标会随布局重排，点原坐标不可靠）
     const focusedId = await evaluate(`document.querySelector('.tile--spotlight')?.dataset.id ?? null`);
     if (focusedId) {
-      await cdp.send('Page.navigate', { url: base + '#/d/' + focusedId });
+      await cdp.send('Page.navigate', { url: base + withSeed('#/d/' + focusedId) });
       await sleep(2200);
       report.detail = await evaluate(`(() => {
         const img = document.querySelector('.view__track > .view__pane:nth-child(2) .view__img');
@@ -426,11 +483,11 @@ try {
     await shot('back-to-wall');
 
   // 标签总览
-  await cdp.send('Page.navigate', { url: base + '#/tags' });
+  await cdp.send('Page.navigate', { url: base + withSeed('#/tags') });
   await sleep(4500);
   await shot('tags');
   // 单标签
-  await cdp.send('Page.navigate', { url: base + '#/t/1girl' });
+  await cdp.send('Page.navigate', { url: base + withSeed('#/t/1girl') });
   await sleep(2000);
   await settle(8000);
   await shot('tag');
@@ -476,7 +533,7 @@ try {
 
   // 移动端首页
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-  await cdp.send('Page.navigate', { url: base + '#/' });
+  await cdp.send('Page.navigate', { url: base + withSeed('#/') });
   await sleep(2500);
   await settle(8000);
   report.mobile = await evaluate(`(() => {
@@ -499,6 +556,7 @@ try {
   await shot('home-390');
 
   // 390 聚焦：英雄卡应在底部 sheet 上方完整可见，相机不动，邻卡不重排。
+  await waitForWallStable();
   const mobileSpot = await evaluate(`(() => {
     const seam = document.querySelector('.seam')?.getBoundingClientRect().right ?? 64;
     let best = null;
@@ -531,10 +589,20 @@ try {
       const sheet = document.querySelector('.inspector')?.getBoundingClientRect();
       const m = new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.world')).transform);
       let moved = 0, strips = 0;
+      let minShort = Infinity;
+      let minShortTile = null;
       for (const tile of document.querySelectorAll('.tile')) {
         if (tile === hero) continue;
         const p = tile.__mProbe;
-        if (p && (Math.abs(p.left - tile.offsetLeft) > 1 || Math.abs(p.top - tile.offsetTop) > 1 || Math.abs(p.w - tile.offsetWidth) > 1 || Math.abs(p.h - tile.offsetHeight) > 1)) moved += 1;
+        const movedTile = !!p && (Math.abs(p.left - tile.offsetLeft) > 1 || Math.abs(p.top - tile.offsetTop) > 1 || Math.abs(p.w - tile.offsetWidth) > 1 || Math.abs(p.h - tile.offsetHeight) > 1);
+        if (movedTile) moved += 1;
+        // 口径与桌面段一致：短边与细条只统计被聚焦挤动的邻图。
+        if (!movedTile) continue;
+        const short = Math.min(tile.offsetWidth, tile.offsetHeight);
+        if (short < minShort) {
+          minShort = short;
+          minShortTile = { id: tile.dataset.id, w: tile.offsetWidth, h: tile.offsetHeight };
+        }
         if ((tile.offsetHeight < 70 && tile.offsetWidth > 140) || (tile.offsetWidth < 70 && tile.offsetHeight > 140)) strips += 1;
       }
       return {
@@ -547,6 +615,9 @@ try {
         sameNode: hero === window.__mFocus,
         moved,
         strips,
+        minScope: 'moved-only',
+        minShort: minShort === Infinity ? null : minShort,
+        minShortTile,
       };
     })()`);
     await shot('mobile-focus');

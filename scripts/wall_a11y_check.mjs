@@ -140,6 +140,12 @@ try {
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: vk });
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk });
   };
+  /** 真实指针单击：聚焦态在两条构建上都由它产生（空格在未修的构建上会直接进详情）。 */
+  const clickAt = async (x, y) => {
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+  };
 
   await cdp.send('Page.navigate', { url: opts.base });
   for (let i = 0; i < 100; i += 1) {
@@ -178,6 +184,15 @@ try {
       previous = heading.level;
     }
     const nav = [...document.querySelectorAll('.seam__nav .seam__tab, .seam__ops .seam__tab')];
+    // B4：role="button" 里不能再嵌可聚焦后代（button 里嵌 button 是非法嵌套）。
+    const nestedFocusable = [...document.querySelectorAll('[role="button"]')]
+      .map((node) => ({
+        cls: typeof node.className === 'string' ? node.className : '',
+        inside: [...node.querySelectorAll('button, a[href], [tabindex]:not([tabindex="-1"])')]
+          .filter(visible)
+          .map((child) => child.tagName.toLowerCase() + '.' + (typeof child.className === 'string' ? child.className : '')),
+      }))
+      .filter((row) => row.inside.length > 0);
     return {
       interactive: interactive.length,
       unnamed,
@@ -188,6 +203,7 @@ try {
       headingSkips: skips,
       navCount: nav.length,
       navMissingLabel: nav.filter((node) => !node.getAttribute('aria-label')).map((node) => node.textContent.trim()),
+      nestedFocusable,
     };
   })()`;
 
@@ -196,13 +212,100 @@ try {
   check('图片都有 alt 属性', report.data.home.missingAlt.length === 0, String(report.data.home.missingAlt.slice(0, 5)));
   check('标题层级不跳级', report.data.home.headingSkips.length === 0, report.data.home.headingSkips.slice(0, 5).join(' / '));
   check('导航/操作按钮都有 aria-label', report.data.home.navMissingLabel.length === 0, JSON.stringify(report.data.home.navMissingLabel.slice(0, 5)));
+  check('role="button" 内没有可聚焦后代', report.data.home.nestedFocusable.length === 0, JSON.stringify(report.data.home.nestedFocusable.slice(0, 5)));
+
+  // 详情页要用的 id 先取好：下面的聚焦实验会把墙换成别的状态（未修的构建按空格直接进详情）。
+  const firstId = await evaluate(`document.querySelector('.tile')?.dataset.id ?? null`);
+
+  // B4：聚焦态里卡内会出现真正的「打开」按钮——此时卡片必须退成 group，
+  // 否则 button 里嵌 button。默认态没有嵌套，量不出差异，必须在聚焦态再审一次。
+  const spotPoint = await evaluate(`(() => {
+    const seam = document.querySelector('.seam')?.getBoundingClientRect();
+    const left = seam && seam.height < innerHeight * 0.5 ? 0 : Math.round(seam?.right ?? 0);
+    const bottom = seam && seam.height < innerHeight * 0.5 ? Math.round(seam.top) : innerHeight;
+    for (const tile of document.querySelectorAll('.tile')) {
+      const box = tile.getBoundingClientRect();
+      const x = box.left + box.width / 2;
+      const y = box.top + box.height / 2;
+      if (box.width < 120 || box.height < 80) continue;
+      if (x < left + 80 || x > innerWidth - 80 || y < 80 || y > bottom - 80) continue;
+      return { x: Math.round(x), y: Math.round(y), id: tile.dataset.id ?? null };
+    }
+    return null;
+  })()`);
+  if (!spotPoint) throw new Error('首页没有可点的卡片，无法验证聚焦态');
+  await clickAt(spotPoint.x, spotPoint.y);
+  await sleep(1200);
+  report.data.spotlight = await evaluate(DOM_AUDIT);
+  report.data.spotlightPoint = spotPoint;
+  check(
+    '聚焦态 role="button" 内没有可聚焦后代',
+    report.data.spotlight.nestedFocusable.length === 0,
+    JSON.stringify(report.data.spotlight.nestedFocusable.slice(0, 5)),
+  );
 
   // 检查器：I 只在详情页生效。进详情后把焦点放到一个稳定控件上，
   // 记录打开前焦点，按 I 打开，验证语义/焦点，Esc 关闭后焦点归还。
-  const firstId = await evaluate(`document.querySelector('.tile')?.dataset.id ?? null`);
   if (!firstId) throw new Error('首页没有卡片，无法进入详情');
   await cdp.send('Page.navigate', { url: opts.base + '#/d/' + firstId });
   await sleep(1800);
+
+  // B3 + U5：隐没态必须退出焦点序与可访问树。详情页静止 3000ms 后 html.is-chrome-idle
+  // 置位，H 进沉浸；两种状态下 chrome 与侧栏里「可见」的可聚焦元素数都必须是 0，
+  // 任意输入后恢复。只做 opacity 的话透明按钮仍会被 Tab 到、读屏仍会朗读。
+  const HIDDEN_FOCUSABLES = `(() => {
+    const nodes = [
+      ...document.querySelectorAll(
+        '.view__chrome button, .view__chrome a[href], .view__chrome [tabindex], .seam.rail button, .seam.rail a[href], .seam.rail [tabindex]',
+      ),
+    ];
+    const visible = nodes.filter((node) => {
+      const style = getComputedStyle(node);
+      return style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity) !== 0;
+    });
+    return {
+      idle: document.documentElement.classList.contains('is-chrome-idle'),
+      immersive: !!document.querySelector('.app.is-immersive'),
+      total: nodes.length,
+      visible: visible.length,
+      sample: visible.slice(0, 5).map((node) => (node.getAttribute('aria-label') || node.textContent || '').trim()),
+    };
+  })()`;
+  await sleep(1700);
+  report.data.chromeIdle = await evaluate(HIDDEN_FOCUSABLES);
+  await shot('chrome-idle');
+  check(
+    '详情静止后 chrome 与侧栏退出焦点序',
+    report.data.chromeIdle.idle === true && report.data.chromeIdle.visible === 0,
+    JSON.stringify(report.data.chromeIdle),
+  );
+
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 720, y: 420, button: 'none' });
+  await sleep(600);
+  report.data.chromeWake = await evaluate(HIDDEN_FOCUSABLES);
+  check(
+    '输入后 chrome 与侧栏恢复可聚焦',
+    report.data.chromeWake.idle === false && report.data.chromeWake.visible > 0,
+    JSON.stringify(report.data.chromeWake),
+  );
+
+  await pressKey('h', 'KeyH', 72);
+  await sleep(900);
+  report.data.chromeImmersive = await evaluate(HIDDEN_FOCUSABLES);
+  await shot('chrome-immersive');
+  check(
+    '沉浸态 chrome 与侧栏退出焦点序',
+    report.data.chromeImmersive.immersive === true && report.data.chromeImmersive.visible === 0,
+    JSON.stringify(report.data.chromeImmersive),
+  );
+  await pressKey('Escape', 'Escape', 27);
+  await sleep(500);
+  report.data.chromeImmersiveExit = await evaluate(HIDDEN_FOCUSABLES);
+  check(
+    'Esc 退出沉浸后恢复可聚焦',
+    report.data.chromeImmersiveExit.immersive === false && report.data.chromeImmersiveExit.visible > 0,
+    JSON.stringify(report.data.chromeImmersiveExit),
+  );
 
   const beforeFocus = await evaluate(`(() => {
     const target = document.querySelector('.view__edge--next, .view__edge--prev, .seam__ops .seam__tab');
@@ -283,6 +386,7 @@ try {
   check('390 可见控件都有可访问名', report.data.mobile.unnamed.length === 0, JSON.stringify(report.data.mobile.unnamed.slice(0, 5)));
   check('390 图片都有 alt 属性', report.data.mobile.missingAlt.length === 0, String(report.data.mobile.missingAlt.slice(0, 5)));
   check('390 导航/操作按钮都有 aria-label', report.data.mobile.navMissingLabel.length === 0, JSON.stringify(report.data.mobile.navMissingLabel.slice(0, 5)));
+  check('390 role="button" 内没有可聚焦后代', report.data.mobile.nestedFocusable.length === 0, JSON.stringify(report.data.mobile.nestedFocusable.slice(0, 5)));
   await shot('home-390');
 
   report.pass = report.failures.length === 0;

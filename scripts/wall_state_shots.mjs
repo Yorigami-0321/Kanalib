@@ -257,6 +257,51 @@ try {
       await shot(`focus-${suffix}`);
     }
 
+    // active（D8）：按住左键不放截图——CDP 的 mousePressed 不释放时元素处于 :active。
+    // 验在标签卡而不是墙上的 .tile：Wall 的 onPointerDown 会 setPointerCapture 到画布，
+    // 实测 .tile 永不进入 :active（激活链只剩 HTML），所以卡片的按下态不能用 :active 实现。
+    await go('#/tags', 1800);
+    const cardBox = await evaluate(`(() => {
+      const el = document.querySelector('.tagcard');
+      if (!el) return null;
+      const b = el.getBoundingClientRect();
+      return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) };
+    })()`);
+    if (cardBox) {
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: cardBox.x, y: cardBox.y });
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mousePressed',
+        x: cardBox.x,
+        y: cardBox.y,
+        button: 'left',
+        buttons: 1,
+        clickCount: 1,
+      });
+      await sleep(320);
+      const activeInk = await evaluate(`(() => {
+        const card = document.querySelector('.tagcard:active');
+        const shade = card?.querySelector('.tagcard__shade');
+        if (!shade) return { found: false };
+        const shadow = getComputedStyle(shade).boxShadow;
+        return { found: true, shadow, painted: shadow !== 'none' };
+      })()`);
+      check(
+        `active ${suffix} 按下态有 ink 底`,
+        Boolean(activeInk?.painted),
+        JSON.stringify(activeInk),
+      );
+      await shot(`active-${suffix}`);
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        x: cardBox.x,
+        y: cardBox.y,
+        button: 'left',
+        buttons: 0,
+        clickCount: 1,
+      });
+      await sleep(200);
+    }
+
     // 弱网骨架：只延迟数据请求（整页限速会把 350KB 的 JS 也拖死，页面根本起不来）。
     delayData = true;
     await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*/data/index.json*' }, { urlPattern: '*/data/m/*.json*' }] });

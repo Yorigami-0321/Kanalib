@@ -126,8 +126,12 @@ try {
   })()`);
   await sleep(400);
 
-  // 强制显示 hover 才出现的次级行，按元素矩形逐块取样。
+  // 默认只出图（硬规则 4）：压暗 / 角标 / 标题 / 次级行都只在 hover、键盘焦点、
+  // 当前项、聚焦卡时可见。取样必须复现"文字看得见"的状态，否则量到的是纯图片像素。
   const samples = await evaluate(`(() => {
+    document
+      .querySelectorAll('.tile__shade, .tile__chip, .tile__copy strong, .tile__copy small')
+      .forEach((node) => { node.style.opacity = '1'; });
     const viewport = { w: innerWidth, h: innerHeight };
     // 导航是覆盖层：压在它下面的卡片文字不是真实可读状态，不能拿来量对比度。
     const seamBox = document.querySelector('.seam')?.getBoundingClientRect();

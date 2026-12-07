@@ -8,6 +8,62 @@ use serde::{Deserialize, Serialize};
 
 pub mod convert;
 
+/// 条目/目录契约版本，静态 `index.json` 与动态 `/api/index` 必须一致。
+///
+/// 只加字段不升版；删字段或改语义必须升版。数据库 `user_version` 是另一套
+/// 版本号，不得复用这里。
+pub const WALL_CONTRACT_SCHEMA: u32 = 1;
+
+fn default_local_rating() -> String {
+    "G".to_string()
+}
+
+/// 本地发布（`kanalib-sync` → `/api/desktop/items`）的单条请求。
+///
+/// 原图上传是第二阶段；这里只描述元数据。`orig` 是扩展名，不是路径。
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct LocalItemWire {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub title: String,
+    pub width: u32,
+    pub height: u32,
+    #[serde(default = "default_local_rating")]
+    pub rating: String,
+    #[serde(default)]
+    pub star: u8,
+    #[serde(default)]
+    pub favorite: bool,
+    #[serde(default)]
+    pub mtime: i64,
+    #[serde(default)]
+    pub posted_at: Option<i64>,
+    #[serde(default)]
+    pub orig: Option<String>,
+    #[serde(default)]
+    pub group: String,
+    #[serde(default)]
+    pub tags: Vec<IngestTag>,
+    #[serde(default)]
+    pub work_id: Option<String>,
+    #[serde(default)]
+    pub work_title: String,
+    #[serde(default)]
+    pub page: Option<u32>,
+    #[serde(default)]
+    pub page_count: Option<u32>,
+    #[serde(default)]
+    pub source: Option<String>,
+}
+
+/// `/api/desktop/items` 的请求体。
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct LocalItemsRequest {
+    #[serde(default)]
+    pub items: Vec<LocalItemWire>,
+}
+
 pub use convert::{
     IngestAuthor, IngestBatch, IngestBatchItem, IngestDelete, IngestDeleteItem, IngestItem,
     IngestPage, IngestTag, IngestWork, StaticItem, normalize_rating, valid_item_id,

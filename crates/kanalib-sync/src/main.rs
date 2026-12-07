@@ -10,8 +10,8 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
+use kanalib_wall_model::{IngestTag, LocalItemWire, LocalItemsRequest};
 use reqwest::blocking::Client;
-use serde::Serialize;
 use sha1::{Digest, Sha1};
 
 const DEFAULT_WEB: &str = "http://10.126.126.2:8788";
@@ -64,35 +64,6 @@ struct Args {
     /// 标记为收藏。
     #[arg(long)]
     favorite: bool,
-}
-
-#[derive(Serialize)]
-struct ItemMeta {
-    id: String,
-    name: String,
-    title: String,
-    width: u32,
-    height: u32,
-    rating: String,
-    star: u8,
-    favorite: bool,
-    mtime: i64,
-    posted_at: i64,
-    orig: String,
-    group: String,
-    tags: Vec<Tag>,
-    work_id: String,
-    work_title: String,
-    page: u32,
-    page_count: u32,
-    source: String,
-}
-
-#[derive(Clone, Serialize)]
-struct Tag {
-    name: String,
-    category: String,
-    score: f32,
 }
 
 struct Candidate {
@@ -173,7 +144,7 @@ fn run() -> Result<()> {
         let response = client
             .post(format!("{base}/api/desktop/items"))
             .bearer_auth(&token)
-            .json(&serde_json::json!({ "items": metas }))
+            .json(&LocalItemsRequest { items: metas })
             .send()
             .context("POST /api/desktop/items")?;
         let status = response.status();
@@ -321,13 +292,13 @@ fn supported_ext(path: &Path) -> Option<String> {
     matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif").then_some(ext)
 }
 
-fn meta(candidate: &Candidate, args: &Args, tags: &[Tag]) -> ItemMeta {
+fn meta(candidate: &Candidate, args: &Args, tags: &[IngestTag]) -> LocalItemWire {
     let title = Path::new(&candidate.name)
         .file_stem()
         .and_then(|stem| stem.to_str())
         .unwrap_or(&candidate.name)
         .to_string();
-    ItemMeta {
+    LocalItemWire {
         id: candidate.id.clone(),
         name: candidate.name.clone(),
         title: title.clone(),
@@ -337,15 +308,15 @@ fn meta(candidate: &Candidate, args: &Args, tags: &[Tag]) -> ItemMeta {
         star: args.star.min(5),
         favorite: args.favorite,
         mtime: candidate.mtime,
-        posted_at: candidate.mtime,
-        orig: candidate.ext.clone(),
+        posted_at: Some(candidate.mtime),
+        orig: Some(candidate.ext.clone()),
         group: args.group.clone(),
         tags: tags.to_vec(),
-        work_id: format!("local-{}", candidate.id),
+        work_id: Some(format!("local-{}", candidate.id)),
         work_title: title,
-        page: 1,
-        page_count: 1,
-        source: "local".to_string(),
+        page: Some(1),
+        page_count: Some(1),
+        source: Some("local".to_string()),
     }
 }
 
@@ -369,7 +340,7 @@ fn upload(client: &Client, base: &str, token: &str, candidate: &Candidate) -> Re
     bail!("{status}: {body}");
 }
 
-fn parse_tags(raw: &[String]) -> Result<Vec<Tag>> {
+fn parse_tags(raw: &[String]) -> Result<Vec<IngestTag>> {
     let mut tags = Vec::new();
     for entry in raw {
         let (name, category) = entry
@@ -379,7 +350,7 @@ fn parse_tags(raw: &[String]) -> Result<Vec<Tag>> {
         if name.is_empty() || name.len() > 256 || category.len() > 64 {
             bail!("invalid tag {entry:?}");
         }
-        tags.push(Tag {
+        tags.push(IngestTag {
             name: name.to_string(),
             category: category.to_string(),
             score: 0.0,
@@ -475,9 +446,9 @@ mod tests {
         let meta = meta(&candidate(), &args, &[]);
         assert_eq!(meta.title, "hello world");
         assert_eq!(meta.star, 5);
-        assert_eq!(meta.work_id, "local-abc");
-        assert_eq!(meta.page, 1);
-        assert_eq!(meta.page_count, 1);
-        assert_eq!(meta.source, "local");
+        assert_eq!(meta.work_id.as_deref(), Some("local-abc"));
+        assert_eq!(meta.page, Some(1));
+        assert_eq!(meta.page_count, Some(1));
+        assert_eq!(meta.source.as_deref(), Some("local"));
     }
 }

@@ -250,6 +250,7 @@ pub async fn health(State(state): State<AppState>) -> Response {
                 "ok": true,
                 "db": true,
                 "media_root": media_ok,
+                "version": state.version,
             }),
         )
     } else {
@@ -259,6 +260,7 @@ pub async fn health(State(state): State<AppState>) -> Response {
                 "ok": false,
                 "db": false,
                 "media_root": media_ok,
+                "version": state.version,
             }),
         )
     }
@@ -277,7 +279,7 @@ pub async fn index(State(state): State<AppState>, Query(query): Query<ItemQuery>
         Ok((counts, facets)) => json_response(
             StatusCode::OK,
             IndexResponse {
-                schema: db::SCHEMA_VERSION,
+                schema: kanalib_wall_model::WALL_CONTRACT_SCHEMA,
                 api_version: 1,
                 count: counts.items,
                 counts,

@@ -4333,6 +4333,7 @@ dependencies = [
  "blake3",
  "image",
  "kanalib-core",
+ "kanalib-wall-model",
  "serde",
  "serde_json",
 ]
@@ -4344,6 +4345,7 @@ dependencies = [
  "anyhow",
  "clap",
  "image",
+ "kanalib-wall-model",
  "reqwest",
  "serde",
  "serde_json",

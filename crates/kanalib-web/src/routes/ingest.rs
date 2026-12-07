@@ -78,7 +78,7 @@ pub async fn batch(State(state): State<AppState>, headers: HeaderMap, body: Byte
 
     let db_path = state.db_path.as_ref().clone();
     let result = tokio::task::spawn_blocking(move || {
-        let mut conn = db::open(&db_path)?;
+        let mut conn = db::open_write(&db_path)?;
         db::apply_ingest_batch(&mut conn, &batch_id, &batch, crypto::unix_now())
     })
     .await;
@@ -138,7 +138,7 @@ pub async fn delete_batch(
 
     let db_path = state.db_path.as_ref().clone();
     let result = tokio::task::spawn_blocking(move || {
-        let mut conn = db::open(&db_path)?;
+        let mut conn = db::open_write(&db_path)?;
         db::apply_ingest_delete(&mut conn, &batch_id, &delete, crypto::unix_now())
     })
     .await;

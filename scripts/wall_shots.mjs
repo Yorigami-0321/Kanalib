@@ -32,8 +32,15 @@ const CANDIDATES = [
   'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
 ];
 
+/**
+ * 默认布局/顺序种子。墙的顺序与布局由 `App.tsx` 的 `orderSeed` 决定，不给 `?seed=`
+ * 时每次加载都随机 —— 那样"选哪张卡聚焦、邻图怎么组合"每次都不同，focus 段指标不可复现。
+ * 固定种子后同一份数据每次跑出同一面墙；`--seed random` 可退回随机抽样。
+ */
+const DEFAULT_SEED = 20261207;
+
 function parseArgs(argv) {
-  const out = { base: 'http://127.0.0.1:4318/', out: 'web/screenshots', width: 1440, height: 900, chrome: '', keep: false };
+  const out = { base: 'http://127.0.0.1:4318/', out: 'web/screenshots', width: 1440, height: 900, chrome: '', keep: false, seed: DEFAULT_SEED };
   for (let index = 0; index < argv.length; index += 2) {
     const key = argv[index];
     const value = argv[index + 1];
@@ -47,6 +54,8 @@ function parseArgs(argv) {
     else if (key === '--width') out.width = Number(value);
     else if (key === '--height') out.height = Number(value);
     else if (key === '--chrome') out.chrome = value;
+    // --seed random：不带 seed 参数，墙每次加载都随机（抽样用）。
+    else if (key === '--seed') out.seed = value === 'random' ? null : Number(value);
   }
   return out;
 }
@@ -187,8 +196,14 @@ async function main() {
     { stdio: 'ignore' },
   );
 
-  const report = { base: args.base, viewport: { width: args.width, height: args.height }, shots: {}, consoleErrors: [], failures: [] };
+  const report = { base: args.base, viewport: { width: args.width, height: args.height }, seed: args.seed, shots: {}, consoleErrors: [], failures: [] };
   let cdp = null;
+
+  /** 给 hash 补上 `?seed=`（hash 里已有 query 就用 `&`）。seed 为 null 时原样返回。 */
+  const withSeed = (hash) => {
+    if (args.seed === null || args.seed === undefined || !Number.isFinite(args.seed)) return hash;
+    return hash.includes('?') ? `${hash}&seed=${args.seed}` : `${hash}?seed=${args.seed}`;
+  };
 
   try {
     await waitForDevtools(port);
@@ -225,14 +240,46 @@ async function main() {
     };
 
     const go = async (hash, settleMs = 2200) => {
-      const url = args.base + hash;
+      const url = args.base + withSeed(hash);
       await cdp.send('Page.navigate', { url });
       await sleep(settleMs);
     };
 
+    /**
+     * 等墙真正加载完再选卡：卡数连续两次相同且没有未加载的图片。
+     * 不等的话选卡时刻的卡集合每次不同（分片异步到达），"面积最大且离中心 >120px"
+     * 的判据就会选到不同的英雄卡，邻图组合随之变化 —— minShort/moved 因此不可复现。
+     * 超时返回 null，不判失败（个别图片加载失败时 pending 不会归零）。
+     */
+    const waitForWallStable = async (maxMs = 15000) => {
+      const started = Date.now();
+      let last = -1;
+      while (Date.now() - started < maxMs) {
+        let state;
+        try {
+          state = await evaluate(
+            `(() => {
+              const tiles = [...document.querySelectorAll('.tile')];
+              return {
+                tiles: tiles.length,
+                pending: tiles.filter((tile) => tile.querySelector('img:not(.is-loaded)')).length,
+              };
+            })()`,
+          );
+        } catch {
+          await sleep(200);
+          continue;
+        }
+        if (state.tiles > 0 && state.pending === 0 && state.tiles === last) return state;
+        last = state.tiles;
+        await sleep(250);
+      }
+      return null;
+    };
+
     // 1) 首页（dev server 冷启动会做依赖预构建并触发整页重载，所以等卡片真的出现）
     //    同时探一次入场动效：.tile--enter 只在页面进入的窗口内存在，过期就查不到了。
-    await cdp.send('Page.navigate', { url: args.base + '#/' });
+    await cdp.send('Page.navigate', { url: args.base + withSeed('#/') });
     let enterSeen = 0;
     for (let attempt = 0; attempt < 60; attempt += 1) {
       try {
@@ -267,6 +314,7 @@ async function main() {
     report.home = homeStats;
 
     // 1b) 聚焦挤压：邻图被挤动、无细条、点邻卡不换位、相机不居中
+    report.wallStable = await waitForWallStable();
     const focusPick = await evaluate(`(() => {
       const seam = document.querySelector('.seam')?.getBoundingClientRect().right ?? 120;
       const safe = { left: seam + 340, top: 90, right: innerWidth - 40, bottom: innerHeight - 120 };
@@ -309,6 +357,8 @@ async function main() {
         const stripsList = [];
         let minW = Infinity;
         let minH = Infinity;
+        let minShort = Infinity;
+        let minShortTile = null;
         for (const tile of document.querySelectorAll('.tile')) {
           if (tile === hero) continue;
           const probe = tile.__probe;
@@ -319,8 +369,18 @@ async function main() {
               Math.abs(probe.w - tile.offsetWidth) > 1 ||
               Math.abs(probe.h - tile.offsetHeight) > 1);
           if (movedTile) moved += 1;
-          minW = Math.min(minW, tile.offsetWidth);
-          minH = Math.min(minH, tile.offsetHeight);
+          // 邻图短边只量重排产物（被挤动的卡）。视野里本来就有窄竖卡（实测 97/103/103
+          // 三张都在英雄格之外、聚焦前后尺寸不变），算进来会把「墙面内容」误报成
+          // 聚焦挤压不达标——与下面 strips 的口径保持一致。
+          if (movedTile) {
+            minW = Math.min(minW, tile.offsetWidth);
+            minH = Math.min(minH, tile.offsetHeight);
+            const short = Math.min(tile.offsetWidth, tile.offsetHeight);
+            if (short < minShort) {
+              minShort = short;
+              minShortTile = { id: tile.dataset.id, w: tile.offsetWidth, h: tile.offsetHeight };
+            }
+          }
           // 细条只查重排产物（被挤动的卡）：正常格子里的窄竖卡是墙面内容，
           // 不是聚焦挤压 artifacts（旧谓词误伤过 w63×h157 的合法竖卡）。
           if (
@@ -362,8 +422,13 @@ async function main() {
           moved,
           strips,
           stripsList,
-          minW,
-          minH,
+          // 口径：只统计被聚焦挤动的邻图（movedTile），不含视野里未被挤动的卡。
+          // 量的是 offsetWidth/offsetHeight（不含缝隙），minShort 取两者较小值。
+          minScope: 'moved-only',
+          minW: Number.isFinite(minW) ? minW : null,
+          minH: Number.isFinite(minH) ? minH : null,
+          minShort: Number.isFinite(minShort) ? minShort : null,
+          minShortTile,
           centerDelta: Math.round(box.left + box.width / 2 - contentCenter),
           anchorDelta,
           overlap,
@@ -377,6 +442,9 @@ async function main() {
       if (report.focus.ok && !report.focus.sameNode) report.failures.push('聚焦卡被卸载重挂');
       if (report.focus.ok && report.focus.moved === 0) report.failures.push('聚焦后邻图没有被挤压');
       if (report.focus.ok && report.focus.strips > 0) report.failures.push('聚焦后出现细条卡');
+      // 不对 minShort 加硬下限断言：阈值由 world.ts spotlightMinShort 随格子自适应
+      // （桌面 1440/1920 为 104px、1280 为 97px、移动 80px），探针这里拿不到实际生效值，
+      // 硬编码会在窄视口误报。数值与口径见 photo-wall-status.md §3。
       // 边缘夹取/贴边收缝（SNAP 96）会带来几何位移，数值上限随 SNAP 走没有意义；
       // “横向离开点击位置/teleport”靠「点击点落在英雄卡内 或 重叠率 ≥0.5」卡：
       // 宽卡+竖英雄时重叠率天然 <0.5（形状差），但点击点仍应被盖住。
@@ -1051,6 +1119,50 @@ async function main() {
       report.failures.push('鼠标滚轮：离散 glide 丢失（收敛 ' + report.wheel.mouseCadence.settle + 'ms）');
     }
 
+    // 9) 底栏文字标签：561–760 三档都必须保留文字（F-087 §2.2），
+    //    ≤560 仍是 5 个主入口 + 「更多」。改视口前先回桌面，避免把交互态带进来。
+    report.railLabels = {};
+    for (const width of [760, 640, 561]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+      await cdp.send('Page.reload');
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        const count = await evaluate(`document.querySelectorAll('.tile').length`).catch(() => 0);
+        if (count > 0) break;
+        await sleep(200);
+      }
+      await sleep(500);
+      report.railLabels[width] = await evaluate(`(() => {
+        const tabs = [...document.querySelectorAll('.seam.rail .seam__nav .seam__tab')];
+        const shown = tabs.filter((tab) => getComputedStyle(tab).display !== 'none' && tab.getBoundingClientRect().width > 0);
+        const labeled = shown.filter((tab) => {
+          const label = tab.querySelector('.seam__label');
+          return !!label && getComputedStyle(label).display !== 'none' && label.getBoundingClientRect().width > 0;
+        });
+        const first = shown[0]?.querySelector('.seam__label');
+        return { tabs: shown.length, labeled: labeled.length, fontSize: first ? getComputedStyle(first).fontSize : null };
+      })()`);
+      report.shots['rail-' + width] = await shot('v3f-home-' + width);
+    }
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await cdp.send('Page.reload');
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      const count = await evaluate(`document.querySelectorAll('.tile').length`).catch(() => 0);
+      if (count > 0) break;
+      await sleep(200);
+    }
+    await sleep(500);
+    report.railLabels[390] = await evaluate(`(() => {
+      const tabs = [...document.querySelectorAll('.seam.rail .seam__nav .seam__tab')];
+      const shown = tabs.filter((tab) => getComputedStyle(tab).display !== 'none' && tab.getBoundingClientRect().width > 0);
+      const labeled = shown.filter((tab) => {
+        const label = tab.querySelector('.seam__label');
+        return !!label && getComputedStyle(label).display !== 'none' && label.getBoundingClientRect().width > 0;
+      });
+      const first = shown[0]?.querySelector('.seam__label');
+      return { tabs: shown.length, labeled: labeled.length, fontSize: first ? getComputedStyle(first).fontSize : null };
+    })()`);
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: args.width, height: args.height, deviceScaleFactor: 1, mobile: false });
+
     if (!report.home?.tiles) report.failures.push('首页没有渲染出任何卡片');
     if (report.detail && !report.detail.ok) report.failures.push('详情页没有大图');
     if (report.summary && !report.summary.open) report.failures.push('右键概要没打开');
@@ -1071,6 +1183,15 @@ async function main() {
     if (report.mobile && report.mobile.longPressSummary === false) report.failures.push('触屏长按没有出概要');
     if (report.mobile && report.mobile.longPressOpenedLightbox) report.failures.push('触屏长按误开了灯箱');
     if (report.mobile && report.mobile.cover < 0.8) report.failures.push('390 出现空白带');
+    for (const width of [760, 640, 561]) {
+      const row = report.railLabels?.[width];
+      if (!row) report.failures.push(width + ' 档没有采到底栏标签');
+      else if (row.tabs === 0 || row.labeled < row.tabs) {
+        report.failures.push(width + ' 档底栏文字标签被吞（' + row.labeled + '/' + row.tabs + '）');
+      }
+    }
+    const narrow = report.railLabels?.[390];
+    if (narrow && narrow.tabs !== 5) report.failures.push('390 档主入口不是 5 个（实测 ' + narrow.tabs + '）');
     if (report.interactions) {
       if (!report.interactions.drag?.panned) report.failures.push('拖拽没有平移画布');
       if (report.interactions.drag?.openedLightbox) report.failures.push('拖拽被误判成单击（打开了灯箱）');
@@ -1088,7 +1209,7 @@ async function main() {
     }
 
     writeFileSync(join(outDir, 'report.json'), JSON.stringify(report, null, 2) + '\n', 'utf8');
-    console.log(JSON.stringify({ home: report.home, detail: report.detail, tags: report.tags, tag: report.tag, summary: report.summary, mobile: report.mobile, failures: report.failures }, null, 2));
+    console.log(JSON.stringify({ home: report.home, detail: report.detail, tags: report.tags, tag: report.tag, summary: report.summary, mobile: report.mobile, railLabels: report.railLabels, failures: report.failures }, null, 2));
     process.exitCode = report.failures.length > 0 ? 1 : 0;
   } catch (error) {
     console.error(String(error && error.message ? error.message : error));

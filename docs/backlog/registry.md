@@ -77,5 +77,6 @@
 | F-090 | 三端互联与 EasyTier（公网只读 HTTPS；写接口/同步/原图走 EasyTier 虚拟网；桌面 P2P 直连 box） | 用户 2026-11-22 指示；EasyTier 魔法 DNS/ACL/安全模式/共享节点/发现地址调研 | 实现中（EasyTier 2.6.x 网络 `kanalib` 已部署：web `10.126.126.2`、box `10.126.126.3`、本机 `10.126.126.1`；公网只读、私网 ingest/原图、box 管理口均按设计运行；魔法 DNS 未生效，配置仍用 IP；PC↔box 走 relay，桌面 P2P 直连未验收） | 高 |
 | F-091 | 私网组网备选方案对比（EasyTier/Headscale/Tailscale/NetBird/Nebula/ZeroTier/Cloudflare/frp/WireGuard） | 用户 2026-11-22 指示；open_websearch 官方文档调研 | 已实现（调研与选型结论已完成并采纳：EasyTier 主方案，Tailscale/Headscale 次选，最小回退 frp；正文见 [private-networking-options.md](private-networking-options.md)） | 中 |
 | F-092 | 网页墙 Design QA 后续（移动底栏 F-087 对齐、卡面标题文案、设计 token/组件债务、探针固化） | 2026-12-01 Design QA（六档视口 + 详情/标签/缺失页 + a11y） | 实现中（DQ-01…DQ-11、DQ-13 已落地并通过探针，证据见 [pending/web-design-qa-followup.md](pending/web-design-qa-followup.md)；仅剩 DQ-12 真实设备复验） | 中 |
+| F-093 | 网页墙 Design QA 与无界改造（7 阻断 + 7 主要 + 8 债务；详情与墙同一空间、弱化格子感、导航退场、方位感） | 2026-12-06 Design QA（1440 全套状态 + 390/760 + 无界与交互专项）；用户 2026-12-06 拍板范围 | 实现中（**代码与全量验证已收口，改动尚未提交**；B1–B7 / M1–M7 / D1–D8 与 U1/U2/U4/U5/U6/U7 全部落地，证据见 `web/screenshots/review-2026-12-06/fixed/`；四入口第二层统一无界本轮不做，保留 status §1.1 的排序/搜索结果次序决定；剩余 DQ-12 真实设备复验 + U2 后半「详情内翻页改相机平移」需另立条目） | 高 |
 
 > 新增条目在对应类别段内递增；实现后移入 [implemented.md](implemented.md)，未完成项见 [pending/overview.md](pending/overview.md) 与对应职责文件。

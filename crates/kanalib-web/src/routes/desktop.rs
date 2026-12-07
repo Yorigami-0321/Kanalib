@@ -8,7 +8,7 @@ use axum::{
     response::Response,
 };
 use http_body_util::BodyExt;
-use kanalib_wall_model::{IngestTag, WallItemDto, valid_item_id};
+use kanalib_wall_model::{IngestTag, LocalItemWire, LocalItemsRequest, WallItemDto, valid_item_id};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -127,48 +127,8 @@ struct UploadResponse {
     bytes: u64,
 }
 
-#[derive(Debug, Default, Deserialize)]
-pub struct LocalItemsBody {
-    #[serde(default)]
-    pub items: Vec<LocalItemWire>,
-}
-
-/// 本地发布的第一阶段：只写元数据，原图上传成功后再放上墙。
-#[derive(Debug, Deserialize)]
-pub struct LocalItemWire {
-    pub id: String,
-    pub name: String,
-    #[serde(default)]
-    pub title: String,
-    pub width: u32,
-    pub height: u32,
-    #[serde(default = "default_rating")]
-    pub rating: String,
-    #[serde(default)]
-    pub star: u8,
-    #[serde(default)]
-    pub favorite: bool,
-    #[serde(default)]
-    pub mtime: i64,
-    #[serde(default)]
-    pub posted_at: Option<i64>,
-    #[serde(default)]
-    pub orig: Option<String>,
-    #[serde(default)]
-    pub group: String,
-    #[serde(default)]
-    pub tags: Vec<IngestTag>,
-    #[serde(default)]
-    pub work_id: Option<String>,
-    #[serde(default)]
-    pub work_title: String,
-    #[serde(default)]
-    pub page: Option<u32>,
-    #[serde(default)]
-    pub page_count: Option<u32>,
-    #[serde(default)]
-    pub source: Option<String>,
-}
+/// 本地发布请求体：与 `kanalib-sync` 共用 `kanalib-wall-model` 的 DTO。
+pub type LocalItemsBody = LocalItemsRequest;
 
 #[derive(Serialize)]
 struct LocalItemResult {
@@ -182,10 +142,6 @@ struct LocalItemResult {
 struct LocalItemsResponse {
     ok: bool,
     results: Vec<LocalItemResult>,
-}
-
-fn default_rating() -> String {
-    "G".to_string()
 }
 
 pub async fn pull(
@@ -342,7 +298,7 @@ pub async fn push(
 
     let db_path = state.db_path.as_ref().clone();
     let result = tokio::task::spawn_blocking(move || {
-        let mut conn = db::open(&db_path)?;
+        let mut conn = db::open_write(&db_path)?;
         db::apply_push(&mut conn, &updates, crypto::unix_now())
     })
     .await;
@@ -537,7 +493,7 @@ pub async fn upload(
         let db_path = state.db_path.as_ref().clone();
         let finalize_id = id.clone();
         let finalized = tokio::task::spawn_blocking(move || {
-            let mut conn = db::open(&db_path)?;
+            let mut conn = db::open_write(&db_path)?;
             db::finalize_local_item(
                 &mut conn,
                 &finalize_id,
@@ -616,7 +572,7 @@ pub async fn items(
 
     let db_path = state.db_path.as_ref().clone();
     let applied = tokio::task::spawn_blocking(move || {
-        let mut conn = db::open(&db_path)?;
+        let mut conn = db::open_write(&db_path)?;
         let now = crypto::unix_now();
         let mut out = Vec::with_capacity(prepared.len());
         for item in &prepared {
@@ -851,7 +807,7 @@ async fn authorize(
     let db_path = state.db_path.as_ref().clone();
     let now = crypto::unix_now();
     let result = tokio::task::spawn_blocking(move || {
-        let conn = db::open(&db_path)?;
+        let conn = db::open_write(&db_path)?;
         db::authenticate_device(&conn, &token_hash, now)
     })
     .await;

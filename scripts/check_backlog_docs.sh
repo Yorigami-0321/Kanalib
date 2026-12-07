@@ -76,6 +76,7 @@ detail_files=(
   pending/ingest-i2-handoff.md
   pending/tagger-easytier-handoff.md
   pending/web-design-qa-followup.md
+  pending/web-design-qa-2026-12-06.md
   cloud-photo-wall.md
   web-dynamic-backend.md
   easytier-connectivity.md

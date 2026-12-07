@@ -12,6 +12,7 @@
 | [system-model.evidence.md](system-model.evidence.md) | 节点/边证据、置信度、7 条未确认项 | Markdown |
 | [system-model.summary.md](system-model.summary.md) | 一页摘要、阅读顺序、结构事实、下一步 | Markdown |
 | [architecture-review.md](architecture-review.md) | 证据支撑的优化建议：9 项发现、反建议、先行测量项 | Markdown |
+| [architecture-review-2026-12-06.md](architecture-review-2026-12-06.md) | 增量复审：AR-14..AR-20、修复状态、验证口径 | Markdown |
 
 ## 怎么读
 
@@ -19,6 +20,7 @@
 2. 打开 `system-model.dsl` 的 `L1-SystemContext`，再看 `L2-Containers`。
 3. 需要代码级依赖时看 `module-map.dot`；需要网络放行关系时看 `system-context.dot`。
 4. 对任何结论查 `system-model.evidence.md` 的 sourceRefs。
+5. 需要最新问题清单与修复状态时看 `architecture-review-2026-12-06.md`。
 
 ## 渲染
 
