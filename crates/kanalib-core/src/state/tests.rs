@@ -1082,7 +1082,7 @@ fn real_notify_indexes_renames_and_deletes_without_duplicates() {
 
     state.stop_watching();
     drop(state);
-    std::fs::remove_dir_all(&base).unwrap();
+    cleanup_dir(&base);
 }
 
 #[test]
