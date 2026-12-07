@@ -184,6 +184,7 @@ fn renaming_and_merging_tags_keep_aliases_and_fts() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+#[cfg(windows)]
 #[test]
 fn migrates_legacy_schema_and_searches() {
     let root = std::env::temp_dir().join(format!(

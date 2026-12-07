@@ -124,8 +124,8 @@ mod tests {
 
     fn asset() -> Asset {
         Asset {
-            path: PathBuf::from("C:\\lib\\a,\"b\".png"),
-            library_root: PathBuf::from("C:\\lib"),
+            path: PathBuf::from("lib").join("a,\"b\".png"),
+            library_root: PathBuf::from("lib"),
             thumb: None,
             tile_thumb: None,
             width: 100,
@@ -154,7 +154,8 @@ mod tests {
     fn csv_escapes_and_includes_manual_tags() {
         let csv = to_csv(&[asset()]);
         assert!(csv.starts_with("path,name,"));
-        assert!(csv.contains("\"C:\\lib\\a,\"\"b\"\".png\""));
+        assert!(csv.contains("\"a,\"\"b\"\".png\""));
+        assert!(csv.contains(",lib,"));
         assert!(csv.contains(",1girl,custom_tag,"));
         assert!(csv.contains(",0000000000001234,"));
     }
@@ -175,7 +176,7 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
         let row = &parsed[0];
         assert_eq!(row["name"], "a,\"b\".png");
-        assert_eq!(row["source_root"], "C:\\lib");
+        assert_eq!(row["source_root"], "lib");
         assert_eq!(row["favorite"], true);
         assert_eq!(row["star"], 4);
         assert_eq!(row["tags"][0]["tag"], "1girl");

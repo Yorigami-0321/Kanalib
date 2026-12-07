@@ -1058,7 +1058,19 @@ fn real_notify_indexes_renames_and_deletes_without_duplicates() {
         "rename event",
     );
 
-    std::fs::remove_file(&renamed).unwrap();
+    // Windows 上 watcher/缩略图读取可能短暂持有文件句柄，删除会返回 os error 32；
+    // 在测试侧短暂重试，避免把真实的竞态误报成功能失败。
+    let delete_deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match std::fs::remove_file(&renamed) {
+            Ok(()) => break,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+            Err(_) if Instant::now() < delete_deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(error) => panic!("remove renamed file: {error}"),
+        }
+    }
     wait(
         &|| {
             let shared = state.shared.lock().unwrap();
