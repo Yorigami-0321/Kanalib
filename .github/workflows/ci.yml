@@ -142,8 +142,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
+      # setup-node 的 pnpm 缓存会在仓库根执行 `pnpm store path`，拿不到
+      # web/pnpm-workspace.yaml 里的 `storeDir: ../.pnpm-store`，导致 post
+      # 步骤因路径不存在而失败。这里直接缓存实际 store 目录。
+      - uses: actions/cache@v4
+        with:
+          path: .pnpm-store
+          key: pnpm-${{ runner.os }}-${{ hashFiles('web/pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ runner.os }}-
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
