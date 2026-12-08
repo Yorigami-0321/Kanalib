@@ -207,7 +207,9 @@ bash scripts/check_backlog_docs.sh
 
 ## 8. 实施进度（2026-12-07 收口）
 
-执行方式：本会话内串行改（`styles.css` / `Wall.tsx` 被多条目共用，并行会互相覆盖）。计划逐条对应 [../../superpowers/plans/2026-12-06-web-design-qa-fixes.md](../../superpowers/plans/2026-12-06-web-design-qa-fixes.md) 的 Task 1–15。**全部改动尚未提交**，等用户正文确认；主仓另有并发代理的 `crates/*`、`docs/architecture/*` 改动，不属于本轮，提交时必须剥离。
+执行方式：本会话内串行改（`styles.css` / `Wall.tsx` 被多条目共用，并行会互相覆盖）。计划逐条对应 [../../superpowers/plans/2026-12-06-web-design-qa-fixes.md](../../superpowers/plans/2026-12-06-web-design-qa-fixes.md) 的 Task 1–15。
+
+提交状态：F-093 的前端与文档改动已入库（web 子模块 `8e99ada`；主仓 `docs/backlog/*` 已提交）。**当前未提交的只有本轮 U2 回归修复**：`web/src/components/Wall.tsx`（冻结渲染集与缩放档位）、`scripts/wall_probe_recover.mjs`（U2 空间断言）、`scripts/check_backlog_docs.sh`（把本文件加入 pending 详情文件清单），以及未跟踪的 [web-design-qa-handoff-2026-12-07.md](web-design-qa-handoff-2026-12-07.md)。提交仍需用户正文确认；主仓另有并发代理的 `crates/*`、`docs/architecture/*` 改动，提交时必须剥离。
 
 ### 8.1 已落地并通过验证
 
@@ -228,7 +230,8 @@ bash scripts/check_backlog_docs.sh
 | D4 | 浮点字面量取整。**范围从登记的 1 处扩到 9 处**（护栏按 `\d+\.\d{6,}%` 全量扫） | 护栏，0 违规 |
 | D7 | reduced-motion 下翻页位移换成 `pane-fade 180ms`；`animationend` 不看动画名，`commitSlide` 机制不变 | `fixed/states/` |
 | B3 / U5 | `is-chrome-idle` / `is-immersive` 下 chrome 与侧栏 `visibility: hidden`（延迟到淡出结束），唤回 / Esc 同步恢复 | a11y 4 条新断言：基线 idle 28 个、沉浸 10 个可聚焦元素仍可 Tab 到，修复后均为 0 |
-| U2 | `Wall.tsx` `pushIn` / `pullBack` + `programmaticGlide` 标记（防详情返回后焦点恢复掐断 glide）；`App.tsx` `handleOpen` / 路由离开详情时调用；墙固定为 `<main>` 第一子节点 + `inert` | 相机逐位返回打开瞬间位置；`wall_probe_recover` passed |
+| U2 | `Wall.tsx` `pushIn` / `pullBack` + `programmaticGlide` 标记（防详情返回后焦点恢复掐断 glide）；`App.tsx` `handleOpen` / 路由离开详情时调用；墙固定为 `<main>` 第一子节点 + `inert` | 相机逐位返回打开瞬间位置；`wall_probe_recover` 的 U2 六项断言（打开详情 / 详情期间墙仍挂载 / 相机推近 / Esc 关闭 / 相机回到原位 / 返回后墙恢复）全过 |
+| U2 回归修复 | `Wall.tsx` 在 `suspended` 期间同时冻结渲染集（`frozenVisible`）与缩放档位（`frozenZoom` → `displayScale`） | 见 §8.6 |
 | U6 | `Wall.tsx` `jumpRandom()`（视野中心按整格随机偏移 6–15 格）+ `R` / `Home` 共用全局监听 + `suspended` 详情期禁用；`Sidebar.tsx` 骰子入口、`CanvasOps.onRandom?`、移动端「更多」入口；`App.tsx` 传 `onRandom` 与活值 `suspended` | `css-check.json`：「随机跳一处」「R 随机跳一处」「Home 回起点」「详情期间 Home / R 不动背景墙相机」4 项 |
 | M6 | `App.tsx` 改为每拿到一张 t256 就计算并写入一次（最终采样内容、顺序、权重不变） | 正常环境约 t=13s 出首版、t=30s 精修；弱网不再等全部 6 张 |
 | M7 | `wall_shots.mjs` / `wall_visual_probe.mjs` 改只统计 `movedTile`，新增 `minShort` / `minShortTile` / `minScope: 'moved-only'`；文档 §4 #13 已同步 | 1440×900 / seed 20261207 实测 `minShort = 109px` |
@@ -240,21 +243,27 @@ bash scripts/check_backlog_docs.sh
 | D8 | `.tagcard` / `.view__filmstrip-item` / `.panel__chip` / `.inspector__chip` 补 `:active`；补 inspector chip 焦点态；状态截图增至 20 项 | `fixed/states/state-report.json` 20 项 `failures: []` |
 | Seed 入口 | `router.ts` `UiParams.seed?`（仅非负整数）；`App.tsx` 仅显式 seed 写 URL；两个探针支持 `--seed`，默认 `20261207`，`--seed random` 恢复随机 | 固定 seed 三次结果逐位一致；行为保全 6 项 |
 
-### 8.2 全量验证结果（2026-12-07）
+### 8.2 全量验证结果（2026-12-08 复跑，含 U2 回归修复）
 
 | 项 | 结果 |
 |---|---|
 | `tsc --noEmit` | 0 错 |
 | `vitest run` | 7 文件 28 例全过 |
 | `vite build` | 成功 |
-| `wall_style_guard` | 扫描 17 个文件，token 检查通过，0 违规 |
+| `wall_style_guard` | 扫描 17 个文件，token 检查通过 |
+| `wall_shots` | 仍有 3 条合成滚轮失败，与基线逐字相同（见 §8.5） |
 | `wall_ui_check` | 25 项 `failures: []` |
 | `wall_state_shots` | 20 项 `failures: []` |
 | `wall_a11y_check` | 22 项 `failures: []` |
-| `wall_contrast_shots` + `check_wall_contrast.py` | 22 块全部达标，最低 7.26:1（目标 4.5:1） |
-| `wall_probe_tag_threshold` / `tag360` / `edge` / `recover` | 全部 passed |
+| `wall_contrast_shots` + `check_wall_contrast.py` | 19 块全部达标（chip 最低 6.54:1、small 最低 7.41:1、title 9.08:1；阈值 4.5:1） |
+| `wall_probe_tag_threshold` / `tag360` / `edge` | 全部 passed |
+| `wall_probe_recover` | passed，含 U2 六项空间断言 |
+| `wall_probe_detail_preload` | `--serve-dist web/dist`（生产缓存头）下 a1 / open / rapid / weak 全过、`duplicateNetwork` 为空；`--base` 预览口径下 open / weak 过，`rapid` 的 `duplicateNetwork` 是预览服务器 `no-cache` 的产物（见 §8.6） |
+| `wall_probe_detail_nav` | 5 项失败，与基线集合一致（见 §8.5） |
+| `wall_probe_inspector_sheet` | 「检查器没有出现」，与基线一致（见 §8.5） |
+| `wall_perf --seconds 30` | 全部达标：DOM 卡片 47–83、掉帧 0.17%、长任务 0、JS 堆 +7.6% |
 | `wall_manifest_check.py` | 契约 v1 校验通过 |
-| `wall_shots` | 仍有 3 条合成滚轮失败，与基线逐字相同（见 §8.5） |
+| `check_backlog_docs.sh` | 无缺口 |
 
 ### 8.3 未闭环
 
@@ -275,6 +284,30 @@ U3（四入口第二层统一无界）：用户 2026-12-06 明确不选，保留
 
 - `fixed/shots/report.json` 的三条 headless 断言失败（「输入活跃期失速」「触控板连续流不跟手 708px」「鼠标滚轮离散 glide 丢失 6ms」）与基线**逐字相同**，属合成滚轮节奏的环境产物，status §2/§2.1 已登记需实机确认。
 - `wall_probe_detail_nav.mjs` 失败集合两边完全一致（`arrowLeft` / `arrowRight` / `autoplay` / `sidebar` / `similar` 共 5 项），**无新增**。
-- `wall_probe_detail_preload.mjs`（`open` / `rapid` / `weak`）与 `wall_probe_inspector_sheet.mjs`（「检查器没有出现」）在基线 HEAD 上**同样失败**。
+- `wall_probe_inspector_sheet.mjs`（「检查器没有出现」）在基线 HEAD 上**同样失败**。
+- `wall_probe_detail_preload.mjs` **不是既有失败**：基线 HEAD 上 a1 / open / rapid / weak 全过，`open` / `rapid` / `weak` 是 U2 推近引入的回归，已于 2026-12-08 修复（见 §8.6）。此前把这一条登记为「基线同样失败」是错的。
 - 探针复跑覆盖了 `web/screenshots/tag360-verify/*` 与 `web/screenshots/round-a/*` 的既有截图（见 §7）。
+
+### 8.6 U2 推近引入的图片请求回归（2026-12-08 修复）
+
+**现象**：`wall_probe_detail_preload` 的 `open` / `rapid` / `weak` 在 U2 落地后失败——详情打开后墙仍在请求 t512，`openExtra` 18 个 id、`weakExtra` 21 个 id，全在详情 ±3 窗口之外。
+
+**根因**（A/B 实测：把 `App.tsx` 的 `pushIn` 注释掉即转绿，说明与「墙保持挂载」无关，只与相机推近有关）：`WallCard` 的网格 `srcSet` 由 `displayScale = camera.zoom` 决定（[assetUrl.ts](../../web/src/lib/assetUrl.ts) `gridImageAttrs`：显示宽度 ≥240 才带 `t512 512w`）。推近把 zoom 从 1 拉到 1.6，已在屏的卡整批从 t256 升档到 t512；而这些图被不透明的详情盖住、返回时相机又拉回原位，永远看不到——纯浪费。先冻结渲染集（不新挂卡）无效，因为卡没换、只是 srcset 变了。
+
+**修复**：`Wall.tsx` 在 `suspended`（详情盖住墙）期间同时冻结渲染集与缩放档位：
+
+```ts
+const frozenVisible = useRef<typeof visible | null>(null);
+if (!suspended) frozenVisible.current = visible;
+const rendered = suspended && frozenVisible.current ? frozenVisible.current : visible;
+const frozenZoom = useRef(camera.zoom);
+if (!suspended) frozenZoom.current = camera.zoom;
+const displayScale = suspended ? frozenZoom.current : camera.zoom;
+```
+
+推近后的视野是打开前视野的子集（zoom 只增不减，且以视野内的卡为中心），`visibleSlice` 纵向 overscan 600 世界像素、横向整行，冻结集足以铺满推近后的视口。
+
+**验证**：`openExtra` / `weakExtra` 归零，`open` / `weak` 转绿；`wall_probe_recover` 的 U2 六项断言仍全过（详情期间墙保持 66 张冻结集）。
+
+**残留（口径说明，非缺陷）**：`--base` 预览口径下 `rapid` 仍报 3 个 `duplicateNetwork`。取证显示基线构建上同样的重复 `src` 赋值**更多**（锐利层重挂、胶卷 t256 + 预取、邻屏重挂），DOM 行为两版一致；差别在缓存层——`vite preview` 对所有资源回 `Cache-Control: no-cache`，重复请求被强制回源（127 字节的重新验证）。用探针自带的 `--serve-dist web/dist`（`/data/` 回 `public, max-age=3600, immutable`）复测，`duplicateNetwork` 为空、四项全过。生产静态站是后者的口径。
 - 归档备份 `.backup-2026-12-06/` 已在 Task 15 收尾时永久删除；基线 worktree 与探针残留的临时 Chrome profile / 进程已清理。

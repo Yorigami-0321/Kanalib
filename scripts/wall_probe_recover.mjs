@@ -120,6 +120,76 @@ async function evaluate(cdp, expression) {
   return result.result?.value;
 }
 
+/** 读墙当前的世界变换：优先内联 style（React 每帧写入），退回计算样式矩阵。 */
+const WORLD_STATE = `(() => {
+  const readWorld = (node) => {
+    const inline = node.style?.transform ?? '';
+    const hit = inline.match(/translate3d\\(\\s*([-\\d.e]+)px\\s*,\\s*([-\\d.e]+)px\\s*,\\s*[-\\d.e]+px\\s*\\)\\s*scale\\(\\s*([-\\d.e]+)\\s*\\)/);
+    if (hit) return { tx: Number(hit[1]), ty: Number(hit[2]), scale: Number(hit[3]) };
+    const computed = getComputedStyle(node).transform;
+    if (!computed || computed === 'none') return { tx: null, ty: null, scale: null };
+    const values = computed.match(/matrix(?:3d)?\\(([^)]+)\\)/)?.[1]?.split(',').map(Number);
+    if (!values) return { tx: null, ty: null, scale: null };
+    return values.length === 16
+      ? { tx: values[12], ty: values[13], scale: values[0] }
+      : { tx: values[4], ty: values[5], scale: values[0] };
+  };
+  const world = document.querySelector('.world');
+  const holder = document.querySelector('.stage__wall');
+  return {
+    hash: location.hash,
+    tiles: document.querySelectorAll('.tile').length,
+    detail: !!document.querySelector('.view--detail'),
+    inert: holder ? holder.hasAttribute('inert') : null,
+    ...(world ? readWorld(world) : { tx: null, ty: null, scale: null }),
+  };
+})()`;
+
+/**
+ * U2：详情与墙同一空间。
+ * 打开详情时墙不卸载（只由相机推近、inert 退出焦点序），
+ * 返回后相机回到打开前的位置与缩放，卡片集合不变。
+ */
+async function probeDetailSpace(cdp) {
+  const before = await evaluate(cdp, WORLD_STATE);
+  if (!before.tiles) return { passed: false, reason: '没有卡片，无法验证详情空间', before };
+
+  const press = async (key, code, vk) => {
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: vk });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk });
+  };
+  const focused = await evaluate(
+    cdp,
+    `(() => { const tile = document.querySelector('.tile[tabindex="0"]'); tile?.focus({ preventScroll: true }); return !!tile; })()`,
+  );
+  if (!focused) return { passed: false, reason: '没有可聚焦的卡片', before };
+
+  // Enter 与指针双击走同一个 onOpen（pushIn 在里面）。
+  await press('Enter', 'Enter', 13);
+  await sleep(1500);
+  const opened = await evaluate(cdp, WORLD_STATE);
+
+  await press('Escape', 'Escape', 27);
+  await sleep(1600);
+  const after = await evaluate(cdp, WORLD_STATE);
+
+  const drift = (a, b) =>
+    a.tx === null || b.tx === null ? Infinity : Math.max(Math.abs(a.tx - b.tx), Math.abs(a.ty - b.ty));
+  const scaleDrift = (a, b) => (a.scale === null || b.scale === null ? Infinity : Math.abs(a.scale - b.scale));
+  const checks = {
+    '打开详情': opened.detail === true,
+    '详情期间墙仍挂载': opened.tiles > 0 && opened.inert === true,
+    '相机推近':
+      Number.isFinite(drift(opened, before)) &&
+      Number.isFinite(scaleDrift(opened, before)) &&
+      (drift(opened, before) > 1 || scaleDrift(opened, before) > 0.001),
+    'Esc 关闭详情': after.detail === false,
+    '相机回到原位': drift(after, before) < 1 && scaleDrift(after, before) < 0.001,
+    '返回后墙恢复': after.tiles === before.tiles && after.inert === false,
+  };
+  return { before, opened, after, checks, passed: Object.values(checks).every(Boolean) };
+}
+
 async function main() {
   const base = (arg('base', 'http://127.0.0.1:4273/') + (arg('base', 'http://127.0.0.1:4273/').endsWith('/') ? '' : '/'));
   const chrome = CANDIDATES.find((path) => existsSync(path));
@@ -134,6 +204,8 @@ async function main() {
     chrome,
     [
       '--headless=new',
+      // 本机 Chrome 在受限会话里必须关掉进程沙箱，否则 CDP 连接会立即断开。
+      '--no-sandbox',
       `--remote-debugging-port=${port}`,
       `--user-data-dir=${profile}`,
       '--no-first-run',
@@ -226,6 +298,13 @@ async function main() {
       !report.after.note &&
       report.after.tiles > 0 &&
       report.after.canvasErrorBars === 0;
+
+    // U2：详情与墙同一空间。打开详情时墙不卸载（只由相机推近），
+    // 返回后相机必须回到打开前的位置与缩放。
+    if (report.passed) {
+      report.space = await probeDetailSpace(cdp);
+      report.passed = report.space.passed;
+    }
   } finally {
     if (cdp) cdp.close();
     try {

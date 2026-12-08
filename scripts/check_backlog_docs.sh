@@ -77,6 +77,8 @@ detail_files=(
   pending/tagger-easytier-handoff.md
   pending/web-design-qa-followup.md
   pending/web-design-qa-2026-12-06.md
+  pending/web-design-qa-handoff-2026-12-07.md
+  pending/web-real-device-2026-12-08.md
   cloud-photo-wall.md
   web-dynamic-backend.md
   easytier-connectivity.md
