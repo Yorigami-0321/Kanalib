@@ -1,0 +1,938 @@
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:super_context_menu/super_context_menu.dart';
+
+import 'package:kanalib_desktop/main.dart';
+import 'package:kanalib_desktop/src/app.dart';
+import 'package:kanalib_desktop/src/rust/api/types.dart';
+import 'package:kanalib_desktop/src/state/app_controller.dart';
+import 'package:kanalib_desktop/src/state/library_backend.dart';
+import 'package:kanalib_desktop/src/views/inspector_panel.dart';
+import 'package:kanalib_desktop/src/views/sidebar.dart';
+import 'package:kanalib_desktop/src/views/tag_gallery.dart';
+import 'package:kanalib_desktop/src/wall/camera_controller.dart';
+import 'package:kanalib_desktop/src/wall/infinite_wall.dart';
+import 'package:kanalib_desktop/src/wall/image_pool.dart';
+import 'package:kanalib_desktop/src/wall/world_layout.dart';
+
+void main() {
+  testWidgets('bootstrap error screen explains a missing DLL', (tester) async {
+    await tester.pumpWidget(
+      const BootstrapErrorApp(message: 'kanalib_ffi.dll not found'),
+    );
+
+    expect(find.byIcon(Icons.error_outline_rounded), findsOneWidget);
+    expect(find.text('Kanalib 启动失败'), findsOneWidget);
+    expect(find.text('kanalib_ffi.dll not found'), findsOneWidget);
+  });
+
+  testWidgets('boots into the wall with items from the backend', (
+    tester,
+  ) async {
+    final harness = await _pumpApp(
+      tester,
+      FakeLibraryBackend(
+        items: <WallItemDto>[
+          _item('a', title: '晨雾'),
+          _item('b', title: '海岸'),
+          _item('c', title: '街角'),
+        ],
+      ),
+    );
+
+    expect(find.byType(InfiniteWallWidget), findsOneWidget);
+    final wall = tester.widget<InfiniteWallWidget>(
+      find.byType(InfiniteWallWidget),
+    );
+    expect(wall.items, hasLength(3));
+    expect(
+      wall.items.map((item) => item.title),
+      containsAll(<String>['晨雾', '海岸', '街角']),
+    );
+    expect(harness.controller.totalItems, 3);
+    expect(harness.backend.log, contains('initLibrary'));
+    expect(find.text('图库还是空的'), findsNothing);
+    expect(find.byType(ContextMenuWidget), findsNothing);
+    expect(harness.controller.sidebarExpanded, isFalse);
+    expect(tester.getSize(find.byType(Sidebar)).width, 56);
+    expect(find.text('首页'), findsOneWidget);
+  });
+
+  testWidgets('opens the command palette with Ctrl+K and closes with Escape', (
+    tester,
+  ) async {
+    final harness = await _pumpApp(
+      tester,
+      FakeLibraryBackend(items: <WallItemDto>[_item('a')]),
+    );
+
+    await _openPalette(tester);
+    expect(harness.controller.paletteOpen, isTrue);
+    expect(find.text('搜索名称、标签、分组，或输入命令…'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    expect(harness.controller.paletteOpen, isFalse);
+    expect(find.text('搜索名称、标签、分组，或输入命令…'), findsNothing);
+  });
+
+  testWidgets('navigates to the tag gallery and back to the wall', (
+    tester,
+  ) async {
+    final harness = await _pumpApp(
+      tester,
+      FakeLibraryBackend(
+        items: <WallItemDto>[
+          _item('a', tags: <TagItemDto>[_tag('风景')]),
+          _item('b', tags: <TagItemDto>[_tag('人物')]),
+        ],
+      ),
+    );
+
+    await tester.tap(
+      find.descendant(of: find.byType(Sidebar), matching: find.text('标签')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(harness.controller.route.kind, AppRouteKind.tags);
+    expect(find.byType(TagGallery), findsOneWidget);
+    expect(find.text('风景'), findsWidgets);
+
+    await tester.tap(
+      find.descendant(of: find.byType(Sidebar), matching: find.text('首页')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(harness.controller.route.kind, AppRouteKind.wall);
+    expect(find.byType(InfiniteWallWidget), findsOneWidget);
+    expect(find.byType(TagGallery), findsNothing);
+  });
+
+  testWidgets('opens the inspector and toggles favorite and star', (
+    tester,
+  ) async {
+    final harness = await _pumpApp(
+      tester,
+      FakeLibraryBackend(items: <WallItemDto>[_item('a'), _item('b')]),
+    );
+
+    harness.controller.selectItem(harness.controller.items.first);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyI);
+    await tester.pumpAndSettle();
+
+    expect(harness.controller.inspectorOpen, isTrue);
+    final inspector = find.byType(InspectorPanel);
+    expect(inspector, findsOneWidget);
+
+    await tester.tap(find.descendant(of: inspector, matching: find.text('收藏')));
+    await tester.pumpAndSettle();
+
+    expect(harness.controller.selectedItem?.favorite, isTrue);
+    expect(harness.backend.log, contains('setFavorite'));
+    expect(
+      find.descendant(of: inspector, matching: find.text('取消收藏')),
+      findsOneWidget,
+    );
+
+    final emptyStars = find.descendant(
+      of: inspector,
+      matching: find.byIcon(Icons.star_border_rounded),
+    );
+    expect(emptyStars, findsNWidgets(5));
+    await tester.tap(emptyStars.at(4));
+    await tester.pumpAndSettle();
+
+    expect(harness.controller.selectedItem?.star, 5);
+    expect(harness.backend.log, contains('setStar'));
+  });
+
+  testWidgets('single-key shortcuts do not fire while typing in a TextField', (
+    tester,
+  ) async {
+    final harness = await _pumpApp(
+      tester,
+      FakeLibraryBackend(items: <WallItemDto>[_item('a'), _item('b')]),
+    );
+
+    final selected = harness.controller.items.first;
+    harness.controller.selectItem(selected);
+    await tester.pump();
+    await _openPalette(tester);
+
+    final field = find.byType(TextField);
+    await tester.enterText(field, '中文 f 5');
+    await tester.pump();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit5);
+    await tester.pumpAndSettle();
+
+    final current = harness.controller.selectedItem;
+    expect(current?.path, selected.path);
+    expect(current?.favorite, isFalse);
+    expect(current?.star, 0);
+    expect(harness.backend.log, isNot(contains('setFavorite')));
+    expect(harness.backend.log, isNot(contains('setStar')));
+    expect(tester.widget<TextField>(field).controller?.text, '中文 f 5');
+  });
+
+  testWidgets('palette blocks background shortcuts without text focus', (
+    tester,
+  ) async {
+    final harness = await _pumpApp(
+      tester,
+      FakeLibraryBackend(items: <WallItemDto>[_item('a'), _item('b')]),
+    );
+
+    final selected = harness.controller.items.first;
+    harness.controller.selectItem(selected);
+    await tester.pump();
+    await _openPalette(tester);
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit5);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pumpAndSettle();
+
+    expect(harness.controller.selectedItem?.path, selected.path);
+    expect(harness.controller.selectedItem?.favorite, isFalse);
+    expect(harness.controller.selectedItem?.star, 0);
+    expect(harness.backend.log, isNot(contains('setFavorite')));
+    expect(harness.backend.log, isNot(contains('setStar')));
+    expect(harness.backend.log, isNot(contains('moveToTrash')));
+  });
+
+  testWidgets('wheel pans the wall and Ctrl+wheel zooms at the cursor', (
+    tester,
+  ) async {
+    final camera = WallCameraController(
+      viewport: const Size(800, 600),
+      cellSize: const Size(1200, 800),
+    );
+    addTearDown(camera.dispose);
+    final pool = WallImagePool();
+    addTearDown(pool.dispose);
+    final items = <WallItemDto>[
+      for (var index = 0; index < 9; index += 1) _item('wheel-$index'),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 800,
+            height: 600,
+            child: InfiniteWallWidget(
+              items: items,
+              controller: camera,
+              imagePool: pool,
+              onSelect: (_) {},
+              onOpenDetail: (_, _, _) {},
+              onLoadMore: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final center = tester.getCenter(find.byType(InfiniteWallWidget));
+    await tester.sendEventToBinding(
+      PointerScrollEvent(
+        position: center,
+        scrollDelta: const Offset(0, 120),
+        kind: PointerDeviceKind.mouse,
+      ),
+    );
+    await tester.pump();
+
+    expect(camera.zoom, closeTo(1, 1e-9));
+    expect(camera.y, closeTo(120, 1e-6));
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    final zoomBefore = camera.zoom;
+    await tester.sendEventToBinding(
+      PointerScrollEvent(
+        position: center,
+        scrollDelta: const Offset(0, -120),
+        kind: PointerDeviceKind.mouse,
+      ),
+    );
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+
+    expect(camera.zoom, greaterThan(zoomBefore));
+  });
+
+  testWidgets('wall repaints when items arrive after an empty first frame', (
+    tester,
+  ) async {
+    final camera = WallCameraController(viewport: const Size(800, 600));
+    addTearDown(camera.dispose);
+    final pool = WallImagePool();
+    addTearDown(pool.dispose);
+    var items = <WallItemDto>[];
+    late StateSetter setHostState;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 800,
+            height: 600,
+            child: StatefulBuilder(
+              builder: (context, setState) {
+                setHostState = setState;
+                return InfiniteWallWidget(
+                  items: items,
+                  controller: camera,
+                  imagePool: pool,
+                  onSelect: (_) {},
+                  onOpenDetail: (_, _, _) {},
+                  onLoadMore: () {},
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final wallPaint = find.descendant(
+      of: find.byType(InfiniteWallWidget),
+      matching: find.byType(CustomPaint),
+    );
+    final before = tester.widget<CustomPaint>(wallPaint.first).painter;
+    expect(before, isNotNull);
+
+    setHostState(() {
+      items = <WallItemDto>[
+        for (var index = 0; index < 14; index += 1) _item('arrive-$index'),
+      ];
+    });
+    await tester.pump();
+
+    final after = tester.widget<CustomPaint>(wallPaint.first).painter;
+    expect(after, isNotNull);
+    expect(after!.shouldRepaint(before!), isTrue);
+  });
+
+  testWidgets(
+    'wall focuses on single click, opens on second click, and Space toggles summary',
+    (tester) async {
+      final camera = WallCameraController(viewport: const Size(900, 700));
+      addTearDown(camera.dispose);
+      final pool = WallImagePool();
+      addTearDown(pool.dispose);
+      final items = <WallItemDto>[
+        for (var index = 0; index < 9; index += 1)
+          _item('focus-$index', title: '聚焦 $index'),
+      ];
+      String? openedPath;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 900,
+              height: 700,
+              child: InfiniteWallWidget(
+                items: items,
+                controller: camera,
+                imagePool: pool,
+                infinite: false,
+                onSelect: (_) {},
+                onOpenDetail: (item, index, rect) => openedPath = item.path,
+                onLoadMore: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final geometry = measureWorld(
+        items,
+        const WorldOptions(width: 1180, gap: 4, targetHeight: 268),
+      );
+      final laid = layoutWorldRange(
+        items,
+        const WorldOptions(width: 1180, gap: 4, targetHeight: 268),
+        geometry,
+        0,
+        1,
+      );
+      final first = laid.first;
+      final state = tester.state<InfiniteWallWidgetState>(
+        find.byType(InfiniteWallWidget),
+      );
+
+      await tester.tapAt(Offset(first.rect.centerX, first.rect.centerY));
+      await tester.pumpAndSettle();
+
+      expect(state.focusedItem?.id, first.item.id);
+      expect(state.focusProgress, closeTo(1, 0.001));
+      final lifted = state.focusedDisplayRect;
+      expect(lifted, isNotNull);
+      expect(lifted!.w, greaterThan(first.rect.w * 1.7));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(state.summaryVisible, isTrue);
+      expect(
+        find.byKey(const ValueKey<String>('wall-summary-overlay')),
+        findsOneWidget,
+      );
+      expect(find.text('聚焦 0'), findsWidgets);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(state.summaryVisible, isFalse);
+      expect(
+        find.byKey(const ValueKey<String>('wall-summary-overlay')),
+        findsNothing,
+      );
+
+      final target = state.focusedDisplayRect!;
+      await tester.tapAt(Offset(target.centerX, target.centerY));
+      await tester.pumpAndSettle();
+      expect(openedPath, first.item.path);
+    },
+  );
+
+  testWidgets('inspector groups tags and related grid switches selection', (
+    tester,
+  ) async {
+    final tags = <TagItemDto>[
+      for (var index = 0; index < 8; index += 1) _tag('general_$index'),
+      _tag('hero', category: 'character'),
+      _tag('series', category: 'copyright'),
+      _tag('painter', category: 'artist'),
+    ];
+    final harness = await _pumpApp(
+      tester,
+      FakeLibraryBackend(
+        items: <WallItemDto>[
+          _item('a', title: '主图', tags: tags),
+          for (var index = 0; index < 7; index += 1)
+            _item(
+              'related-$index',
+              title: '相关 $index',
+              tags: <TagItemDto>[_tag('hero', category: 'character')],
+            ),
+        ],
+      ),
+    );
+
+    harness.controller.selectItem(harness.controller.items.first);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyI);
+    await tester.pumpAndSettle();
+
+    final inspector = find.byType(InspectorPanel);
+    expect(
+      find.descendant(
+        of: inspector,
+        matching: find.byKey(
+          const ValueKey<String>('inspector-tag-group-character'),
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: inspector,
+        matching: find.byKey(
+          const ValueKey<String>('inspector-tag-group-copyright'),
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('inspector-tag-more-general')),
+      findsOneWidget,
+    );
+    expect(find.text('展开全部 11 个标签'), findsOneWidget);
+
+    final toggle = find.byKey(const ValueKey<String>('inspector-tag-toggle'));
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(find.text('收起标签'), findsOneWidget);
+
+    final grid = find.byKey(const ValueKey<String>('inspector-related-grid'));
+    expect(grid, findsOneWidget);
+    for (var index = 0; index < 6; index += 1) {
+      expect(
+        find.byKey(ValueKey<String>('related-item-related-$index')),
+        findsOneWidget,
+      );
+    }
+
+    final related = find.byKey(
+      const ValueKey<String>('related-item-related-0'),
+    );
+    await tester.ensureVisible(related);
+    await tester.pumpAndSettle();
+    await tester.tap(related);
+    await tester.pumpAndSettle();
+
+    expect(harness.controller.selectedItem?.id, 'related-0');
+    expect(harness.controller.route.kind, AppRouteKind.wall);
+  });
+
+  testWidgets('command palette matching image opens detail directly', (
+    tester,
+  ) async {
+    final harness = await _pumpApp(
+      tester,
+      FakeLibraryBackend(
+        items: <WallItemDto>[
+          _item('a', title: '晨雾森林'),
+          _item('b', title: '海岸日落'),
+        ],
+      ),
+    );
+
+    await _openPalette(tester);
+    await tester.enterText(find.byType(TextField), '晨雾');
+    await tester.pumpAndSettle();
+
+    final row = find.byKey(const ValueKey<String>('palette-image-a'));
+    expect(row, findsOneWidget);
+    expect(find.text('匹配图片'), findsOneWidget);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+
+    expect(harness.controller.paletteOpen, isFalse);
+    expect(harness.controller.route.kind, AppRouteKind.detail);
+    expect(harness.controller.route.detailPath, 'C:\\library\\a.jpg');
+    expect(harness.controller.selectedItem?.id, 'a');
+  });
+
+  testWidgets(
+    'detail slideshow advances on its timer and pauses on navigation',
+    (tester) async {
+      final harness = await _pumpApp(
+        tester,
+        FakeLibraryBackend(
+          items: <WallItemDto>[
+            _item('a', title: '晨雾'),
+            _item('b', title: '海岸'),
+            _item('c', title: '街角'),
+          ],
+        ),
+      );
+      harness.controller.openDetail(harness.controller.items.first, 0);
+      await tester.pumpAndSettle();
+
+      final toggle = find.byKey(
+        const ValueKey<String>('detail-slideshow-toggle'),
+      );
+      expect(toggle, findsOneWidget);
+      await tester.tap(toggle);
+      await tester.pump();
+      expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(harness.controller.selectedItem?.id, 'b');
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(harness.controller.selectedItem?.id, 'c');
+      expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+    },
+  );
+}
+
+class _Harness {
+  const _Harness({required this.backend, required this.controller});
+
+  final FakeLibraryBackend backend;
+  final AppController controller;
+}
+
+Future<_Harness> _pumpApp(
+  WidgetTester tester,
+  FakeLibraryBackend backend,
+) async {
+  await tester.binding.setSurfaceSize(const Size(1280, 800));
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.binding.setSurfaceSize(null);
+  });
+
+  await tester.pumpWidget(
+    KanalibDesktopApp(backend: backend, enableWindowChrome: false),
+  );
+
+  final scope = tester.widget<DesktopShellScope>(
+    find.byType(DesktopShellScope),
+  );
+  final controller = scope.controller;
+  for (var attempt = 0; attempt < 12; attempt += 1) {
+    if (!controller.isInitializing && controller.items.isNotEmpty) break;
+    await tester.pump(const Duration(milliseconds: 20));
+  }
+  await tester.pumpAndSettle();
+  return _Harness(backend: backend, controller: controller);
+}
+
+Future<void> _openPalette(WidgetTester tester) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+  await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+  await tester.pumpAndSettle();
+}
+
+WallItemDto _item(
+  String id, {
+  String? title,
+  bool favorite = false,
+  int star = 0,
+  List<TagItemDto> tags = const <TagItemDto>[],
+}) {
+  return WallItemDto(
+    id: id,
+    path: 'C:\\library\\$id.jpg',
+    title: title ?? id,
+    width: 1920,
+    height: 1080,
+    group: '',
+    rating: '',
+    star: star,
+    favorite: favorite,
+    bytes: BigInt.from(1024 * 1024),
+    mtime: BigInt.from(1700000000),
+    capturedAt: BigInt.from(1699900000),
+    thumb256: null,
+    thumb512: null,
+    tags: tags,
+    metadataJson: '{"Make":"Canon","Model":"EOS R5"}',
+    phash: null,
+    libraryRoot: 'C:\\library',
+  );
+}
+
+TagItemDto _tag(String name, {String category = 'general'}) {
+  return TagItemDto(name: name, category: category, score: 0.9, manual: false);
+}
+
+class FakeLibraryBackend implements LibraryBackend {
+  FakeLibraryBackend({List<WallItemDto>? items, List<String>? roots})
+    : _items = <WallItemDto>[...?items],
+      _roots = <String>[
+        ...(roots ?? const <String>['C:\\library']),
+      ];
+
+  final List<WallItemDto> _items;
+  final List<String> _roots;
+  final List<String> log = <String>[];
+  final Map<String, String> settings = <String, String>{};
+
+  int _revision = 0;
+  bool _canUndo = false;
+  String? _undoLabel;
+
+  @override
+  Future<LibrarySummaryDto> initLibrary({
+    String? folder,
+    String? rulesFile,
+  }) async {
+    log.add('initLibrary');
+    return _summary();
+  }
+
+  @override
+  Future<LibrarySummaryDto> getLibrarySummary() async => _summary();
+
+  @override
+  Future<WallPageDto> queryWall({required WallQueryDto query}) async {
+    var items = _items.where((item) {
+      if (query.favoriteOnly && !item.favorite) return false;
+      if (query.tag != null && !item.tags.any((tag) => tag.name == query.tag)) {
+        return false;
+      }
+      if (query.group != null && item.group != query.group) return false;
+      if (query.rating != null && item.rating != query.rating) return false;
+      final term = query.q?.toLowerCase();
+      if (term != null &&
+          term.isNotEmpty &&
+          !item.title.toLowerCase().contains(term) &&
+          !item.path.toLowerCase().contains(term)) {
+        return false;
+      }
+      return true;
+    }).toList();
+    if (query.sort == 'name') {
+      items.sort((left, right) => left.title.compareTo(right.title));
+      if (!query.ascending) items = items.reversed.toList();
+    }
+    final total = items.length;
+    final start = query.offset.clamp(0, total);
+    final end = math.min(total, start + query.limit);
+    return WallPageDto(
+      items: items.sublist(start, end),
+      total: total,
+      hasMore: end < total,
+      revision: BigInt.from(_revision),
+    );
+  }
+
+  @override
+  Future<WallItemDto?> getItemDetail({required String path}) async {
+    for (final item in _items) {
+      if (item.path == path) return item;
+    }
+    return null;
+  }
+
+  @override
+  Future<ScanStatusDto> getScanStatus() async {
+    return ScanStatusDto(
+      scanning: false,
+      phase: 'idle',
+      discovered: BigInt.from(_items.length),
+      processed: BigInt.from(_items.length),
+      total: BigInt.from(_items.length),
+      statusText: '空闲',
+      revision: BigInt.from(_revision),
+    );
+  }
+
+  @override
+  Future<LibrarySummaryDto> reloadRules({String? rulesFile}) async {
+    log.add('reloadRules');
+    _bump();
+    return _summary();
+  }
+
+  @override
+  Future<void> shutdownLibrary() async {
+    log.add('shutdownLibrary');
+  }
+
+  @override
+  Future<ActionResultDto> addLibraryRoots({required List<String> paths}) async {
+    log.add('addLibraryRoots');
+    for (final path in paths) {
+      if (!_roots.contains(path)) _roots.add(path);
+    }
+    return _finish('已添加 ${paths.length} 个文件夹');
+  }
+
+  @override
+  Future<ActionResultDto> removeLibraryRoot({required String root}) async {
+    log.add('removeLibraryRoot');
+    _roots.remove(root);
+    return _finish('已移除图库目录');
+  }
+
+  @override
+  Future<void> triggerScan() async {
+    log.add('triggerScan');
+    _bump();
+  }
+
+  @override
+  Future<ActionResultDto> setFavorite({
+    required List<String> paths,
+    required bool favorite,
+  }) async {
+    log.add('setFavorite');
+    _replace(paths, (item) => _copyItem(item, favorite: favorite));
+    return _finish(favorite ? '已收藏' : '已取消收藏');
+  }
+
+  @override
+  Future<ActionResultDto> setStar({
+    required List<String> paths,
+    required int star,
+  }) async {
+    log.add('setStar');
+    _replace(paths, (item) => _copyItem(item, star: star));
+    return _finish('已设置为 $star 星');
+  }
+
+  @override
+  Future<ActionResultDto> addTag({
+    required List<String> paths,
+    required String tag,
+  }) async {
+    log.add('addTag');
+    _replace(paths, (item) {
+      if (item.tags.any((entry) => entry.name == tag)) return item;
+      return _copyItem(
+        item,
+        tags: <TagItemDto>[
+          ...item.tags,
+          TagItemDto(name: tag, category: 'manual', score: 0, manual: true),
+        ],
+      );
+    });
+    return _finish('已添加标签');
+  }
+
+  @override
+  Future<ActionResultDto> removeTag({
+    required List<String> paths,
+    required String tag,
+  }) async {
+    log.add('removeTag');
+    _replace(
+      paths,
+      (item) => _copyItem(
+        item,
+        tags: item.tags.where((entry) => entry.name != tag).toList(),
+      ),
+    );
+    return _finish('已移除标签');
+  }
+
+  @override
+  Future<ActionResultDto> undoLast() async {
+    log.add('undoLast');
+    _canUndo = false;
+    _undoLabel = null;
+    _bump();
+    return ActionResultDto(
+      affected: 1,
+      canUndo: false,
+      message: '已撤销上一步',
+      revision: BigInt.from(_revision),
+    );
+  }
+
+  @override
+  Future<ActionResultDto> removeFromLibrary({
+    required List<String> paths,
+  }) async {
+    log.add('removeFromLibrary');
+    _items.removeWhere((item) => paths.contains(item.path));
+    return _finish('已移出图库');
+  }
+
+  @override
+  Future<ActionResultDto> moveToTrash({required List<String> paths}) async {
+    log.add('moveToTrash');
+    _items.removeWhere((item) => paths.contains(item.path));
+    return _finish('已移入回收站');
+  }
+
+  @override
+  Future<void> openExternally({required String path}) async {
+    log.add('openExternally');
+  }
+
+  @override
+  Future<void> revealInExplorer({required String path}) async {
+    log.add('revealInExplorer');
+  }
+
+  @override
+  Future<String?> getSetting({required String key}) async => settings[key];
+
+  @override
+  Future<void> setSetting({required String key, required String value}) async {
+    settings[key] = value;
+  }
+
+  void _replace(
+    List<String> paths,
+    WallItemDto Function(WallItemDto item) update,
+  ) {
+    for (var index = 0; index < _items.length; index += 1) {
+      if (paths.contains(_items[index].path)) {
+        _items[index] = update(_items[index]);
+      }
+    }
+  }
+
+  ActionResultDto _finish(String message) {
+    _bump();
+    _canUndo = true;
+    _undoLabel = message;
+    return ActionResultDto(
+      affected: 1,
+      canUndo: _canUndo,
+      undoLabel: _undoLabel,
+      message: message,
+      revision: BigInt.from(_revision),
+    );
+  }
+
+  void _bump() {
+    _revision += 1;
+  }
+
+  LibrarySummaryDto _summary() {
+    final counts = <String, int>{};
+    final facets = <String, TagFacetDto>{};
+    for (final item in _items) {
+      for (final tag in item.tags) {
+        final key = '${tag.category}|${tag.name}';
+        counts[tag.name] = (counts[tag.name] ?? 0) + 1;
+        facets[key] = TagFacetDto(
+          name: tag.name,
+          category: tag.category,
+          count: counts[tag.name]!,
+          coverPath: item.path,
+          coverThumb: item.thumb256,
+        );
+      }
+    }
+    return LibrarySummaryDto(
+      totalItems: _items.length,
+      favoriteCount: _items.where((item) => item.favorite).length,
+      roots: List<String>.of(_roots),
+      ratingCounts: const <BucketFacetDto>[],
+      groupFacets: const <BucketFacetDto>[],
+      tagFacets: facets.values.toList(),
+      canUndo: _canUndo,
+      undoLabel: _undoLabel,
+      scanning: false,
+      statusText: '空闲',
+      revision: BigInt.from(_revision),
+    );
+  }
+}
+
+WallItemDto _copyItem(
+  WallItemDto item, {
+  bool? favorite,
+  int? star,
+  List<TagItemDto>? tags,
+}) {
+  return WallItemDto(
+    id: item.id,
+    path: item.path,
+    title: item.title,
+    width: item.width,
+    height: item.height,
+    group: item.group,
+    rating: item.rating,
+    star: star ?? item.star,
+    favorite: favorite ?? item.favorite,
+    bytes: item.bytes,
+    mtime: item.mtime,
+    capturedAt: item.capturedAt,
+    thumb256: item.thumb256,
+    thumb512: item.thumb512,
+    tags: tags ?? item.tags,
+    metadataJson: item.metadataJson,
+    phash: item.phash,
+    libraryRoot: item.libraryRoot,
+  );
+}

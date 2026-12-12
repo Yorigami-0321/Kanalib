@@ -1,0 +1,715 @@
+import 'dart:async';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:super_context_menu/super_context_menu.dart';
+import 'package:window_manager/window_manager.dart';
+
+import 'desktop/native_actions.dart';
+import 'desktop/window_shell.dart';
+import 'rust/api/types.dart';
+import 'state/app_controller.dart';
+import 'state/library_backend.dart';
+import 'theme/kanalib_theme.dart';
+import 'views/bucket_gallery.dart';
+import 'views/command_palette.dart';
+import 'views/detail_view.dart';
+import 'views/inspector_panel.dart';
+import 'views/sidebar.dart';
+import 'views/tag_gallery.dart';
+import 'wall/camera_controller.dart';
+import 'wall/image_pool.dart';
+import 'wall/infinite_wall.dart';
+import 'wall/world_layout.dart';
+
+/// Exposes the live controller to descendants and integration tests.
+class DesktopShellScope extends InheritedNotifier<AppController> {
+  const DesktopShellScope({
+    super.key,
+    required AppController controller,
+    required super.child,
+  }) : super(notifier: controller);
+
+  AppController get controller => notifier!;
+}
+
+/// Full Kanalib desktop app; tests mount this with [enableWindowChrome] false.
+class KanalibDesktopApp extends StatelessWidget {
+  const KanalibDesktopApp({
+    super.key,
+    required this.backend,
+    this.enableWindowChrome = true,
+  });
+
+  final LibraryBackend backend;
+  final bool enableWindowChrome;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: 'Kanalib',
+      theme: buildKanalibTheme(),
+      home: DesktopShell(
+        backend: backend,
+        enableWindowChrome: enableWindowChrome,
+      ),
+    );
+  }
+}
+
+class DesktopShell extends StatefulWidget {
+  const DesktopShell({
+    super.key,
+    required this.backend,
+    required this.enableWindowChrome,
+  });
+
+  final LibraryBackend backend;
+  final bool enableWindowChrome;
+
+  @override
+  State<DesktopShell> createState() => _DesktopShellState();
+}
+
+class _DesktopShellState extends State<DesktopShell>
+    with TickerProviderStateMixin {
+  late final AppController _controller;
+  late final WallCameraController _camera;
+  late final WallImagePool _imagePool;
+  late AppRoute _lastRoute;
+
+  Window? _window;
+  ListenerId? _windowListenerId;
+  bool _isMaximized = false;
+  bool _isFullscreen = false;
+  bool _slideshowPlaying = false;
+  bool _slideshowAdvancing = false;
+  String? _lastDetailPath;
+  Timer? _slideshowTimer;
+  final WallHitTester _wallHitTester = WallHitTester();
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AppController(
+      widget.backend,
+      autoPoll: widget.enableWindowChrome,
+    );
+    _controller.addListener(_handleControllerChanged);
+    _lastRoute = _controller.route;
+    _camera = WallCameraController(infinite: true);
+    _camera.attachTicker(this);
+    _imagePool = WallImagePool();
+    HardwareKeyboard.instance.addHandler(_handleGlobalKey);
+
+    if (widget.enableWindowChrome) {
+      _window = WindowManager.instance.getCurrent();
+      _isMaximized = _window?.isMaximized ?? false;
+      _windowListenerId = WindowManager.instance.addListener(
+        _handleWindowEvent,
+      );
+    }
+
+    unawaited(_controller.init());
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleGlobalKey);
+    final listenerId = _windowListenerId;
+    if (listenerId != null) {
+      WindowManager.instance.removeListener(listenerId);
+    }
+    _controller.removeListener(_handleControllerChanged);
+    _slideshowTimer?.cancel();
+    _camera.detachTicker();
+    _camera.dispose();
+    _imagePool.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _handleControllerChanged() {
+    final route = _controller.route;
+    if (_lastRoute.kind == AppRouteKind.detail &&
+        route.kind != AppRouteKind.detail) {
+      _camera.pullBack();
+    }
+    if (route.kind == AppRouteKind.detail) {
+      if (_lastDetailPath != route.detailPath) {
+        if (_slideshowPlaying && !_slideshowAdvancing) {
+          _pauseSlideshow();
+        }
+        _lastDetailPath = route.detailPath;
+      }
+    } else {
+      _lastDetailPath = null;
+      if (_slideshowPlaying) _pauseSlideshow();
+    }
+    _lastRoute = route;
+  }
+
+  void _pauseSlideshow() {
+    _slideshowTimer?.cancel();
+    _slideshowTimer = null;
+    if (!_slideshowPlaying) return;
+    if (mounted) {
+      setState(() => _slideshowPlaying = false);
+    } else {
+      _slideshowPlaying = false;
+    }
+  }
+
+  void _toggleSlideshow() {
+    if (_controller.route.kind != AppRouteKind.detail) return;
+    if (_slideshowPlaying) {
+      _pauseSlideshow();
+      return;
+    }
+    setState(() => _slideshowPlaying = true);
+    _slideshowTimer?.cancel();
+    _slideshowTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (!mounted ||
+          !_slideshowPlaying ||
+          _controller.route.kind != AppRouteKind.detail) {
+        _pauseSlideshow();
+        return;
+      }
+      if (_controller.detailIndex + 1 >= _controller.items.length) {
+        _pauseSlideshow();
+        return;
+      }
+      _slideshowAdvancing = true;
+      _controller.stepDetail(1);
+      _slideshowAdvancing = false;
+    });
+  }
+
+  Future<void> _toggleFullscreen() async {
+    if (!widget.enableWindowChrome) return;
+    final window = _window ??= WindowManager.instance.getCurrent();
+    if (window == null) return;
+    final next = !_isFullscreen;
+    window.isFullScreen = next;
+    if (!mounted) return;
+    setState(() => _isFullscreen = next);
+  }
+
+  void _handleWindowEvent(WindowEvent event) {
+    if (event is! WindowMaximizedEvent && event is! WindowRestoredEvent) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _isMaximized = _window?.isMaximized ?? false;
+    });
+  }
+
+  bool get _hasEditableFocus {
+    final context = FocusManager.instance.primaryFocus?.context;
+    if (context == null) return false;
+    if (context.widget is EditableText) return true;
+    return context.findAncestorStateOfType<EditableTextState>() != null;
+  }
+
+  bool _handleGlobalKey(KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return false;
+    final key = event.logicalKey;
+    final control =
+        HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isMetaPressed;
+
+    if (control && key == LogicalKeyboardKey.keyK) {
+      if (event is KeyDownEvent) _controller.togglePalette();
+      return true;
+    }
+
+    if (_controller.paletteOpen) {
+      if (key == LogicalKeyboardKey.escape) {
+        if (event is KeyDownEvent) _handleEscape();
+        return true;
+      }
+      final paletteKeys = <LogicalKeyboardKey>{
+        LogicalKeyboardKey.arrowUp,
+        LogicalKeyboardKey.arrowDown,
+        LogicalKeyboardKey.enter,
+        LogicalKeyboardKey.numpadEnter,
+      };
+      if (paletteKeys.contains(key)) return false;
+      return true;
+    }
+
+    final editing = _hasEditableFocus;
+    if (control && key == LogicalKeyboardKey.keyZ && !editing) {
+      if (event is KeyDownEvent) unawaited(_controller.undo());
+      return true;
+    }
+
+    if (editing || event is! KeyDownEvent) return false;
+
+    if (key == LogicalKeyboardKey.escape) {
+      _handleEscape();
+      return true;
+    }
+
+    if (key == LogicalKeyboardKey.keyI) {
+      _controller.toggleInspector();
+      return true;
+    }
+
+    if (key == LogicalKeyboardKey.delete) {
+      final item = _controller.selectedItem;
+      if (item == null) return false;
+      unawaited(_controller.trashItems(<WallItemDto>[item]));
+      return true;
+    }
+
+    if (key == LogicalKeyboardKey.keyF) {
+      final item = _controller.selectedItem;
+      if (item == null) return false;
+      unawaited(_controller.toggleFavorite(item));
+      return true;
+    }
+
+    if (control &&
+        (key == LogicalKeyboardKey.digit0 ||
+            key == LogicalKeyboardKey.numpad0)) {
+      _camera.zoomReset();
+      return true;
+    }
+
+    final star = _starForKey(key);
+    if (star != null) {
+      if (control) return false;
+      final item = _controller.selectedItem;
+      if (item == null) return false;
+      unawaited(_controller.setStar(item, star));
+      return true;
+    }
+
+    if (_controller.route.kind == AppRouteKind.detail) {
+      if (key == LogicalKeyboardKey.arrowLeft) {
+        _pauseSlideshow();
+        _controller.stepDetail(-1);
+        return true;
+      }
+      if (key == LogicalKeyboardKey.arrowRight) {
+        _pauseSlideshow();
+        _controller.stepDetail(1);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void _handleEscape() {
+    if (_controller.paletteOpen) {
+      _controller.closePalette();
+      return;
+    }
+    if (_controller.route.kind == AppRouteKind.detail) {
+      _pauseSlideshow();
+      _controller.closeDetail();
+      return;
+    }
+    if (_controller.inspectorOpen) {
+      _controller.closeInspector();
+      return;
+    }
+    if (_wallHitTester.clearFocus()) return;
+    _controller.clearSelection();
+  }
+
+  Future<void> _pickRoots() async {
+    final path = await FilePicker.getDirectoryPath(dialogTitle: '选择图库文件夹');
+    if (path == null) return;
+    await _controller.addRoots(<String>[path]);
+  }
+
+  Future<void> _pickRules() async {
+    final result = await FilePicker.pickFiles(
+      dialogTitle: '选择 rules.toml',
+      type: FileType.custom,
+      allowedExtensions: <String>['toml'],
+    );
+    final files = result?.files ?? const <PlatformFile>[];
+    if (files.isEmpty) return;
+    final path = files.first.path;
+    if (path == null || path.isEmpty) return;
+    await _controller.reloadRules(rulesFile: path);
+  }
+
+  void _openDetail(WallItemDto item, int index, TileRect rect) {
+    _pauseSlideshow();
+    _controller.openDetail(item, index);
+    _camera.pushInToRect(rect);
+  }
+
+  void _openDetailFromMenu(WallItemDto item) {
+    _pauseSlideshow();
+    _controller.openDetailItem(item);
+  }
+
+  void _minimizeWindow() => _window?.minimize();
+
+  void _toggleMaximizeWindow() {
+    final window = _window;
+    if (window == null) return;
+    if (window.isMaximized) {
+      window.unmaximize();
+    } else {
+      window.maximize();
+    }
+    setState(() => _isMaximized = window.isMaximized);
+  }
+
+  void _closeWindow() => _window?.close();
+
+  @override
+  Widget build(BuildContext context) {
+    return DesktopShellScope(
+      controller: _controller,
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, _) {
+          return Material(
+            color: KanalibColors.canvas,
+            child: LibraryDropZone(
+              onPathsDropped: (paths) => unawaited(_controller.addRoots(paths)),
+              enableNativeDrop: widget.enableWindowChrome,
+              child: _buildContent(),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildContent() {
+    final route = _controller.route;
+    final wallRoute = route.kind == AppRouteKind.detail
+        ? route.previous ?? const AppRoute.wall()
+        : route;
+    final detailItem = route.kind == AppRouteKind.detail
+        ? _controller.selectedItem
+        : null;
+    final galleryRoute =
+        wallRoute.kind == AppRouteKind.tags ||
+        wallRoute.kind == AppRouteKind.favs ||
+        wallRoute.kind == AppRouteKind.ratings ||
+        wallRoute.kind == AppRouteKind.groups;
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        Positioned.fill(
+          child: Padding(
+            padding: EdgeInsets.only(left: galleryRoute ? 56 : 0),
+            child: ClipRect(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                child: KeyedSubtree(
+                  key: ValueKey<String>(_stageKey(wallRoute)),
+                  child: _buildStage(wallRoute),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          left: 0,
+          top: 0,
+          bottom: 0,
+          child: Sidebar(
+            controller: _controller,
+            onAddRoots: () => unawaited(_pickRoots()),
+            onZoomIn: () => _camera.zoomBy(1.25),
+            onZoomOut: () => _camera.zoomBy(0.8),
+            onZoomReset: _camera.zoomReset,
+            onGoHome: _camera.goHome,
+            onJumpRandom: () =>
+                _camera.jumpRandom(DateTime.now().millisecondsSinceEpoch),
+            onPickRules: () => unawaited(_pickRules()),
+            onReloadRules: () => unawaited(_controller.reloadRules()),
+          ),
+        ),
+        if (detailItem != null)
+          Positioned.fill(
+            child: DetailView(
+              key: ValueKey<String>('detail-${detailItem.path}'),
+              item: detailItem,
+              index: _controller.detailIndex,
+              total: _controller.items.length,
+              hasPrev: _controller.detailIndex > 0,
+              hasNext: _controller.detailIndex < _controller.items.length - 1,
+              onClose: () {
+                _pauseSlideshow();
+                _controller.closeDetail();
+              },
+              onPrev: () {
+                _pauseSlideshow();
+                _controller.stepDetail(-1);
+              },
+              onNext: () {
+                _pauseSlideshow();
+                _controller.stepDetail(1);
+              },
+              onToggleFavorite: () =>
+                  unawaited(_controller.toggleFavorite(detailItem)),
+              onSetStar: (star) =>
+                  unawaited(_controller.setStar(detailItem, star)),
+              onToggleInspector: _controller.toggleInspector,
+              onOpenExternally: () =>
+                  unawaited(_controller.openExternally(detailItem)),
+              onRevealInExplorer: () =>
+                  unawaited(_controller.revealInExplorer(detailItem)),
+              onTrash: () =>
+                  unawaited(_controller.trashItems(<WallItemDto>[detailItem])),
+              inspectorOpen: _controller.inspectorOpen,
+              playing: _slideshowPlaying,
+              onTogglePlayback: _toggleSlideshow,
+              isFullscreen: _isFullscreen,
+              onToggleFullscreen: () => unawaited(_toggleFullscreen()),
+            ),
+          ),
+        _buildInspector(),
+        CommandPalette(
+          controller: _controller,
+          onZoomReset: _camera.zoomReset,
+          onJumpRandom: () =>
+              _camera.jumpRandom(DateTime.now().millisecondsSinceEpoch),
+        ),
+        if (widget.enableWindowChrome) ...<Widget>[
+          const Positioned(
+            top: 0,
+            left: 56,
+            right: 180,
+            height: 28,
+            child: DesktopDragStrip(),
+          ),
+          Positioned(
+            top: 10,
+            right: _controller.inspectorOpen ? 338 : 12,
+            child: DesktopWindowChrome(
+              controller: _controller,
+              isMaximized: _isMaximized,
+              onToggleInspector: _controller.toggleInspector,
+              onUndo: () => unawaited(_controller.undo()),
+              onMinimize: _minimizeWindow,
+              onToggleMaximize: _toggleMaximizeWindow,
+              onClose: _closeWindow,
+            ),
+          ),
+        ],
+        _buildToast(),
+      ],
+    );
+  }
+
+  Widget _buildStage(AppRoute route) {
+    switch (route.kind) {
+      case AppRouteKind.tags:
+        return TagGallery(controller: _controller);
+      case AppRouteKind.favs:
+        return BucketGallery(
+          controller: _controller,
+          kind: BucketGalleryKind.favorites,
+        );
+      case AppRouteKind.ratings:
+        return BucketGallery(
+          controller: _controller,
+          kind: BucketGalleryKind.ratings,
+        );
+      case AppRouteKind.groups:
+        return BucketGallery(
+          controller: _controller,
+          kind: BucketGalleryKind.groups,
+        );
+      case AppRouteKind.wall:
+      case AppRouteKind.tag:
+      case AppRouteKind.fav:
+      case AppRouteKind.rating:
+      case AppRouteKind.group:
+      case AppRouteKind.detail:
+        return _buildWall(route);
+    }
+  }
+
+  Widget _buildWall(AppRoute route) {
+    final infinite =
+        route.kind == AppRouteKind.wall &&
+        _controller.searchQuery.isEmpty &&
+        _controller.items.length >= 8;
+
+    final wall = InfiniteWallWidget(
+      items: _controller.items,
+      controller: _camera,
+      imagePool: _imagePool,
+      infinite: infinite,
+      hasMore: _controller.hasMore,
+      selectedPath: _controller.selectedPath,
+      onSelect: _controller.selectItem,
+      onOpenDetail: _openDetail,
+      onLoadMore: () => unawaited(_controller.loadMore()),
+      onToggleFavorite: (item) => unawaited(_controller.toggleFavorite(item)),
+      hitTester: _wallHitTester,
+      tagCounts: _tagCounts(),
+    );
+
+    if (!widget.enableWindowChrome) return wall;
+
+    return ContextMenuWidget(
+      hitTestBehavior: HitTestBehavior.translucent,
+      menuProvider: (request) {
+        final item =
+            _wallHitTester.hitTestGlobal(request.location) ??
+            _controller.selectedItem;
+        if (item == null) return null;
+        return buildItemMenu(
+          item,
+          controller: _controller,
+          onOpenDetail: () => _openDetailFromMenu(item),
+        );
+      },
+      child: wall,
+    );
+  }
+
+  Map<String, int> _tagCounts() {
+    final facets = _controller.summary?.tagFacets;
+    if (facets == null || facets.isEmpty) return const <String, int>{};
+    return <String, int>{for (final facet in facets) facet.name: facet.count};
+  }
+
+  Widget _buildInspector() {
+    if (!_controller.inspectorOpen) return const SizedBox.shrink();
+    return Positioned(
+      top: 0,
+      right: 0,
+      bottom: 0,
+      child: TweenAnimationBuilder<double>(
+        tween: Tween<double>(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOutCubic,
+        builder: (context, value, child) {
+          return FractionalTranslation(
+            translation: Offset(1 - value, 0),
+            child: Opacity(opacity: value, child: child),
+          );
+        },
+        child: InspectorPanel(controller: _controller),
+      ),
+    );
+  }
+
+  Widget _buildToast() {
+    final message = _controller.toastMessage;
+    if (message == null || message.isEmpty) return const SizedBox.shrink();
+    return Positioned(
+      right: _controller.inspectorOpen ? 338 : 18,
+      bottom: 18,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 430),
+        child: FrostedSurface(
+          borderRadius: const BorderRadius.all(Radius.circular(12)),
+          padding: const EdgeInsets.fromLTRB(14, 9, 9, 9),
+          boxShadow: const <BoxShadow>[
+            BoxShadow(
+              color: Color(0x66000000),
+              blurRadius: 22,
+              offset: Offset(0, 8),
+            ),
+          ],
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              const Icon(
+                Icons.info_outline_rounded,
+                size: 15,
+                color: KanalibColors.accent,
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  message,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: KanalibColors.ink,
+                    fontSize: 11.5,
+                  ),
+                ),
+              ),
+              if (_controller.canUndo) ...<Widget>[
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: () => unawaited(_controller.undo()),
+                  style: TextButton.styleFrom(
+                    foregroundColor: KanalibColors.accent,
+                    minimumSize: const Size(0, 26),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    textStyle: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  child: const Text('撤销'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+String _stageKey(AppRoute route) {
+  switch (route.kind) {
+    case AppRouteKind.tags:
+      return 'tags';
+    case AppRouteKind.favs:
+      return 'favs';
+    case AppRouteKind.ratings:
+      return 'ratings';
+    case AppRouteKind.groups:
+      return 'groups';
+    case AppRouteKind.wall:
+      return 'wall';
+    case AppRouteKind.tag:
+      return 'tag:${route.arg}';
+    case AppRouteKind.fav:
+      return 'fav';
+    case AppRouteKind.rating:
+      return 'rating:${route.arg}';
+    case AppRouteKind.group:
+      return 'group:${route.arg}';
+    case AppRouteKind.detail:
+      return 'detail';
+  }
+}
+
+int? _starForKey(LogicalKeyboardKey key) {
+  if (key == LogicalKeyboardKey.digit0 || key == LogicalKeyboardKey.numpad0) {
+    return 0;
+  }
+  if (key == LogicalKeyboardKey.digit1 || key == LogicalKeyboardKey.numpad1) {
+    return 1;
+  }
+  if (key == LogicalKeyboardKey.digit2 || key == LogicalKeyboardKey.numpad2) {
+    return 2;
+  }
+  if (key == LogicalKeyboardKey.digit3 || key == LogicalKeyboardKey.numpad3) {
+    return 3;
+  }
+  if (key == LogicalKeyboardKey.digit4 || key == LogicalKeyboardKey.numpad4) {
+    return 4;
+  }
+  if (key == LogicalKeyboardKey.digit5 || key == LogicalKeyboardKey.numpad5) {
+    return 5;
+  }
+  return null;
+}

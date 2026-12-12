@@ -1,0 +1,583 @@
+//! Unit tests for the FFI adapter.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+use kanalib_core::db::Db;
+use kanalib_core::media::ContentHashes;
+use kanalib_core::model::TagHit;
+
+use super::actions::{
+    add_tag, get_setting, remove_tag, set_favorite, set_setting, set_star, undo_last,
+};
+use super::library::{
+    get_item_detail, get_library_summary, init_library_with_data_root, query_wall, reload_rules,
+    runtime, shutdown_library,
+};
+use super::types::{LibrarySummaryDto, WallPageDto, WallQueryDto};
+
+static TEST_SERIAL: Mutex<()> = Mutex::new(());
+
+struct Seed {
+    name: &'static str,
+    width: u32,
+    height: u32,
+    mtime: u64,
+    group: &'static str,
+    rating: &'static str,
+    tags: &'static [&'static str],
+    manual: &'static [&'static str],
+    star: u8,
+    favorite: bool,
+    captured: Option<u64>,
+}
+
+const SEEDS: &[Seed] = &[
+    Seed {
+        name: "alpha.jpg",
+        width: 800,
+        height: 600,
+        mtime: 100,
+        group: "Portrait",
+        rating: "R18",
+        tags: &["sunset", "blue"],
+        manual: &[],
+        star: 1,
+        favorite: false,
+        captured: Some(111),
+    },
+    Seed {
+        name: "beta.jpg",
+        width: 1920,
+        height: 1080,
+        mtime: 200,
+        group: "Landscape",
+        rating: "ALL",
+        tags: &["sunset"],
+        manual: &[],
+        star: 5,
+        favorite: true,
+        captured: None,
+    },
+    Seed {
+        name: "gamma.jpg",
+        width: 600,
+        height: 1200,
+        mtime: 300,
+        group: "Portrait",
+        rating: "R18",
+        tags: &["mist"],
+        manual: &[],
+        star: 3,
+        favorite: false,
+        captured: None,
+    },
+    Seed {
+        name: "delta.jpg",
+        width: 1000,
+        height: 1000,
+        mtime: 50,
+        group: "People",
+        rating: "",
+        tags: &["blue", "secret"],
+        manual: &[],
+        star: 0,
+        favorite: true,
+        captured: None,
+    },
+    Seed {
+        name: "epsilon.jpg",
+        width: 4000,
+        height: 1000,
+        mtime: 400,
+        group: "Panorama",
+        rating: "ALL",
+        tags: &["sunset", "excluded_word"],
+        manual: &[],
+        star: 2,
+        favorite: false,
+        captured: None,
+    },
+    Seed {
+        name: "zeta.jpg",
+        width: 500,
+        height: 1500,
+        mtime: 250,
+        group: "Portrait",
+        rating: "R18",
+        tags: &["mist"],
+        manual: &["curated"],
+        star: 4,
+        favorite: false,
+        captured: None,
+    },
+];
+
+struct TestLibrary {
+    _guard: MutexGuard<'static, ()>,
+    root: PathBuf,
+    images: PathBuf,
+}
+
+impl TestLibrary {
+    fn image(&self, name: &str) -> String {
+        self.images.join(name).to_string_lossy().to_string()
+    }
+}
+
+impl Drop for TestLibrary {
+    fn drop(&mut self) {
+        let _ = shutdown_library();
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn test_library(tag: &str) -> TestLibrary {
+    let guard = TEST_SERIAL
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let root =
+        std::env::temp_dir().join(format!("kanalib-ffi-{}-{tag}-{stamp}", std::process::id()));
+    let images = root.join("library");
+    std::fs::create_dir_all(&images).expect("create library root");
+    let images = std::path::absolute(&images).unwrap_or(images);
+    seed_library(&root, &images).expect("seed library");
+    let summary = init_library_with_data_root(root.clone(), Some(images.clone()), None)
+        .expect("init library");
+    assert_eq!(
+        summary.total_items,
+        u32::try_from(SEEDS.len()).unwrap_or_default(),
+        "fixture should be fully visible before rules are loaded"
+    );
+    TestLibrary {
+        _guard: guard,
+        root,
+        images,
+    }
+}
+
+fn seed_library(root: &Path, images: &Path) -> anyhow::Result<()> {
+    let db_path = root.join(".kanalib").join("kanalib.db");
+    std::fs::create_dir_all(root.join(".kanalib").join("thumbs"))?;
+    let db = Db::open(&db_path)?;
+    let folder = images.to_string_lossy().to_string();
+    for (index, seed) in SEEDS.iter().enumerate() {
+        let index = u64::try_from(index).unwrap_or_default();
+        let path = images.join(seed.name);
+        std::fs::write(&path, b"seed")?;
+        let thumb = root
+            .join(".kanalib")
+            .join("thumbs")
+            .join(format!("{index}-512.jpg"));
+        let tile = root
+            .join(".kanalib")
+            .join("thumbs")
+            .join(format!("{index}-512-t256.jpg"));
+        std::fs::write(&thumb, b"thumb")?;
+        std::fs::write(&tile, b"tile")?;
+        let hashes = ContentHashes {
+            sha1: format!("sha1-{index}"),
+            blake3: format!("blake3-{index}"),
+            phash: 0x0123_4567_89ab_cdef_u64 ^ index,
+            decode_ok: true,
+            decode_error: None,
+        };
+        let mut asset = db.upsert_meta(
+            &folder,
+            &path,
+            Some(&thumb),
+            seed.width,
+            seed.height,
+            1000 + index,
+            seed.mtime,
+            &hashes,
+            true,
+        )?;
+        asset.group = seed.group.to_string();
+        asset.rating = seed.rating.to_string();
+        asset.tags = seed
+            .tags
+            .iter()
+            .map(|name| TagHit {
+                tag: name.to_string(),
+                category: "general".to_string(),
+                score: 0.9,
+                vocab_index: None,
+            })
+            .collect();
+        db.update_tags(&asset)?;
+        let paths = vec![path.clone()];
+        for tag in seed.manual {
+            db.add_manual_tags(&paths, tag, "manual")?;
+        }
+        if seed.favorite {
+            db.set_favorite(&paths, true)?;
+        }
+        if seed.star > 0 {
+            db.set_star(&paths, seed.star)?;
+        }
+        if let Some(captured) = seed.captured {
+            db.set_exif(&path, Some(captured), "{\"camera\":\"seed\"}")?;
+        }
+    }
+    Ok(())
+}
+
+fn base_query() -> WallQueryDto {
+    WallQueryDto {
+        sort: "name".to_string(),
+        ascending: true,
+        limit: 100,
+        ..WallQueryDto::default()
+    }
+}
+
+fn names(page: &WallPageDto) -> Vec<String> {
+    page.items.iter().map(|item| item.title.clone()).collect()
+}
+
+fn sorted_names(names: &[&str]) -> Vec<String> {
+    let mut values = names
+        .iter()
+        .map(|name| (*name).to_string())
+        .collect::<Vec<_>>();
+    values.sort();
+    values
+}
+
+#[test]
+fn query_wall_applies_text_tag_group_rating_and_favorite_filters() {
+    let fixture = test_library("filters");
+    let _ = &fixture;
+
+    let mut query = base_query();
+    query.q = Some("sunset -blue".to_string());
+    assert_eq!(
+        names(&query_wall(query).unwrap()),
+        vec!["beta.jpg", "epsilon.jpg"]
+    );
+
+    let mut query = base_query();
+    query.q = Some("-sunset".to_string());
+    assert_eq!(
+        names(&query_wall(query).unwrap()),
+        vec!["delta.jpg", "gamma.jpg", "zeta.jpg"]
+    );
+
+    let mut query = base_query();
+    query.q = Some("tag:sunset group:panorama".to_string());
+    assert_eq!(names(&query_wall(query).unwrap()), vec!["epsilon.jpg"]);
+
+    let mut query = base_query();
+    query.tag = Some("SUNSET".to_string());
+    assert_eq!(
+        names(&query_wall(query).unwrap()),
+        vec!["alpha.jpg", "beta.jpg", "epsilon.jpg"]
+    );
+
+    let mut query = base_query();
+    query.group = Some("portrait".to_string());
+    assert_eq!(
+        names(&query_wall(query).unwrap()),
+        vec!["alpha.jpg", "gamma.jpg", "zeta.jpg"]
+    );
+
+    let mut query = base_query();
+    query.rating = Some("r18".to_string());
+    assert_eq!(
+        names(&query_wall(query).unwrap()),
+        vec!["alpha.jpg", "gamma.jpg", "zeta.jpg"]
+    );
+
+    let mut query = base_query();
+    query.favorite_only = true;
+    assert_eq!(
+        names(&query_wall(query).unwrap()),
+        vec!["beta.jpg", "delta.jpg"]
+    );
+}
+
+#[test]
+fn query_wall_sorts_by_supported_keys() {
+    let fixture = test_library("sorting");
+    let _ = &fixture;
+
+    let sorted = |sort: &str, ascending: bool, seed: i64| {
+        let mut query = base_query();
+        query.sort = sort.to_string();
+        query.ascending = ascending;
+        query.seed = seed;
+        names(&query_wall(query).unwrap())
+    };
+
+    assert_eq!(
+        sorted("time", true, 0),
+        vec![
+            "delta.jpg",
+            "alpha.jpg",
+            "beta.jpg",
+            "zeta.jpg",
+            "gamma.jpg",
+            "epsilon.jpg"
+        ]
+    );
+    assert_eq!(
+        sorted("updated", true, 0),
+        vec![
+            "delta.jpg",
+            "alpha.jpg",
+            "beta.jpg",
+            "zeta.jpg",
+            "gamma.jpg",
+            "epsilon.jpg"
+        ]
+    );
+    assert_eq!(
+        sorted("name", true, 0),
+        vec![
+            "alpha.jpg",
+            "beta.jpg",
+            "delta.jpg",
+            "epsilon.jpg",
+            "gamma.jpg",
+            "zeta.jpg"
+        ]
+    );
+    assert_eq!(
+        sorted("stars", true, 0),
+        vec![
+            "delta.jpg",
+            "alpha.jpg",
+            "epsilon.jpg",
+            "gamma.jpg",
+            "zeta.jpg",
+            "beta.jpg"
+        ]
+    );
+    assert_eq!(
+        sorted("resolution", true, 0),
+        vec![
+            "alpha.jpg",
+            "gamma.jpg",
+            "zeta.jpg",
+            "delta.jpg",
+            "beta.jpg",
+            "epsilon.jpg"
+        ]
+    );
+    assert_eq!(
+        sorted("aspect", true, 0),
+        vec![
+            "zeta.jpg",
+            "gamma.jpg",
+            "delta.jpg",
+            "alpha.jpg",
+            "beta.jpg",
+            "epsilon.jpg"
+        ]
+    );
+    assert_eq!(
+        sorted("time", false, 0),
+        vec![
+            "epsilon.jpg",
+            "gamma.jpg",
+            "zeta.jpg",
+            "beta.jpg",
+            "alpha.jpg",
+            "delta.jpg"
+        ]
+    );
+
+    let first = sorted("random", true, 42);
+    assert_eq!(first, sorted("random", true, 42));
+    assert_eq!(
+        sorted_names(&first.iter().map(String::as_str).collect::<Vec<_>>()),
+        sorted_names(&SEEDS.iter().map(|seed| seed.name).collect::<Vec<_>>())
+    );
+    let mut another_seed_differs = false;
+    for seed in 1..=20 {
+        if sorted("random", true, seed) != first {
+            another_seed_differs = true;
+            break;
+        }
+    }
+    assert!(
+        another_seed_differs,
+        "changing the seed should change the order"
+    );
+}
+
+#[test]
+fn query_wall_pages_results() {
+    let fixture = test_library("paging");
+    let _ = &fixture;
+
+    let mut query = base_query();
+    query.limit = 2;
+    let first = query_wall(query.clone()).unwrap();
+    assert_eq!(names(&first), vec!["alpha.jpg", "beta.jpg"]);
+    assert_eq!(first.total, 6);
+    assert!(first.has_more);
+
+    query.offset = 4;
+    let last = query_wall(query.clone()).unwrap();
+    assert_eq!(names(&last), vec!["gamma.jpg", "zeta.jpg"]);
+    assert_eq!(last.total, 6);
+    assert!(!last.has_more);
+
+    query.offset = 6;
+    let beyond = query_wall(query.clone()).unwrap();
+    assert!(beyond.items.is_empty());
+    assert!(!beyond.has_more);
+
+    query.offset = 2;
+    query.limit = 0;
+    let empty_page = query_wall(query).unwrap();
+    assert!(empty_page.items.is_empty());
+    assert!(empty_page.has_more);
+}
+
+#[test]
+fn rules_hide_blacklisted_tags_from_wall_and_summary() {
+    let fixture = test_library("rules");
+    let before = get_library_summary().unwrap();
+    assert_eq!(before.total_items, 6);
+
+    let rules_path = fixture.root.join("rules.toml");
+    std::fs::write(
+        &rules_path,
+        "[rules]\nversion = \"ffi-test\"\n\n[rules.blacklist]\ntags = [\"secret\"]\n",
+    )
+    .unwrap();
+    let summary: LibrarySummaryDto =
+        reload_rules(Some(rules_path.to_string_lossy().to_string())).unwrap();
+    assert_eq!(summary.total_items, 5);
+    assert!(
+        !summary
+            .tag_facets
+            .iter()
+            .any(|facet| facet.name == "secret")
+    );
+    assert!(
+        !summary
+            .group_facets
+            .iter()
+            .any(|facet| facet.key == "People")
+    );
+    let blue = summary
+        .tag_facets
+        .iter()
+        .find(|facet| facet.name == "blue")
+        .expect("blue facet remains");
+    assert_eq!(blue.count, 1);
+
+    let page = query_wall(base_query()).unwrap();
+    assert_eq!(page.total, 5);
+    assert!(!page.items.iter().any(|item| item.title == "delta.jpg"));
+
+    let mut query = base_query();
+    query.q = Some("blue".to_string());
+    assert_eq!(names(&query_wall(query).unwrap()), vec!["alpha.jpg"]);
+
+    let reloaded = reload_rules(None).unwrap();
+    assert_eq!(reloaded.total_items, 6);
+}
+
+#[test]
+fn actions_and_undo_roundtrip_on_temp_library() {
+    let fixture = test_library("actions");
+    let alpha = fixture.image("alpha.jpg");
+    let beta = fixture.image("beta.jpg");
+    let detail = |path: &str| get_item_detail(path.to_string()).unwrap().unwrap();
+
+    let result = set_favorite(vec![alpha.clone()], true).unwrap();
+    assert_eq!(result.affected, 1);
+    assert!(result.can_undo);
+    assert!(result.undo_label.is_some());
+    assert!(detail(&alpha).favorite);
+    let undo = undo_last().unwrap();
+    assert_eq!(undo.affected, 1);
+    assert!(!detail(&alpha).favorite);
+
+    let result = set_star(vec![beta.clone()], 2).unwrap();
+    assert_eq!(result.affected, 1);
+    assert_eq!(detail(&beta).star, 2);
+    assert_eq!(undo_last().unwrap().affected, 1);
+    assert_eq!(detail(&beta).star, 5);
+
+    let result = add_tag(vec![alpha.clone()], "Curated_New".to_string()).unwrap();
+    assert_eq!(result.affected, 1);
+    let item = detail(&alpha);
+    assert!(
+        item.tags
+            .iter()
+            .any(|tag| tag.name == "curated_new" && tag.manual)
+    );
+    assert_eq!(undo_last().unwrap().affected, 1);
+    assert!(
+        !detail(&alpha)
+            .tags
+            .iter()
+            .any(|tag| tag.name == "curated_new")
+    );
+
+    let result = remove_tag(vec![alpha.clone()], "sunset".to_string()).unwrap();
+    assert_eq!(result.affected, 1);
+    assert!(!detail(&alpha).tags.iter().any(|tag| tag.name == "sunset"));
+    assert_eq!(undo_last().unwrap().affected, 1);
+    let item = detail(&alpha);
+    assert!(
+        item.tags
+            .iter()
+            .any(|tag| tag.name == "sunset" && !tag.manual)
+    );
+
+    assert_eq!(get_setting("theme".to_string()).unwrap(), None);
+    set_setting("theme".to_string(), "dark".to_string()).unwrap();
+    assert_eq!(
+        get_setting("theme".to_string()).unwrap(),
+        Some("dark".to_string())
+    );
+}
+
+#[test]
+fn observe_revision_advances_on_every_scan_transition() {
+    let fixture = test_library("revision-transitions");
+    let _ = &fixture;
+    let rt = runtime().expect("runtime");
+
+    let mut previous = rt.observe_revision(7, 6, false, 0);
+    for scanning in [true, false] {
+        let next = rt.observe_revision(7, 6, scanning, 0);
+        assert!(
+            next > previous,
+            "revision must advance when scanning changes to {scanning}"
+        );
+        previous = next;
+    }
+
+    let unchanged = rt.observe_revision(7, 6, false, 0);
+    assert_eq!(unchanged, previous, "identical snapshots must not advance");
+}
+
+#[test]
+fn set_setting_does_not_bump_revision() {
+    let fixture = test_library("settings-revision");
+    let _ = &fixture;
+
+    let baseline = get_library_summary().expect("summary").revision;
+    let stable = get_library_summary().expect("summary").revision;
+    assert_eq!(baseline, stable);
+
+    set_setting("desktop.window.bounds".to_string(), "{}".to_string()).expect("persist setting");
+
+    let after = get_library_summary().expect("summary").revision;
+    assert_eq!(
+        after, baseline,
+        "settings persistence must not trigger a wall reload"
+    );
+}

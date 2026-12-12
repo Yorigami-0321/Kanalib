@@ -1,0 +1,25 @@
+[package]
+name = "kanalib-ffi"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+anyhow = { workspace = true }
+flutter_rust_bridge = "=2.13.0"
+kanalib-core = { path = "../kanalib-core" }
+kanalib-rules = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+log = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

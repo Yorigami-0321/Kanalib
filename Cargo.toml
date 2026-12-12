@@ -2,8 +2,10 @@
 members = [
     ".",
     "crates/kanalib-core",
+    "crates/kanalib-ffi",
     "crates/kanalib-ingest",
     "crates/kanalib-publish",
+    "crates/kanalib-rules",
     "crates/kanalib-sync",
     "crates/kanalib-ui",
     "crates/kanalib-wall-model",
@@ -78,6 +80,7 @@ iso_currency = "0.7"
 isocountry = "0.3"
 jiff = "0.2"
 kanalib-wall-model = { path = "crates/kanalib-wall-model" }
+kanalib-rules = { path = "crates/kanalib-rules" }
 log = "0.4"
 qrcode = { version = "0.14", default-features = false }
 raw-window-handle = "0.6"
