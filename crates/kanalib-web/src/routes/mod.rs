@@ -4,6 +4,7 @@ pub mod desktop;
 pub mod ingest;
 pub mod original;
 pub mod read;
+pub mod rules;
 
 use axum::{
     Router,
@@ -186,6 +187,8 @@ pub fn private_router(state: AppState) -> PrivateRouter {
     let inner = Router::new()
         .route("/api/health", get(read::health))
         .route("/internal/ingest/batch", post(ingest::batch))
+        .route("/internal/rules/status", get(rules::status))
+        .route("/internal/rules/reload", post(rules::reload))
         .route("/internal/ingest/delete", post(ingest::delete_batch))
         .route("/internal/ingest/thumb/{tier}/{file}", post(ingest::thumb))
         .route("/api/desktop/pull", get(desktop::pull))

@@ -76,10 +76,18 @@ pub async fn batch(State(state): State<AppState>, headers: HeaderMap, body: Byte
         return *response;
     }
 
+    let rules = state.rules.current();
     let db_path = state.db_path.as_ref().clone();
     let result = tokio::task::spawn_blocking(move || {
         let mut conn = db::open_write(&db_path)?;
-        db::apply_ingest_batch(&mut conn, &batch_id, &batch, crypto::unix_now())
+        let rule_config = rules.as_deref().map(|loaded| loaded.config.as_ref());
+        db::apply_ingest_batch(
+            &mut conn,
+            &batch_id,
+            &batch,
+            crypto::unix_now(),
+            rule_config,
+        )
     })
     .await;
 

@@ -4,7 +4,11 @@ use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use kanalib_web::{AppState, crypto, db, routes, state::WriteConfig};
+use kanalib_web::{
+    AppState, crypto, db, routes,
+    rules_state::{ReloadOutcome, WebRulesState},
+    state::WriteConfig,
+};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -24,6 +28,10 @@ struct Args {
     /// 可选：静态 SPA 目录（含 index.html）。
     #[arg(long, value_name = "PATH")]
     web: Option<PathBuf>,
+
+    /// 可选：规则文件；配置后启动即全量复核，并每 5 秒热重载。
+    #[arg(long, value_name = "PATH")]
+    rules: Option<PathBuf>,
 
     /// 公开只读 listener，默认仅回环；生产由 Nginx 反代。
     #[arg(long, default_value = "127.0.0.1:8787")]
@@ -98,6 +106,33 @@ async fn main() -> Result<()> {
         tracing::warn!(path = %web.display(), "web root has no index.html");
     }
 
+    let rules_path = args
+        .rules
+        .clone()
+        .or_else(|| std::env::var_os("KANALIB_RULES_FILE").map(PathBuf::from))
+        .filter(|path| !path.as_os_str().is_empty());
+    let rules = if let Some(path) = rules_path.as_ref() {
+        let rules = WebRulesState::load(path.clone())
+            .with_context(|| format!("load rules file {}", path.display()))?;
+        let loaded = rules.current().expect("loaded rules snapshot");
+        let mut conn = db::open(&args.db)?;
+        let report = db::rescreen_all(&mut conn, &loaded.config)
+            .with_context(|| format!("rescreen items with {}", path.display()))?;
+        tracing::info!(
+            path = %path.display(),
+            version = %loaded.version,
+            screened = report.screened,
+            blocked = report.blocked,
+            unblocked = report.unblocked,
+            changed = report.changed,
+            "web rules loaded and applied"
+        );
+        Arc::new(rules)
+    } else {
+        tracing::info!("web rules file is not configured; rule screening is disabled");
+        Arc::new(WebRulesState::empty())
+    };
+
     let writes = WriteConfig {
         ingest_secret: secret(args.ingest_secret, "KANALIB_INGEST_SECRET"),
         box_origin: args
@@ -122,7 +157,12 @@ async fn main() -> Result<()> {
         );
     }
 
-    let state = AppState::new(args.db, args.media, args.web).with_writes(writes);
+    let state = AppState::new(args.db, args.media, args.web)
+        .with_writes(writes)
+        .with_rules(rules.clone());
+    if rules.path().is_some() {
+        tokio::spawn(rule_watcher(state.clone()));
+    }
     let public_listener = tokio::net::TcpListener::bind(args.bind_public)
         .await
         .with_context(|| format!("bind public listener {}", args.bind_public))?;
@@ -188,6 +228,69 @@ fn issue_device(db_path: &std::path::Path, name: &str) -> Result<()> {
     Ok(())
 }
 
+async fn rule_watcher(state: AppState) {
+    #[cfg(unix)]
+    {
+        let mut hup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())
+            .map_err(|error| {
+                tracing::warn!(%error, "SIGHUP handler unavailable; polling only");
+                error
+            })
+            .ok();
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+                _ = async {
+                    if let Some(signal) = hup.as_mut() {
+                        signal.recv().await;
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                } => {}
+            }
+            reload_web_rules(&state).await;
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        loop {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            reload_web_rules(&state).await;
+        }
+    }
+}
+
+async fn reload_web_rules(state: &AppState) {
+    match state.rules.reload_if_changed() {
+        Ok(ReloadOutcome::Reloaded) => {
+            tracing::info!("web rules changed; rescreening items");
+            let Some(loaded) = state.rules.current() else {
+                return;
+            };
+            let db_path = state.db_path.as_ref().clone();
+            let result = tokio::task::spawn_blocking(move || {
+                let mut conn = db::open_write(&db_path)?;
+                db::rescreen_all(&mut conn, &loaded.config)
+            })
+            .await;
+            match result {
+                Ok(Ok(report)) => tracing::info!(
+                    screened = report.screened,
+                    blocked = report.blocked,
+                    unblocked = report.unblocked,
+                    changed = report.changed,
+                    "web rules rescreen finished"
+                ),
+                Ok(Err(error)) => tracing::error!(%error, "web rules rescreen failed"),
+                Err(error) => tracing::error!(%error, "web rules rescreen task failed"),
+            }
+        }
+        Ok(_) => {}
+        Err(error) => {
+            tracing::warn!(%error, "web rules reload failed; previous snapshot remains active");
+        }
+    }
+}
 async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
     tracing::info!("shutdown signal received");

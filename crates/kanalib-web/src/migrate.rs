@@ -98,6 +98,7 @@ fn migrate(conn: &Connection, from: i64, path: &Path) -> Result<()> {
     let result = (|| -> Result<()> {
         conn.execute_batch(SCHEMA_SQL)?;
         ensure_origin_column(conn)?;
+        ensure_rule_columns(conn)?;
         conn.pragma_update(None, "user_version", DB_SCHEMA_VERSION)?;
         Ok(())
     })();
@@ -126,6 +127,30 @@ fn ensure_origin_column(conn: &Connection) -> Result<()> {
             "ALTER TABLE items ADD COLUMN origin TEXT NOT NULL DEFAULT 'ingest'",
             [],
         )?;
+    }
+    Ok(())
+}
+
+/// v3：网页侧独立规则筛查结果。旧库只补列，不改动已有行。
+fn ensure_rule_columns(conn: &Connection) -> Result<()> {
+    let blocked: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'rule_blocked')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !blocked {
+        conn.execute(
+            "ALTER TABLE items ADD COLUMN rule_blocked INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+    let reason: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'rule_reason')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !reason {
+        conn.execute("ALTER TABLE items ADD COLUMN rule_reason TEXT", [])?;
     }
     Ok(())
 }

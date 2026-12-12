@@ -16,6 +16,8 @@ use tower::ServiceExt;
 /// 只允许出现在私网 listener 的路径（方法, 路径）。
 const PRIVATE_ONLY: &[(Method, &str)] = &[
     (Method::POST, "/internal/ingest/batch"),
+    (Method::GET, "/internal/rules/status"),
+    (Method::POST, "/internal/rules/reload"),
     (Method::POST, "/internal/ingest/delete"),
     (Method::POST, "/internal/ingest/thumb/t512/x.jpg"),
     (Method::GET, "/api/desktop/pull"),
@@ -50,6 +52,8 @@ const PUBLIC: &[&str] = &[
 /// 用状态码区分不了「路由存在」和「资源不存在」。
 const PRIVATE_ROUTED: &[(Method, &str)] = &[
     (Method::POST, "/internal/ingest/batch"),
+    (Method::GET, "/internal/rules/status"),
+    (Method::POST, "/internal/rules/reload"),
     (Method::POST, "/internal/ingest/delete"),
     (Method::GET, "/api/desktop/pull"),
     (Method::GET, "/api/health"),

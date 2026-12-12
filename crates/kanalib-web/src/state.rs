@@ -1,11 +1,14 @@
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
+use crate::rules_state::WebRulesState;
+
 #[derive(Clone, Debug)]
 pub struct AppState {
     pub db_path: Arc<PathBuf>,
     pub media_root: Arc<PathBuf>,
     pub web_root: Option<Arc<PathBuf>>,
     pub writes: Arc<WriteConfig>,
+    pub rules: Arc<WebRulesState>,
     pub version: &'static str,
 }
 
@@ -16,12 +19,18 @@ impl AppState {
             media_root: Arc::new(media_root),
             web_root: web_root.map(Arc::new),
             writes: Arc::new(WriteConfig::default()),
+            rules: Arc::new(WebRulesState::empty()),
             version: env!("CARGO_PKG_VERSION"),
         }
     }
 
     pub fn with_writes(mut self, writes: WriteConfig) -> Self {
         self.writes = Arc::new(writes);
+        self
+    }
+
+    pub fn with_rules(mut self, rules: Arc<WebRulesState>) -> Self {
+        self.rules = rules;
         self
     }
 }

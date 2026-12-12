@@ -10,6 +10,7 @@ pub mod migrate;
 pub mod query;
 pub mod response;
 pub mod routes;
+pub mod rules_state;
 pub mod state;
 pub mod thumbs;
 

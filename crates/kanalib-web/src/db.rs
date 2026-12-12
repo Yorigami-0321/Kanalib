@@ -19,7 +19,7 @@ use crate::query::{
 };
 
 /// 网页库自身的 `user_version`，与墙面契约版本 `WALL_CONTRACT_SCHEMA` 无关。
-pub const DB_SCHEMA_VERSION: u32 = 2;
+pub const DB_SCHEMA_VERSION: u32 = 3;
 
 pub const SAMPLE_ITEM_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 pub const SAMPLE_ITEM_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -50,6 +50,8 @@ CREATE TABLE IF NOT EXISTS items (
     revision INTEGER NOT NULL DEFAULT 1,
     deleted INTEGER NOT NULL DEFAULT 0,
     origin TEXT NOT NULL DEFAULT 'ingest',
+    rule_blocked INTEGER NOT NULL DEFAULT 0,
+    rule_reason TEXT,
     created_at INTEGER NOT NULL DEFAULT (unixepoch()),
     updated_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
@@ -427,6 +429,7 @@ const ITEM_FROM: &str = "FROM items i \
 /// 只要求 `items` 别名为 `i`；用相关子查询读取 `works`，因此不依赖外层是否
 /// JOIN 了 `works`，可以直接拼进 `WHERE` 或 `WhereParts`。
 const PUBLIC_ITEM_SQL: &str = "i.deleted = 0 AND i.decision = 'allow' \
+     AND i.rule_blocked = 0 \
      AND (i.work_id IS NULL \
           OR COALESCE((SELECT status FROM works pw WHERE pw.id = i.work_id), 'active') = 'active')";
 
@@ -1218,6 +1221,7 @@ pub fn apply_ingest_batch(
     batch_id: &str,
     batch: &IngestBatch,
     now: i64,
+    rules: Option<&kanalib_rules::RuleConfig>,
 ) -> Result<IngestApply> {
     let tx = conn.transaction()?;
     if !record_batch(
@@ -1251,6 +1255,11 @@ pub fn apply_ingest_batch(
         }
         if let Some(work_id) = &entry.item.work_id {
             works.insert(work_id.clone());
+        }
+    }
+    if let Some(config) = rules {
+        for item_id in &touched {
+            screen_item_row(&tx, item_id, config)?;
         }
     }
     for work_id in &works {
@@ -1328,7 +1337,7 @@ fn refresh_work_cover(tx: &Transaction<'_>, work_id: &str) -> Result<()> {
                   FROM items i
                   LEFT JOIN work_items wi ON wi.item_id = i.id
                  WHERE i.work_id = works.id AND i.deleted = 0
-                   AND i.decision = 'allow'
+                   AND i.decision = 'allow' AND i.rule_blocked = 0
                  ORDER BY COALESCE(wi.page, 2147483647), i.id
                  LIMIT 1)
           WHERE id = ?1",
@@ -1418,13 +1427,24 @@ fn upsert_ingest_item(
     }
 
     if let (Some(author_id), Some(author_name)) = (&item.author_id, &item.author) {
+        let external_id = author_id
+            .strip_prefix(&format!("{}:", batch.source))
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
         tx.execute(
-            "INSERT INTO authors (id, source, name, updated_at)
-             VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO authors (id, source, external_id, name, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(id) DO UPDATE SET
+                external_id = COALESCE(authors.external_id, excluded.external_id),
                 name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE authors.name END,
                 updated_at = excluded.updated_at",
-            params![author_id, &batch.source, author_name.trim(), now],
+            params![
+                author_id,
+                &batch.source,
+                external_id,
+                author_name.trim(),
+                now
+            ],
         )?;
     }
 
@@ -1592,7 +1612,12 @@ pub enum LocalWrite {
 }
 
 /// 写入/更新本地条目；只改元数据，不触碰 `decision`、`star`、`favorite`。
-pub fn upsert_local_item(conn: &mut Connection, item: &LocalItem, now: i64) -> Result<LocalWrite> {
+pub fn upsert_local_item(
+    conn: &mut Connection,
+    item: &LocalItem,
+    now: i64,
+    rules: Option<&kanalib_rules::RuleConfig>,
+) -> Result<LocalWrite> {
     if !valid_item_id(&item.id) {
         anyhow::bail!("invalid item id {}", item.id);
     }
@@ -1689,6 +1714,9 @@ pub fn upsert_local_item(conn: &mut Connection, item: &LocalItem, now: i64) -> R
         )?;
     }
 
+    if let Some(config) = rules {
+        screen_item_row(&tx, &item.id, config)?;
+    }
     refresh_search_index(&tx, std::slice::from_ref(&item.id))?;
     tx.commit()?;
     Ok(match previous {
@@ -1705,6 +1733,7 @@ pub fn finalize_local_item(
     height: u32,
     sharp: u32,
     now: i64,
+    rules: Option<&kanalib_rules::RuleConfig>,
 ) -> Result<bool> {
     let tx = conn.transaction()?;
     let work_id: Option<Option<String>> = tx
@@ -1737,6 +1766,9 @@ pub fn finalize_local_item(
             [&work_id],
         )?;
         refresh_work_cover(&tx, &work_id)?;
+    }
+    if let Some(config) = rules {
+        screen_item_row(&tx, id, config)?;
     }
     refresh_search_index(&tx, &[id.to_string()])?;
     tx.commit()?;
@@ -1842,10 +1874,16 @@ pub struct PushApply {
 }
 
 /// 乐观并发合并：`base_revision` 与服务端当前版本不一致即冲突。
-pub fn apply_push(conn: &mut Connection, updates: &[PushUpdate], now: i64) -> Result<PushApply> {
+pub fn apply_push(
+    conn: &mut Connection,
+    updates: &[PushUpdate],
+    now: i64,
+    rules: Option<&kanalib_rules::RuleConfig>,
+) -> Result<PushApply> {
     let tx = conn.transaction()?;
     let mut apply = PushApply::default();
     let mut search_dirty: Vec<String> = Vec::new();
+    let mut screened: Vec<String> = Vec::new();
     for update in updates {
         let current: Option<(i64, i64, i64, String)> = tx
             .query_row(
@@ -1931,6 +1969,14 @@ pub fn apply_push(conn: &mut Connection, updates: &[PushUpdate], now: i64) -> Re
             }
         }
         apply.applied += 1;
+        screened.push(update.id.clone());
+    }
+    screened.sort();
+    screened.dedup();
+    if let Some(config) = rules {
+        for id in &screened {
+            screen_item_row(&tx, id, config)?;
+        }
     }
     search_dirty.sort();
     search_dirty.dedup();
@@ -2261,4 +2307,244 @@ fn collection_covers(conn: &Connection, id: i64, limit: u32) -> Result<Vec<Strin
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params![id, i64::from(limit)], |row| row.get(0))?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// 全量网页规则复核结果。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RescreenReport {
+    pub screened: u32,
+    pub blocked: u32,
+    pub unblocked: u32,
+    pub changed: u32,
+}
+
+/// 从 `(source, author_id, external_id)` 构造作者候选。
+///
+/// `external_id` 是 Pixiv 等来源的裸 id；`author_id` 可能是 `pixiv:12345`，
+/// 两种写法都要能命中同一份作者黑名单。
+fn author_candidates(
+    source: &str,
+    author_id: Option<&str>,
+    external_id: Option<&str>,
+) -> Vec<String> {
+    let mut candidates = Vec::new();
+    if let Some(external) = external_id.map(str::trim).filter(|value| !value.is_empty()) {
+        candidates.push(external.to_string());
+    }
+    if let Some(author_id) = author_id.map(str::trim).filter(|value| !value.is_empty()) {
+        candidates.push(author_id.to_string());
+        let prefix = format!("{source}:");
+        if let Some(suffix) = author_id
+            .strip_prefix(&prefix)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            candidates.push(suffix.to_string());
+        }
+    }
+    candidates
+}
+
+fn format_rule_reason(outcome: &kanalib_rules::RuleOutcome) -> String {
+    if outcome.matched.is_empty() {
+        outcome.reason.clone()
+    } else {
+        format!("{} ({})", outcome.reason, outcome.matched.join(", "))
+    }
+}
+
+type ScreenRow = (
+    String,
+    String,
+    u32,
+    u32,
+    bool,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+fn load_screen_row(conn: &Connection, id: &str) -> Result<Option<ScreenRow>> {
+    conn.query_row(
+        "SELECT i.id, i.source, i.width, i.height, i.rule_blocked, i.rule_reason,
+                w.author_id, a.external_id
+           FROM items i
+           LEFT JOIN works w ON w.id = i.work_id
+           LEFT JOIN authors a ON a.id = w.author_id
+          WHERE i.id = ?1",
+        [id],
+        |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                as_u32(row.get::<_, i64>(2)?),
+                as_u32(row.get::<_, i64>(3)?),
+                row.get::<_, i64>(4)? != 0,
+                row.get(5)?,
+                row.get(6)?,
+                row.get(7)?,
+            ))
+        },
+    )
+    .optional()
+    .map_err(Into::into)
+}
+
+fn load_screen_tags(conn: &Connection, id: &str) -> Result<Vec<(String, Option<String>)>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT t.name, t.translated_name
+           FROM item_tags it JOIN tags t ON t.id = it.tag_id
+          WHERE it.item_id = ?1",
+    )?;
+    let rows = stmt.query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+fn subject_from_row(
+    row: &ScreenRow,
+    tags: Vec<(String, Option<String>)>,
+) -> kanalib_rules::WebScreenSubject {
+    kanalib_rules::WebScreenSubject {
+        author_ids: author_candidates(&row.1, row.6.as_deref(), row.7.as_deref()),
+        tags,
+        width: row.2,
+        height: row.3,
+    }
+}
+
+/// 对单条已有条目执行网页规则；返回 `rule_blocked`/`rule_reason` 是否变化。
+fn screen_item_row(
+    conn: &Connection,
+    id: &str,
+    config: &kanalib_rules::RuleConfig,
+) -> Result<bool> {
+    let Some(row) = load_screen_row(conn, id)? else {
+        return Ok(false);
+    };
+    let tags = load_screen_tags(conn, id)?;
+    let outcome = kanalib_rules::screen_web(config, &subject_from_row(&row, tags));
+    let blocked = outcome.decision == kanalib_rules::Decision::Block;
+    let reason = blocked.then(|| format_rule_reason(&outcome));
+    if blocked == row.4 && reason == row.5 {
+        return Ok(false);
+    }
+    conn.execute(
+        "UPDATE items SET rule_blocked = ?2, rule_reason = ?3 WHERE id = ?1",
+        params![id, if blocked { 1 } else { 0 }, reason],
+    )?;
+    Ok(true)
+}
+
+/// 全量复核所有未删除条目，并刷新受影响条目的 FTS 索引。
+pub fn rescreen_all(
+    conn: &mut Connection,
+    config: &kanalib_rules::RuleConfig,
+) -> Result<RescreenReport> {
+    let tx = conn.transaction()?;
+    let rows = {
+        let mut stmt = tx.prepare(
+            "SELECT i.id, i.source, i.width, i.height, i.rule_blocked, i.rule_reason,
+                    w.author_id, a.external_id
+               FROM items i
+               LEFT JOIN works w ON w.id = i.work_id
+               LEFT JOIN authors a ON a.id = w.author_id
+              WHERE i.deleted = 0",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                as_u32(row.get::<_, i64>(2)?),
+                as_u32(row.get::<_, i64>(3)?),
+                row.get::<_, i64>(4)? != 0,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<String>>(7)?,
+            ))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+
+    let mut tags_by_item: HashMap<String, Vec<(String, Option<String>)>> = HashMap::new();
+    {
+        let mut stmt = tx.prepare(
+            "SELECT it.item_id, t.name, t.translated_name
+               FROM item_tags it
+               JOIN tags t ON t.id = it.tag_id
+               JOIN items i ON i.id = it.item_id
+              WHERE i.deleted = 0",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (item_id, name, translated) = row?;
+            tags_by_item
+                .entry(item_id)
+                .or_default()
+                .push((name, translated));
+        }
+    }
+
+    let mut report = RescreenReport::default();
+    let mut changed_ids = Vec::new();
+    for row in rows {
+        report.screened += 1;
+        let tags = tags_by_item.remove(&row.0).unwrap_or_default();
+        let outcome = kanalib_rules::screen_web(config, &subject_from_row(&row, tags));
+        let blocked = outcome.decision == kanalib_rules::Decision::Block;
+        let reason = blocked.then(|| format_rule_reason(&outcome));
+        if blocked != row.4 {
+            if blocked {
+                report.blocked += 1;
+            } else {
+                report.unblocked += 1;
+            }
+        }
+        if blocked != row.4 || reason != row.5 {
+            tx.execute(
+                "UPDATE items SET rule_blocked = ?2, rule_reason = ?3 WHERE id = ?1",
+                params![&row.0, if blocked { 1 } else { 0 }, reason],
+            )?;
+            report.changed += 1;
+            changed_ids.push(row.0);
+        }
+    }
+
+    if report.changed > 200 {
+        rebuild_search_index(&tx)?;
+    } else {
+        refresh_search_index(&tx, &changed_ids)?;
+    }
+    tx.commit()?;
+    Ok(report)
+}
+
+/// 增量复核指定条目；调用方负责保证 ID 属于当前库。
+pub fn rescreen_items(
+    conn: &Connection,
+    item_ids: &[String],
+    config: &kanalib_rules::RuleConfig,
+) -> Result<u32> {
+    let mut changed = Vec::new();
+    for id in item_ids {
+        if screen_item_row(conn, id, config)? {
+            changed.push(id.clone());
+        }
+    }
+    refresh_search_index(conn, &changed)?;
+    Ok(as_u32(i64::try_from(changed.len()).unwrap_or(i64::MAX)))
+}
+
+pub fn count_rule_blocked(conn: &Connection) -> Result<u32> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM items WHERE deleted = 0 AND rule_blocked = 1",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(as_u32(count))
 }

@@ -9,6 +9,8 @@ Type=simple
 EnvironmentFile=-/etc/kanalib/web.env
 StateDirectory=kanalib-web
 UMask=0077
+# 独立规则筛查：--rules /etc/kanalib/rules.toml，或在 web.env 设置 KANALIB_RULES_FILE。
+# 配置后启动即全量复核，并每 5 秒检查规则文件变化。
 ExecStart=/usr/local/bin/kanalib-web \
   --db /var/lib/kanalib-web/kanalib-web.db \
   --media /var/lib/kanalib-web/media \

@@ -1467,7 +1467,7 @@ fn ingest_refreshes_page_count_and_cover_without_stale_pointers() {
     let batch: IngestBatch =
         serde_json::from_value(serde_json::json!({"source": "pixiv", "items": [item]}))
             .expect("batch");
-    db::apply_ingest_batch(&mut conn, "b-work-1", &batch, 10).expect("apply");
+    db::apply_ingest_batch(&mut conn, "b-work-1", &batch, 10, None).expect("apply");
     let pages: i64 = conn
         .query_row(
             "SELECT page_count FROM works WHERE id = ?1",
@@ -1486,7 +1486,7 @@ fn ingest_refreshes_page_count_and_cover_without_stale_pointers() {
     let batch: IngestBatch =
         serde_json::from_value(serde_json::json!({"source": "pixiv", "items": [lower]}))
             .expect("batch");
-    db::apply_ingest_batch(&mut conn, "b-work-2", &batch, 11).expect("apply");
+    db::apply_ingest_batch(&mut conn, "b-work-2", &batch, 11, None).expect("apply");
     let pages: i64 = conn
         .query_row(
             "SELECT page_count FROM works WHERE id = ?1",
@@ -1534,7 +1534,7 @@ fn ingest_replay_at_same_revision_keeps_tombstone() {
     let batch: IngestBatch =
         serde_json::from_value(serde_json::json!({"source": "pixiv", "items": [item]}))
             .expect("batch");
-    db::apply_ingest_batch(&mut conn, "b-rev-5", &batch, 10).expect("apply");
+    db::apply_ingest_batch(&mut conn, "b-rev-5", &batch, 10, None).expect("apply");
 
     let delete = IngestDelete {
         source: "pixiv".to_string(),
@@ -1561,7 +1561,8 @@ fn ingest_replay_at_same_revision_keeps_tombstone() {
     let batch: IngestBatch =
         serde_json::from_value(serde_json::json!({"source": "pixiv", "items": [replay]}))
             .expect("batch");
-    let apply = db::apply_ingest_batch(&mut conn, "b-rev-5-replay", &batch, 12).expect("replay");
+    let apply =
+        db::apply_ingest_batch(&mut conn, "b-rev-5-replay", &batch, 12, None).expect("replay");
     assert_eq!(apply.updated, 1);
     assert_eq!(deleted(&conn), 1, "同 revision 重放必须保留删除标记");
 
@@ -1571,7 +1572,7 @@ fn ingest_replay_at_same_revision_keeps_tombstone() {
     let batch: IngestBatch =
         serde_json::from_value(serde_json::json!({"source": "pixiv", "items": [revive]}))
             .expect("batch");
-    db::apply_ingest_batch(&mut conn, "b-rev-6", &batch, 13).expect("revive");
+    db::apply_ingest_batch(&mut conn, "b-rev-6", &batch, 13, None).expect("revive");
     assert_eq!(deleted(&conn), 0, "更高 revision 应覆盖删除标记");
 }
 

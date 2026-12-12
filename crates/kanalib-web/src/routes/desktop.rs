@@ -296,10 +296,12 @@ pub async fn push(
         });
     }
 
+    let rules = state.rules.current();
     let db_path = state.db_path.as_ref().clone();
     let result = tokio::task::spawn_blocking(move || {
         let mut conn = db::open_write(&db_path)?;
-        db::apply_push(&mut conn, &updates, crypto::unix_now())
+        let rule_config = rules.as_deref().map(|loaded| loaded.config.as_ref());
+        db::apply_push(&mut conn, &updates, crypto::unix_now(), rule_config)
     })
     .await;
     match result {
@@ -490,10 +492,12 @@ pub async fn upload(
         } else {
             long_edge
         };
+        let rules = state.rules.current();
         let db_path = state.db_path.as_ref().clone();
         let finalize_id = id.clone();
         let finalized = tokio::task::spawn_blocking(move || {
             let mut conn = db::open_write(&db_path)?;
+            let rule_config = rules.as_deref().map(|loaded| loaded.config.as_ref());
             db::finalize_local_item(
                 &mut conn,
                 &finalize_id,
@@ -501,6 +505,7 @@ pub async fn upload(
                 outcome.height,
                 sharp,
                 crypto::unix_now(),
+                rule_config,
             )
         })
         .await;
@@ -570,13 +575,15 @@ pub async fn items(
         }
     }
 
+    let rules = state.rules.current();
     let db_path = state.db_path.as_ref().clone();
     let applied = tokio::task::spawn_blocking(move || {
         let mut conn = db::open_write(&db_path)?;
         let now = crypto::unix_now();
+        let rule_config = rules.as_deref().map(|loaded| loaded.config.as_ref());
         let mut out = Vec::with_capacity(prepared.len());
         for item in &prepared {
-            match db::upsert_local_item(&mut conn, item, now) {
+            match db::upsert_local_item(&mut conn, item, now, rule_config) {
                 Ok(write) => out.push((item.id.clone(), Some(write), None)),
                 Err(error) => out.push((item.id.clone(), None, Some(error.to_string()))),
             }
