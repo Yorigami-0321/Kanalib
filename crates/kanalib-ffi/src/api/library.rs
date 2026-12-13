@@ -96,7 +96,7 @@ impl Runtime {
         Ok(())
     }
 
-    fn clear_caches(&self) {
+    pub(crate) fn invalidate_summary_cache(&self) {
         if let Ok(mut guard) = self.summary_cache.lock() {
             *guard = None;
         }
@@ -946,7 +946,7 @@ pub fn reload_rules(rules_file: Option<String>) -> Result<LibrarySummaryDto> {
     rt.rules_generation.fetch_add(1, AtomicOrdering::SeqCst);
     log::info!("kanalib-ffi rules reloaded");
     rt.bump_revision();
-    rt.clear_caches();
+    rt.invalidate_summary_cache();
     summary_for(&rt)
 }
 

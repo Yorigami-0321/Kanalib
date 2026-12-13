@@ -15,6 +15,7 @@ import 'views/bucket_gallery.dart';
 import 'views/command_palette.dart';
 import 'views/detail_view.dart';
 import 'views/inspector_panel.dart';
+import 'views/organize_workspace.dart';
 import 'views/settings_modal.dart';
 import 'views/sidebar.dart';
 import 'views/status_pill.dart';
@@ -36,7 +37,7 @@ class DesktopShellScope extends InheritedNotifier<AppController> {
 }
 
 /// Full Kanalib desktop app; tests mount this with [enableWindowChrome] false.
-class KanalibDesktopApp extends StatelessWidget {
+class KanalibDesktopApp extends StatefulWidget {
   const KanalibDesktopApp({
     super.key,
     required this.backend,
@@ -47,14 +48,25 @@ class KanalibDesktopApp extends StatelessWidget {
   final bool enableWindowChrome;
 
   @override
+  State<KanalibDesktopApp> createState() => _KanalibDesktopAppState();
+}
+
+class _KanalibDesktopAppState extends State<KanalibDesktopApp> {
+  @override
+  void initState() {
+    super.initState();
+    PaintingBinding.instance.imageCache.maximumSizeBytes = 256 << 20;
+  }
+
+  @override
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'Kanalib',
       theme: buildKanalibTheme(),
       home: DesktopShell(
-        backend: backend,
-        enableWindowChrome: enableWindowChrome,
+        backend: widget.backend,
+        enableWindowChrome: widget.enableWindowChrome,
       ),
     );
   }
@@ -236,6 +248,15 @@ class _DesktopShellState extends State<DesktopShell>
       return true;
     }
 
+    if (control &&
+        key == LogicalKeyboardKey.keyB &&
+        !editing &&
+        !_controller.paletteOpen &&
+        !_controller.settingsOpen) {
+      if (event is KeyDownEvent) _controller.toggleOrganizeMode();
+      return true;
+    }
+
     if (_controller.paletteOpen) {
       if (key == LogicalKeyboardKey.escape) {
         if (event is KeyDownEvent) _handleEscape();
@@ -248,6 +269,22 @@ class _DesktopShellState extends State<DesktopShell>
         LogicalKeyboardKey.numpadEnter,
       };
       if (paletteKeys.contains(key)) return false;
+      return true;
+    }
+
+    if (_controller.settingsOpen) {
+      if (key == LogicalKeyboardKey.escape) {
+        if (event is KeyDownEvent) _handleEscape();
+        return true;
+      }
+      return false;
+    }
+
+    if (control &&
+        key == LogicalKeyboardKey.keyA &&
+        !editing &&
+        _controller.organizeMode) {
+      if (event is KeyDownEvent) _controller.selectAllOrganize();
       return true;
     }
 
@@ -396,6 +433,10 @@ class _DesktopShellState extends State<DesktopShell>
       _controller.closeSettings();
       return;
     }
+    if (_controller.organizeMode) {
+      _controller.exitOrganizeMode();
+      return;
+    }
     if (_controller.route.kind == AppRouteKind.detail &&
         _controller.immersive) {
       _controller.toggleImmersive();
@@ -530,9 +571,19 @@ class _DesktopShellState extends State<DesktopShell>
               onToggleMono: _controller.toggleMono,
               onToggleMatte: _controller.toggleMatte,
               onToggleImmersive: _controller.toggleImmersive,
+              onOpenExternally: (path) =>
+                  unawaited(_controller.openExternallyPath(path)),
               mono: _controller.mono,
               matte: _controller.matte,
               immersive: _controller.immersive,
+            ),
+          ),
+        if (_controller.organizeMode)
+          Positioned.fill(
+            left: sidebarWidth,
+            child: OrganizeWorkspace(
+              controller: _controller,
+              enableWindowChrome: widget.enableWindowChrome,
             ),
           ),
         if (!immersiveDetail)

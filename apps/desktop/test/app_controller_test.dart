@@ -288,8 +288,11 @@ class FakeLibraryBackend implements LibraryBackend {
   final List<SourceInfoDto> remoteSources = <SourceInfoDto>[];
   final Set<String> apiKeys = <String>{};
   final List<SavedSearchDto> savedSearches = <SavedSearchDto>[];
+  final Map<int, String> collectionNames = <int, String>{};
+  final Map<int, Set<String>> collectionPaths = <int, Set<String>>{};
   int _nextSourceId = 10;
   int _nextSavedId = 1;
+  int _nextCollectionId = 1;
 
   WallQueryDto? get lastQuery => queries.isEmpty ? null : queries.last;
 
@@ -319,6 +322,12 @@ class FakeLibraryBackend implements LibraryBackend {
       }
       if (query.group != null && item.group != query.group) return false;
       if (query.rating != null && item.rating != query.rating) return false;
+      if (query.collectionId != null &&
+          !(collectionPaths[query.collectionId] ?? const <String>{}).contains(
+            item.path,
+          )) {
+        return false;
+      }
       final term = query.q?.toLowerCase();
       if (term != null &&
           term.isNotEmpty &&
@@ -555,10 +564,7 @@ class FakeLibraryBackend implements LibraryBackend {
           hasApiKey: false,
         ),
       for (final source in remoteSources)
-        _copySource(
-          source,
-          hasApiKey: apiKeys.contains('${source.id}'),
-        ),
+        _copySource(source, hasApiKey: apiKeys.contains('${source.id}')),
     ];
   }
 
@@ -758,9 +764,7 @@ class FakeLibraryBackend implements LibraryBackend {
   }
 
   @override
-  Future<ProtectedPreviewDto> addProtectedEntry({
-    required String entry,
-  }) async {
+  Future<ProtectedPreviewDto> addProtectedEntry({required String entry}) async {
     return const ProtectedPreviewDto(matched: 0, total: 0);
   }
 
@@ -776,11 +780,7 @@ class FakeLibraryBackend implements LibraryBackend {
 
   @override
   Future<BackupPlanDto> getBackupPlan() async {
-    return const BackupPlanDto(
-      enabled: true,
-      frequency: 'daily',
-      keepFiles: 5,
-    );
+    return const BackupPlanDto(enabled: true, frequency: 'daily', keepFiles: 5);
   }
 
   @override
@@ -800,11 +800,7 @@ class FakeLibraryBackend implements LibraryBackend {
       running: false,
       pendingRestore: hint == null
           ? null
-          : PendingRestoreDto(
-              candidate: hint,
-              staged: hint,
-              userVersion: 1,
-            ),
+          : PendingRestoreDto(candidate: hint, staged: hint, userVersion: 1),
     );
   }
 
@@ -984,6 +980,197 @@ class FakeLibraryBackend implements LibraryBackend {
     log.add('deleteSavedSearch');
     savedSearches.removeWhere((saved) => saved.id == id);
     _bump();
+  }
+
+  @override
+  Future<List<CollectionDto>> listCollections() async {
+    final ids = collectionNames.keys.toList()..sort();
+    return <CollectionDto>[for (final id in ids) _collectionDto(id)];
+  }
+
+  @override
+  Future<CollectionDto> createCollection({required String name}) async {
+    log.add('createCollection');
+    final id = _nextCollectionId++;
+    collectionNames[id] = name.trim();
+    collectionPaths[id] = <String>{};
+    _bump();
+    return _collectionDto(id);
+  }
+
+  @override
+  Future<void> renameCollection({required int id, required String name}) async {
+    log.add('renameCollection');
+    if (collectionNames.containsKey(id)) {
+      collectionNames[id] = name.trim();
+      _bump();
+    }
+  }
+
+  @override
+  Future<void> deleteCollection({required int id}) async {
+    log.add('deleteCollection');
+    collectionNames.remove(id);
+    collectionPaths.remove(id);
+    _bump();
+  }
+
+  @override
+  Future<Int64List> getAssetCollections({required String path}) async {
+    final ids = <int>[
+      for (final entry in collectionPaths.entries)
+        if (entry.value.contains(path)) entry.key,
+    ];
+    return Int64List.fromList(ids);
+  }
+
+  @override
+  Future<BigInt> addAssetsToCollection({
+    required int id,
+    required List<String> paths,
+  }) async {
+    log.add('addAssetsToCollection');
+    final members = collectionPaths.putIfAbsent(id, () => <String>{});
+    var added = 0;
+    for (final path in paths) {
+      if (members.add(path)) added++;
+    }
+    _bump();
+    return BigInt.from(added);
+  }
+
+  @override
+  Future<BigInt> removeAssetsFromCollection({
+    required int id,
+    required List<String> paths,
+  }) async {
+    log.add('removeAssetsFromCollection');
+    final members = collectionPaths.putIfAbsent(id, () => <String>{});
+    var removed = 0;
+    for (final path in paths) {
+      if (members.remove(path)) removed++;
+    }
+    _bump();
+    return BigInt.from(removed);
+  }
+
+  @override
+  Future<BigInt> exportCollectionPaths({
+    required int id,
+    required String destPath,
+  }) async {
+    log.add('exportCollectionPaths');
+    return BigInt.from(collectionPaths[id]?.length ?? 0);
+  }
+
+  @override
+  Future<BigInt> batchSetFavorite({
+    required List<String> paths,
+    required bool favorite,
+  }) async {
+    log.add('batchSetFavorite');
+    _replaceWhere(paths, (item) => _copyItem(item, favorite: favorite));
+    _bump();
+    return BigInt.from(paths.length);
+  }
+
+  @override
+  Future<BigInt> batchSetStar({
+    required List<String> paths,
+    required int star,
+  }) async {
+    log.add('batchSetStar');
+    _replaceWhere(paths, (item) => _copyItem(item, star: star));
+    _bump();
+    return BigInt.from(paths.length);
+  }
+
+  @override
+  Future<BigInt> batchAddTag({
+    required List<String> paths,
+    required String tag,
+  }) async {
+    log.add('batchAddTag');
+    _replaceWhere(paths, (item) {
+      if (item.tags.any((entry) => entry.name == tag)) return item;
+      return _copyItem(
+        item,
+        tags: <TagItemDto>[
+          ...item.tags,
+          TagItemDto(name: tag, category: 'manual', score: 0, manual: true),
+        ],
+      );
+    });
+    _bump();
+    return BigInt.from(paths.length);
+  }
+
+  @override
+  Future<BigInt> batchRemoveTag({
+    required List<String> paths,
+    required String tag,
+  }) async {
+    log.add('batchRemoveTag');
+    _replaceWhere(
+      paths,
+      (item) => _copyItem(
+        item,
+        tags: item.tags.where((entry) => entry.name != tag).toList(),
+      ),
+    );
+    _bump();
+    return BigInt.from(paths.length);
+  }
+
+  @override
+  Future<BigInt> exportAssets({
+    required List<String> paths,
+    required String format,
+    required String destPath,
+  }) async {
+    log.add('exportAssets:$format');
+    return BigInt.from(paths.length);
+  }
+
+  @override
+  Future<String> repairAsset({required String path}) async {
+    log.add('repairAsset');
+    return '已修复原文件';
+  }
+
+  @override
+  Future<String> exportRepairedCopy({
+    required String path,
+    required String outputPath,
+  }) async {
+    log.add('exportRepairedCopy');
+    return '已导出修复副本';
+  }
+
+  @override
+  Future<bool> ffmpegAvailable() async => true;
+
+  CollectionDto _collectionDto(int id) {
+    final members = collectionPaths[id] ?? const <String>{};
+    final ordered = members.toList()..sort();
+    WallItemDto? cover;
+    for (final path in ordered) {
+      for (final item in _items) {
+        if (item.path == path) {
+          cover = item;
+          break;
+        }
+      }
+      if (cover != null) break;
+    }
+    return CollectionDto(
+      id: id,
+      name: collectionNames[id] ?? '相册 $id',
+      count: BigInt.from(members.length),
+      coverPath: cover?.path,
+      coverThumb256: cover?.thumb256,
+      coverThumb512: cover?.thumb512,
+    );
   }
 
   void appendExternal(WallItemDto item) {

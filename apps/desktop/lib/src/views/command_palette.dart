@@ -154,6 +154,44 @@ class _CommandPaletteState extends State<CommandPalette> {
     await widget.controller.addRoots([path]);
   }
 
+  Future<void> _createCollection() async {
+    final text = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          backgroundColor: _surfaceHigh,
+          title: const Text('新建相册', style: TextStyle(color: _text)),
+          content: TextField(
+            key: const ValueKey<String>('palette-new-album-field'),
+            controller: text,
+            autofocus: true,
+            style: const TextStyle(color: _text),
+            decoration: const InputDecoration(
+              hintText: '相册名称',
+              hintStyle: TextStyle(color: _muted),
+            ),
+            onSubmitted: (value) => Navigator.of(context).pop(value),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              key: const ValueKey<String>('palette-new-album-confirm'),
+              onPressed: () => Navigator.of(context).pop(text.text),
+              child: const Text('创建'),
+            ),
+          ],
+        );
+      },
+    );
+    text.dispose();
+    if (name == null || name.trim().isEmpty) return;
+    await widget.controller.createCollection(name);
+  }
+
   void _insertSyntax(String token) {
     final current = _textController.text;
     final needsSpace =
@@ -279,6 +317,33 @@ class _CommandPaletteState extends State<CommandPalette> {
       }
     }
 
+    final albums = controller.collections.where((collection) {
+      if (term.isEmpty) return true;
+      return collection.name.toLowerCase().contains(term);
+    });
+    for (final collection in albums) {
+      entries.add(
+        _PaletteEntry(
+          label: collection.name,
+          meta: '手动相册 · ${collection.count} 张',
+          icon: Icons.photo_album_outlined,
+          badge: '▤',
+          section: '手动相册',
+          onSelect: () => unawaited(controller.openCollection(collection)),
+        ),
+      );
+    }
+    entries.add(
+      _PaletteEntry(
+        label: '新建相册',
+        meta: '创建手动相册并加入整理流程',
+        icon: Icons.create_new_folder_outlined,
+        badge: '+',
+        section: '手动相册',
+        onSelect: () => unawaited(_createCollection()),
+      ),
+    );
+
     final routes = <_PaletteEntry>[
       _PaletteEntry(
         label: '全部图片墙',
@@ -389,6 +454,14 @@ class _CommandPaletteState extends State<CommandPalette> {
     }
 
     final actions = <_PaletteEntry>[
+      _PaletteEntry(
+        label: controller.organizeMode ? '退出批量整理模式 (Esc)' : '进入批量整理模式 (Ctrl+B)',
+        meta: '在独立工作区中多选、打标与整理相册',
+        icon: Icons.checklist_rounded,
+        badge: 'B',
+        section: '快捷操作',
+        onSelect: controller.toggleOrganizeMode,
+      ),
       _PaletteEntry(
         label: '打开设置与图库管理（Ctrl+,）',
         meta: '来源、扫描过滤、规则、备份与诊断',
@@ -826,10 +899,7 @@ class _PaletteChip extends StatelessWidget {
           children: <Widget>[
             Icon(icon, size: 11, color: _muted),
             const SizedBox(width: 5),
-            Text(
-              label,
-              style: const TextStyle(color: _text, fontSize: 10),
-            ),
+            Text(label, style: const TextStyle(color: _text, fontSize: 10)),
           ],
         ),
       ),

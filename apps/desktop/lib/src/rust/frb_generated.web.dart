@@ -8,6 +8,7 @@
 
 import 'api/actions.dart';
 import 'api/backup.dart';
+import 'api/collections.dart';
 import 'api/library.dart';
 import 'api/saved_searches.dart';
 import 'api/settings.dart';
@@ -90,6 +91,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CacheStatsDto dco_decode_cache_stats_dto(dynamic raw);
 
   @protected
+  CollectionDto dco_decode_collection_dto(dynamic raw);
+
+  @protected
   DataPathsDto dco_decode_data_paths_dto(dynamic raw);
 
   @protected
@@ -115,6 +119,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<BucketFacetDto> dco_decode_list_bucket_facet_dto(dynamic raw);
+
+  @protected
+  List<CollectionDto> dco_decode_list_collection_dto(dynamic raw);
 
   @protected
   List<IgnoreGlobDto> dco_decode_list_ignore_glob_dto(dynamic raw);
@@ -312,6 +319,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CacheStatsDto sse_decode_cache_stats_dto(SseDeserializer deserializer);
 
   @protected
+  CollectionDto sse_decode_collection_dto(SseDeserializer deserializer);
+
+  @protected
   DataPathsDto sse_decode_data_paths_dto(SseDeserializer deserializer);
 
   @protected
@@ -341,6 +351,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<BucketFacetDto> sse_decode_list_bucket_facet_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<CollectionDto> sse_decode_list_collection_dto(
     SseDeserializer deserializer,
   );
 
@@ -595,6 +610,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_cache_stats_dto(CacheStatsDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_collection_dto(CollectionDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_data_paths_dto(DataPathsDto self, SseSerializer serializer);
 
   @protected
@@ -630,6 +648,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_bucket_facet_dto(
     List<BucketFacetDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_collection_dto(
+    List<CollectionDto> self,
     SseSerializer serializer,
   );
 

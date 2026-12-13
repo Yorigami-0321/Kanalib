@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
@@ -98,9 +99,7 @@ class _InspectorPanelState extends State<InspectorPanel> {
               child: Material(
                 color: Colors.transparent,
                 child: item == null
-                    ? _EmptyInspector(
-                        onClose: widget.controller.closeInspector,
-                      )
+                    ? _EmptyInspector(onClose: widget.controller.closeInspector)
                     : _InspectorBody(
                         controller: widget.controller,
                         item: item,
@@ -125,12 +124,7 @@ class _EmptyInspector extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        _Header(
-          title: '',
-          filename: '',
-          onClose: onClose,
-          empty: true,
-        ),
+        _Header(title: '', filename: '', onClose: onClose, empty: true),
         const Expanded(
           child: Center(
             child: Padding(
@@ -166,6 +160,7 @@ class _InspectorBody extends StatefulWidget {
 class _InspectorBodyState extends State<_InspectorBody> {
   bool _expanded = false;
   bool _moreOpen = false;
+  bool _editing = false;
 
   @override
   void didUpdateWidget(covariant _InspectorBody oldWidget) {
@@ -173,13 +168,15 @@ class _InspectorBodyState extends State<_InspectorBody> {
     if (oldWidget.item.path != widget.item.path) {
       _expanded = false;
       _moreOpen = false;
+      _editing = false;
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
-    final groups = _groupedTags(item).where((group) => group.category != 'rating');
+    final groups = _groupedTags(item)
+        .where((group) => group.category != 'rating');
     final primaryGroups = groups
         .where((group) => _primaryCategories.contains(group.category))
         .toList(growable: false);
@@ -235,6 +232,8 @@ class _InspectorBodyState extends State<_InspectorBody> {
           title: heroTitleOf(item),
           filename: fileNameOf(item.path),
           onClose: widget.controller.closeInspector,
+          editing: _editing,
+          onToggleEdit: () => setState(() => _editing = !_editing),
         ),
         Expanded(
           child: SingleChildScrollView(
@@ -255,6 +254,8 @@ class _InspectorBodyState extends State<_InspectorBody> {
                         : () => widget.controller.goGroup(item.group),
                   ),
                 ),
+                if (_editing)
+                  _EditPanel(controller: widget.controller, item: item),
                 _Section(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -262,8 +263,7 @@ class _InspectorBodyState extends State<_InspectorBody> {
                       Row(
                         children: <Widget>[
                           const Expanded(child: _SectionTitle('标签')),
-                          if (totalTags > 0)
-                            _CopyTagsButton(tags: item.tags),
+                          if (totalTags > 0) _CopyTagsButton(tags: item.tags),
                         ],
                       ),
                       const SizedBox(height: 10),
@@ -282,8 +282,7 @@ class _InspectorBodyState extends State<_InspectorBody> {
                             tags: group.tags,
                             hidden: group.hidden,
                             onTag: widget.controller.goTag,
-                            onShowMore: () =>
-                                setState(() => _expanded = true),
+                            onShowMore: () => setState(() => _expanded = true),
                           ),
                           if (group != visibleGroups.last)
                             const SizedBox(height: 11),
@@ -293,8 +292,7 @@ class _InspectorBodyState extends State<_InspectorBody> {
                           _TagToggle(
                             expanded: _expanded,
                             total: primaryTotal,
-                            onTap: () =>
-                                setState(() => _expanded = !_expanded),
+                            onTap: () => setState(() => _expanded = !_expanded),
                           ),
                         ],
                       ],
@@ -346,12 +344,16 @@ class _Header extends StatelessWidget {
     required this.filename,
     required this.onClose,
     this.empty = false,
+    this.editing = false,
+    this.onToggleEdit,
   });
 
   final String title;
   final String filename;
   final VoidCallback onClose;
   final bool empty;
+  final bool editing;
+  final VoidCallback? onToggleEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -402,6 +404,31 @@ class _Header extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 10),
+          if (!empty && onToggleEdit != null) ...<Widget>[
+            IconButton(
+              key: const ValueKey<String>('inspector-edit-toggle'),
+              tooltip: editing ? '完成编辑' : '编辑信息',
+              onPressed: onToggleEdit,
+              padding: EdgeInsets.zero,
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+              style: IconButton.styleFrom(
+                foregroundColor: editing
+                    ? KanalibColors.accent
+                    : _ink.withValues(alpha: 0.58),
+                backgroundColor: editing
+                    ? KanalibColors.accent.withValues(alpha: 0.14)
+                    : _ink.withValues(alpha: 0.06),
+                hoverColor: _ink.withValues(alpha: 0.12),
+                shape: const CircleBorder(),
+              ),
+              icon: Icon(
+                editing ? Icons.check_rounded : Icons.edit_outlined,
+                size: 15,
+              ),
+            ),
+            const SizedBox(width: 6),
+          ],
           InkWell(
             key: const ValueKey<String>('inspector-close'),
             onTap: onClose,
@@ -444,7 +471,10 @@ class _MetaGrid extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        _MetaRow(label: '尺寸', child: _metaValue(formatSize(item.width, item.height))),
+        _MetaRow(
+          label: '尺寸',
+          child: _metaValue(formatSize(item.width, item.height)),
+        ),
         _MetaRow(label: '日期', child: _metaValue(formatDateTime(item.mtime))),
         _MetaRow(
           label: '分级',
@@ -646,20 +676,19 @@ int _categoryRank(String category) {
   return index < 0 ? _tagOrder.length : index;
 }
 
-String _categoryLabel(String category) =>
-    _categoryLabels[category] ?? category;
+String _categoryLabel(String category) => _categoryLabels[category] ?? category;
 
 List<_TagGroup> _groupedTags(WallItemDto item) {
   final map = <String, List<TagItemDto>>{};
   for (final tag in item.tags) {
     final raw = tag.category.toLowerCase();
-    final category = tag.manual
-        ? 'manual'
-        : (raw.isEmpty ? 'general' : raw);
+    final category = tag.manual ? 'manual' : (raw.isEmpty ? 'general' : raw);
     map.putIfAbsent(category, () => <TagItemDto>[]).add(tag);
   }
   final categories = map.keys.toList()
-    ..sort((left, right) => _categoryRank(left).compareTo(_categoryRank(right)));
+    ..sort(
+      (left, right) => _categoryRank(left).compareTo(_categoryRank(right)),
+    );
   return <_TagGroup>[
     for (final category in categories)
       _TagGroup(
@@ -979,9 +1008,7 @@ _RelatedResult? _relatedOf(WallItemDto item, List<WallItemDto> items) {
         final byShared = right.shared.compareTo(left.shared);
         if (byShared != 0) return byShared;
         final byWeight = right.weight.compareTo(left.weight);
-        return byWeight != 0
-            ? byWeight
-            : left.item.id.compareTo(right.item.id);
+        return byWeight != 0 ? byWeight : left.item.id.compareTo(right.item.id);
       });
       return _RelatedResult(
         _RelatedKind.tag,
@@ -1097,13 +1124,639 @@ class _RelatedTile extends StatelessWidget {
                 fit: BoxFit.cover,
                 gaplessPlayback: true,
                 filterQuality: FilterQuality.medium,
-                errorBuilder: (context, error, stack) => const SizedBox.shrink(),
+                errorBuilder: (context, error, stack) =>
+                    const SizedBox.shrink(),
               ),
           ],
         ),
       ),
     );
   }
+}
+
+class _EditPanel extends StatefulWidget {
+  const _EditPanel({required this.controller, required this.item});
+
+  final AppController controller;
+  final WallItemDto item;
+
+  @override
+  State<_EditPanel> createState() => _EditPanelState();
+}
+
+class _EditPanelState extends State<_EditPanel> {
+  final TextEditingController _tagInput = TextEditingController();
+  final Set<int> _memberships = <int>{};
+  bool _loadingMemberships = true;
+  bool _promptCopied = false;
+  Timer? _promptTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadMemberships());
+  }
+
+  @override
+  void didUpdateWidget(covariant _EditPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.item.path != widget.item.path) {
+      _tagInput.clear();
+      _memberships.clear();
+      unawaited(_loadMemberships());
+    }
+  }
+
+  @override
+  void dispose() {
+    _promptTimer?.cancel();
+    _tagInput.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadMemberships() async {
+    if (mounted) {
+      setState(() => _loadingMemberships = true);
+    }
+    try {
+      final ids = await widget.controller.assetCollectionIds(widget.item.path);
+      if (!mounted) return;
+      setState(() {
+        _memberships
+          ..clear()
+          ..addAll(ids);
+        _loadingMemberships = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loadingMemberships = false);
+    }
+  }
+
+  Future<void> _toggleMembership(CollectionDto collection) async {
+    final id = collection.id.toInt();
+    final paths = <String>[widget.item.path];
+    final wasMember = _memberships.contains(id);
+    setState(() {
+      if (wasMember) {
+        _memberships.remove(id);
+      } else {
+        _memberships.add(id);
+      }
+    });
+    if (wasMember) {
+      await widget.controller.removePathsFromCollection(collection.id, paths);
+    } else {
+      await widget.controller.addPathsToCollection(collection.id, paths);
+    }
+  }
+
+  Future<void> _addTag() async {
+    final value = _tagInput.text.trim();
+    if (value.isEmpty) return;
+    _tagInput.clear();
+    await widget.controller.addTag(widget.item, value);
+  }
+
+  Future<void> _copyPrompt(String prompt) async {
+    await Clipboard.setData(ClipboardData(text: prompt));
+    if (!mounted) return;
+    setState(() => _promptCopied = true);
+    _promptTimer?.cancel();
+    _promptTimer = Timer(const Duration(milliseconds: 1600), () {
+      if (mounted) setState(() => _promptCopied = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.item;
+    final manualTags = item.tags
+        .where((tag) => tag.manual)
+        .toList(growable: false);
+    final exif = _exifFields(item.metadataJson);
+    final prompt = _aiPrompt(item.metadataJson);
+    final damaged = _looksDamaged(item.metadataJson);
+    final collections = widget.controller.collections;
+
+    return _Section(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              const _SectionTitle('编辑'),
+              const Spacer(),
+              Text(
+                widget.controller.isBusy ? '保存中…' : '修改即时保存',
+                style: const TextStyle(color: _muted, fontSize: 10.5),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: <Widget>[
+              InkWell(
+                key: const ValueKey<String>('inspector-edit-favorite'),
+                onTap: () =>
+                    unawaited(widget.controller.toggleFavorite(widget.item)),
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: item.favorite
+                        ? KanalibColors.favorite.withValues(alpha: 0.16)
+                        : _ink.withValues(alpha: 0.06),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: _hairline),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(
+                        item.favorite
+                            ? Icons.favorite_rounded
+                            : Icons.favorite_border_rounded,
+                        size: 15,
+                        color: item.favorite ? KanalibColors.favorite : _muted,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        item.favorite ? '已收藏' : '收藏',
+                        style: TextStyle(
+                          color: item.favorite
+                              ? KanalibColors.favorite
+                              : _ink.withValues(alpha: 0.8),
+                          fontSize: 11.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        for (var star = 1; star <= 5; star += 1)
+                          IconButton(
+                            key: ValueKey<String>('inspector-star-$star'),
+                            tooltip: '$star 星',
+                            onPressed: () => unawaited(
+                              widget.controller.setStar(widget.item, star),
+                            ),
+                            padding: EdgeInsets.zero,
+                            visualDensity: VisualDensity.compact,
+                            constraints: const BoxConstraints.tightFor(
+                              width: 26,
+                              height: 26,
+                            ),
+                            icon: Icon(
+                              star <= item.star
+                                  ? Icons.star_rounded
+                                  : Icons.star_border_rounded,
+                              size: 17,
+                              color: star <= item.star
+                                  ? KanalibColors.star
+                                  : _ink.withValues(alpha: 0.34),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            key: const ValueKey<String>('inspector-tag-field'),
+            controller: _tagInput,
+            style: const TextStyle(color: _ink, fontSize: 12.5),
+            cursorColor: _ink,
+            onSubmitted: (_) => unawaited(_addTag()),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: '+ 添加标签',
+              hintStyle: const TextStyle(color: _muted, fontSize: 12.5),
+              filled: true,
+              fillColor: _ink.withValues(alpha: 0.05),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 10,
+                vertical: 9,
+              ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: const BorderSide(color: _hairline),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: const BorderSide(color: _hairline),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: BorderSide(color: _ink.withValues(alpha: 0.3)),
+              ),
+              suffixIcon: IconButton(
+                key: const ValueKey<String>('inspector-tag-add'),
+                tooltip: '添加标签',
+                onPressed: () => unawaited(_addTag()),
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints.tightFor(
+                  width: 32,
+                  height: 32,
+                ),
+                icon: const Icon(Icons.add_rounded, size: 17),
+                color: _muted,
+              ),
+            ),
+          ),
+          if (manualTags.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 9),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: <Widget>[
+                for (final tag in manualTags)
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(8, 3, 3, 3),
+                    decoration: BoxDecoration(
+                      color: _ink.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: _hairline),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          displayTag(tag.name),
+                          style: const TextStyle(color: _ink, fontSize: 11.5),
+                        ),
+                        const SizedBox(width: 3),
+                        InkWell(
+                          key: ValueKey<String>(
+                            'inspector-tag-remove-${tag.name}',
+                          ),
+                          onTap: () => unawaited(
+                            widget.controller.removeTag(widget.item, tag.name),
+                          ),
+                          borderRadius: BorderRadius.circular(999),
+                          child: const Padding(
+                            padding: EdgeInsets.all(3),
+                            child: Icon(
+                              Icons.close_rounded,
+                              size: 12,
+                              color: _muted,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 16),
+          _EditLabel('相册'),
+          const SizedBox(height: 8),
+          if (collections.isEmpty)
+            const Text(
+              '还没有手动相册。',
+              style: TextStyle(color: _muted, fontSize: 11.5),
+            )
+          else
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: <Widget>[
+                for (final collection in collections)
+                  InkWell(
+                    key: ValueKey<String>('inspector-album-${collection.id}'),
+                    onTap: () => unawaited(_toggleMembership(collection)),
+                    borderRadius: BorderRadius.circular(999),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _memberships.contains(collection.id.toInt())
+                            ? KanalibColors.accent.withValues(alpha: 0.18)
+                            : _ink.withValues(alpha: 0.05),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: _memberships.contains(collection.id.toInt())
+                              ? KanalibColors.accent.withValues(alpha: 0.5)
+                              : _hairline,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            _memberships.contains(collection.id.toInt())
+                                ? Icons.check_rounded
+                                : Icons.add_rounded,
+                            size: 12,
+                            color: _memberships.contains(collection.id.toInt())
+                                ? _ink
+                                : _muted,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            collection.name,
+                            style: TextStyle(
+                              color:
+                                  _memberships.contains(collection.id.toInt())
+                                  ? _ink
+                                  : _muted,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          if (_loadingMemberships)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text(
+                '正在读取相册归属…',
+                style: TextStyle(color: _muted, fontSize: 10.5),
+              ),
+            ),
+          if (exif.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 16),
+            _EditLabel('EXIF / 视频信息'),
+            const SizedBox(height: 7),
+            for (final entry in exif.entries)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2.5),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    SizedBox(
+                      width: 74,
+                      child: Text(
+                        entry.key,
+                        style: const TextStyle(color: _muted, fontSize: 10.5),
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        entry.value,
+                        style: TextStyle(
+                          color: _ink.withValues(alpha: 0.82),
+                          fontSize: 11.5,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+          if (prompt != null) ...<Widget>[
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const ValueKey<String>('inspector-copy-prompt'),
+                onPressed: () => unawaited(_copyPrompt(prompt)),
+                style: TextButton.styleFrom(
+                  foregroundColor: _promptCopied ? _ink : _muted,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: Icon(
+                  _promptCopied
+                      ? Icons.check_rounded
+                      : Icons.content_copy_rounded,
+                  size: 13,
+                ),
+                label: Text(
+                  _promptCopied ? '已复制 AI 提示词' : '复制 AI 提示词',
+                  style: const TextStyle(fontSize: 11),
+                ),
+              ),
+            ),
+          ],
+          if (damaged) ...<Widget>[
+            const SizedBox(height: 16),
+            _EditLabel('损坏修复'),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                OutlinedButton.icon(
+                  key: const ValueKey<String>('inspector-repair'),
+                  onPressed: widget.controller.isBusy
+                      ? null
+                      : () => unawaited(
+                          widget.controller.repairAsset(widget.item.path),
+                        ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _ink,
+                    side: BorderSide(color: _ink.withValues(alpha: 0.18)),
+                    minimumSize: const Size(0, 30),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    textStyle: const TextStyle(fontSize: 11),
+                  ),
+                  icon: const Icon(Icons.healing_rounded, size: 14),
+                  label: const Text('修复原文件'),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey<String>('inspector-export-repaired'),
+                  onPressed: widget.controller.isBusy
+                      ? null
+                      : () => unawaited(
+                          widget.controller.exportRepairedCopyWithDialog(
+                            widget.item.path,
+                          ),
+                        ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _ink,
+                    side: BorderSide(color: _ink.withValues(alpha: 0.18)),
+                    minimumSize: const Size(0, 30),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    textStyle: const TextStyle(fontSize: 11),
+                  ),
+                  icon: const Icon(Icons.save_alt_rounded, size: 14),
+                  label: const Text('导出修复副本'),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _EditLabel extends StatelessWidget {
+  const _EditLabel(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text,
+      style: const TextStyle(
+        color: _muted,
+        fontSize: 10.5,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 1.3,
+      ),
+    );
+  }
+}
+
+const Map<String, String> _exifLabels = <String, String>{
+  'make': '相机品牌',
+  'model': '机型',
+  'lensmodel': '镜头',
+  'datetimeoriginal': '拍摄时间',
+  'datetime': '时间',
+  'exposuretime': '曝光',
+  'fnumber': '光圈',
+  'iso': '感光度',
+  'isospeedratings': '感光度',
+  'focallength': '焦距',
+  'duration': '时长',
+  'codec': '编码',
+  'videocodec': '视频编码',
+  'framerate': '帧率',
+  'bitrate': '码率',
+  'audiochannels': '声道',
+  'width': '宽',
+  'height': '高',
+};
+
+Map<String, dynamic>? _metadataMap(String json) {
+  final text = json.trim();
+  if (text.isEmpty) return null;
+  try {
+    final decoded = jsonDecode(text);
+    return decoded is Map<String, dynamic> ? decoded : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+Map<String, String> _exifFields(String json) {
+  final root = _metadataMap(json);
+  if (root == null) return const <String, String>{};
+  final result = <String, String>{};
+
+  void visit(Map<String, dynamic> map) {
+    for (final entry in map.entries) {
+      final value = entry.value;
+      if (value is Map<String, dynamic>) {
+        final key = entry.key.toLowerCase();
+        if (key == 'exif' ||
+            key == 'video' ||
+            key == 'metadata' ||
+            key == 'quicktime' ||
+            key == 'format') {
+          visit(value);
+        }
+        continue;
+      }
+      if (value is Map) {
+        visit(Map<String, dynamic>.from(value));
+        continue;
+      }
+      if (value == null || value is List) continue;
+      final normalized = entry.key.toLowerCase().replaceAll(
+        RegExp(r'[_\s-]'),
+        '',
+      );
+      final label = _exifLabels[normalized];
+      if (label == null) continue;
+      final text = value.toString().trim();
+      if (text.isEmpty) continue;
+      result.putIfAbsent(label, () => text);
+    }
+  }
+
+  visit(root);
+  return result;
+}
+
+String? _aiPrompt(String json) {
+  final root = _metadataMap(json);
+  if (root == null) return null;
+  const keys = <String>{
+    'prompt',
+    'aiprompt',
+    'positiveprompt',
+    'parameters',
+    'comment',
+    'description',
+  };
+
+  String? search(Map<String, dynamic> map) {
+    for (final entry in map.entries) {
+      final value = entry.value;
+      if (value is Map<String, dynamic>) {
+        final nested = search(value);
+        if (nested != null) return nested;
+        continue;
+      }
+      final key = entry.key.toLowerCase().replaceAll(RegExp(r'[_\s-]'), '');
+      if (!keys.contains(key) || value is! String) continue;
+      final text = value.trim();
+      if (text.isNotEmpty) return text;
+    }
+    return null;
+  }
+
+  return search(root);
+}
+
+bool _looksDamaged(String json) {
+  final root = _metadataMap(json);
+  if (root == null) return false;
+  final damaged = root['damaged'];
+  if (damaged == true) return true;
+  for (final entry in root.entries) {
+    final key = entry.key.toLowerCase().replaceAll(RegExp(r'[_\s-]'), '');
+    if (!const <String>{
+      'status',
+      'state',
+      'error',
+      'repairerror',
+      'issue',
+    }.contains(key)) {
+      continue;
+    }
+    final value = entry.value?.toString().toLowerCase() ?? '';
+    if (value.contains('damag') ||
+        value.contains('corrupt') ||
+        value.contains('broken') ||
+        value.contains('error')) {
+      return true;
+    }
+  }
+  return false;
 }
 
 class _Actions extends StatelessWidget {
@@ -1195,11 +1848,7 @@ class _Actions extends StatelessWidget {
 }
 
 class _LinkButton extends StatelessWidget {
-  const _LinkButton({
-    super.key,
-    required this.label,
-    required this.onTap,
-  });
+  const _LinkButton({super.key, required this.label, required this.onTap});
 
   final String label;
   final VoidCallback onTap;

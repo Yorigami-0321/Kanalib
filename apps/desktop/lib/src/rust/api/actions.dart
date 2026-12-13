@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `finish`
+// These functions are ignored because they are not marked as `pub`: `finish_batch`, `finish`, `paths_from_strings`
 
 Future<ActionResultDto> addLibraryRoots({required List<String> paths}) =>
     RustLib.instance.api.crateApiActionsAddLibraryRoots(paths: paths);
@@ -41,6 +41,52 @@ Future<ActionResultDto> removeTag({
   required List<String> paths,
   required String tag,
 }) => RustLib.instance.api.crateApiActionsRemoveTag(paths: paths, tag: tag);
+
+Future<BigInt> batchSetFavorite({
+  required List<String> paths,
+  required bool favorite,
+}) => RustLib.instance.api.crateApiActionsBatchSetFavorite(
+  paths: paths,
+  favorite: favorite,
+);
+
+Future<BigInt> batchSetStar({required List<String> paths, required int star}) =>
+    RustLib.instance.api.crateApiActionsBatchSetStar(paths: paths, star: star);
+
+Future<BigInt> batchAddTag({
+  required List<String> paths,
+  required String tag,
+}) => RustLib.instance.api.crateApiActionsBatchAddTag(paths: paths, tag: tag);
+
+Future<BigInt> batchRemoveTag({
+  required List<String> paths,
+  required String tag,
+}) =>
+    RustLib.instance.api.crateApiActionsBatchRemoveTag(paths: paths, tag: tag);
+
+Future<BigInt> exportAssets({
+  required List<String> paths,
+  required String format,
+  required String destPath,
+}) => RustLib.instance.api.crateApiActionsExportAssets(
+  paths: paths,
+  format: format,
+  destPath: destPath,
+);
+
+Future<String> repairAsset({required String path}) =>
+    RustLib.instance.api.crateApiActionsRepairAsset(path: path);
+
+Future<String> exportRepairedCopy({
+  required String path,
+  required String outputPath,
+}) => RustLib.instance.api.crateApiActionsExportRepairedCopy(
+  path: path,
+  outputPath: outputPath,
+);
+
+Future<bool> ffmpegAvailable() =>
+    RustLib.instance.api.crateApiActionsFfmpegAvailable();
 
 Future<ActionResultDto> undoLast() =>
     RustLib.instance.api.crateApiActionsUndoLast();

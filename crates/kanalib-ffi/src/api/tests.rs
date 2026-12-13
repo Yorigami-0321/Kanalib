@@ -8,9 +8,14 @@ use kanalib_core::media::ContentHashes;
 use kanalib_core::model::TagHit;
 
 use super::actions::{
-    add_tag, get_setting, remove_tag, set_favorite, set_setting, set_star, undo_last,
+    add_tag, batch_add_tag, batch_remove_tag, batch_set_favorite, batch_set_star, export_assets,
+    ffmpeg_available, get_setting, remove_tag, set_favorite, set_setting, set_star, undo_last,
 };
 use super::backup::{get_data_paths, get_diagnostics_report};
+use super::collections::{
+    add_assets_to_collection, create_collection, delete_collection, export_collection_paths,
+    get_asset_collections, list_collections, remove_assets_from_collection, rename_collection,
+};
 use super::library::{
     get_item_detail, get_library_summary, get_scan_status, get_status_bar_snapshot,
     init_library_with_data_root, query_wall, reload_rules, runtime, shutdown_library,
@@ -827,4 +832,202 @@ fn sources_cache_ignore_protected_paths_and_diagnostics_are_exposed() {
     let report = get_diagnostics_report().expect("diagnostics report");
     assert!(report.contains("Kanalib"));
     assert!(report.contains("数据目录"));
+}
+
+#[test]
+fn collection_crud_assets_query_and_export_roundtrip() {
+    let fixture = test_library("collections");
+    let alpha = fixture.image("alpha.jpg");
+    let beta = fixture.image("beta.jpg");
+
+    assert!(list_collections().expect("empty collections").is_empty());
+
+    let album = create_collection("旅行".to_string()).expect("create collection");
+    assert_eq!(album.id, 1);
+    assert_eq!(album.name, "旅行");
+    assert_eq!(album.count, 0);
+    assert!(album.cover_path.is_none());
+
+    let added =
+        add_assets_to_collection(album.id, vec![beta.clone(), alpha.clone()]).expect("add assets");
+    assert_eq!(added, 2);
+
+    let listed = list_collections().expect("list collections");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].count, 2);
+    assert_eq!(listed[0].cover_path.as_deref(), Some(alpha.as_str()));
+    assert!(
+        listed[0]
+            .cover_thumb_256
+            .as_deref()
+            .is_some_and(|path| path.ends_with("-t256.jpg"))
+    );
+    assert!(
+        listed[0]
+            .cover_thumb_512
+            .as_deref()
+            .is_some_and(|path| path.ends_with("-512.jpg"))
+    );
+
+    assert_eq!(
+        get_asset_collections(alpha.clone()).expect("asset collections"),
+        vec![album.id]
+    );
+
+    let mut query = base_query();
+    query.collection_id = Some(album.id);
+    let page = query_wall(query).expect("collection wall");
+    assert_eq!(page.total, 2);
+    assert_eq!(names(&page), vec!["alpha.jpg", "beta.jpg"]);
+
+    let export = fixture.root.join("album-paths.txt");
+    let written = export_collection_paths(album.id, export.to_string_lossy().to_string())
+        .expect("export collection paths");
+    assert_eq!(written, 2);
+    let content = std::fs::read_to_string(&export).expect("read album export");
+    let lines = content.lines().collect::<Vec<_>>();
+    assert_eq!(lines, vec![alpha.as_str(), beta.as_str()]);
+
+    let removed =
+        remove_assets_from_collection(album.id, vec![alpha.clone()]).expect("remove asset");
+    assert_eq!(removed, 1);
+    assert!(
+        get_asset_collections(alpha.clone())
+            .expect("alpha collections")
+            .is_empty()
+    );
+    assert_eq!(list_collections().expect("collection count")[0].count, 1);
+
+    rename_collection(album.id, "旅行 2026".to_string()).expect("rename collection");
+    assert_eq!(
+        list_collections().expect("renamed collection")[0].name,
+        "旅行 2026"
+    );
+
+    delete_collection(album.id).expect("delete collection");
+    assert!(
+        list_collections()
+            .expect("collections after delete")
+            .is_empty()
+    );
+    assert!(
+        get_asset_collections(beta)
+            .expect("beta collections after delete")
+            .is_empty()
+    );
+}
+
+#[test]
+fn batch_actions_create_one_undo_entry_each() {
+    let fixture = test_library("batch-actions");
+    let alpha = fixture.image("alpha.jpg");
+    let beta = fixture.image("beta.jpg");
+    let gamma = fixture.image("gamma.jpg");
+    let detail = |path: &str| get_item_detail(path.to_string()).unwrap().unwrap();
+
+    let affected =
+        batch_set_favorite(vec![alpha.clone(), gamma.clone()], true).expect("batch favorite");
+    assert_eq!(affected, 2);
+    assert!(detail(&alpha).favorite);
+    assert!(detail(&gamma).favorite);
+    assert_eq!(get_status_bar_snapshot().unwrap().undo_depth, 1);
+    assert_eq!(undo_last().unwrap().affected, 2);
+    assert!(!detail(&alpha).favorite);
+    assert!(!detail(&gamma).favorite);
+
+    let affected = batch_set_star(vec![alpha.clone(), beta.clone()], 4).expect("batch star");
+    assert_eq!(affected, 2);
+    assert_eq!(detail(&alpha).star, 4);
+    assert_eq!(detail(&beta).star, 4);
+    assert_eq!(get_status_bar_snapshot().unwrap().undo_depth, 1);
+    assert_eq!(undo_last().unwrap().affected, 2);
+    assert_eq!(detail(&alpha).star, 1);
+    assert_eq!(detail(&beta).star, 5);
+
+    let affected = batch_add_tag(vec![alpha.clone(), beta.clone()], "Batch_New".to_string())
+        .expect("batch tag");
+    assert_eq!(affected, 2);
+    for path in [&alpha, &beta] {
+        assert!(
+            detail(path)
+                .tags
+                .iter()
+                .any(|tag| tag.name == "batch_new" && tag.manual)
+        );
+    }
+    assert_eq!(get_status_bar_snapshot().unwrap().undo_depth, 1);
+    assert_eq!(undo_last().unwrap().affected, 2);
+    for path in [&alpha, &beta] {
+        assert!(!detail(path).tags.iter().any(|tag| tag.name == "batch_new"));
+    }
+
+    let affected = batch_remove_tag(vec![alpha.clone(), beta.clone()], "sunset".to_string())
+        .expect("batch remove tag");
+    assert_eq!(affected, 2);
+    for path in [&alpha, &beta] {
+        assert!(!detail(path).tags.iter().any(|tag| tag.name == "sunset"));
+    }
+    assert_eq!(get_status_bar_snapshot().unwrap().undo_depth, 1);
+    assert_eq!(undo_last().unwrap().affected, 2);
+    for path in [&alpha, &beta] {
+        assert!(
+            detail(path)
+                .tags
+                .iter()
+                .any(|tag| tag.name == "sunset" && !tag.manual)
+        );
+    }
+}
+
+#[test]
+fn export_assets_writes_csv_and_json_in_requested_order() {
+    let fixture = test_library("export-assets");
+    let alpha = fixture.image("alpha.jpg");
+    let beta = fixture.image("beta.jpg");
+    let paths = vec![beta.clone(), alpha.clone()];
+
+    let csv_path = fixture.root.join("assets.csv");
+    let written = export_assets(
+        paths.clone(),
+        "CSV".to_string(),
+        csv_path.to_string_lossy().to_string(),
+    )
+    .expect("export csv");
+    assert_eq!(written, 2);
+    let csv = std::fs::read_to_string(&csv_path).expect("read csv");
+    let lines = csv.lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), 3);
+    assert!(lines[0].starts_with("path,name,"));
+    assert!(lines[1].contains("beta.jpg"));
+    assert!(lines[2].contains("alpha.jpg"));
+
+    let json_path = fixture.root.join("assets.json");
+    let written = export_assets(
+        paths,
+        "json".to_string(),
+        json_path.to_string_lossy().to_string(),
+    )
+    .expect("export json");
+    assert_eq!(written, 2);
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&json_path).expect("read json"))
+            .expect("parse json");
+    let rows = json.as_array().expect("json rows");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["name"], "beta.jpg");
+    assert_eq!(rows[1]["name"], "alpha.jpg");
+
+    assert!(
+        export_assets(
+            vec![alpha],
+            "toml".to_string(),
+            fixture.root.join("bad.toml").to_string_lossy().to_string(),
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn ffmpeg_available_matches_core_probe() {
+    assert_eq!(ffmpeg_available(), kanalib_core::ffmpeg::available());
 }

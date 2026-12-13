@@ -100,6 +100,17 @@ pub struct WallPageDto {
     pub revision: u64,
 }
 
+/// 手动相册；`count` 为该相册当前资产数，封面取按路径排序后的第一张。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CollectionDto {
+    pub id: i64,
+    pub name: String,
+    pub count: u64,
+    pub cover_path: Option<String>,
+    pub cover_thumb_256: Option<String>,
+    pub cover_thumb_512: Option<String>,
+}
+
 /// Scan progress snapshot; also bumped by watcher-driven library changes.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ScanStatusDto {

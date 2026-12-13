@@ -1,9 +1,11 @@
 //! Mutating actions exposed to the Flutter client.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
+use kanalib_core::export;
 use kanalib_core::trash::move_to_recycle_bin;
 
 use super::library::{Runtime, action_result, runtime};
@@ -12,6 +14,17 @@ use super::types::ActionResultDto;
 fn finish(rt: &Runtime, affected: usize) -> Result<ActionResultDto> {
     rt.bump_revision();
     action_result(rt, affected)
+}
+
+fn finish_batch(rt: &Runtime, affected: usize) -> Result<u64> {
+    rt.invalidate_summary_cache();
+    rt.bump_revision();
+    let result = action_result(rt, affected)?;
+    Ok(u64::from(result.affected))
+}
+
+fn paths_from_strings(paths: Vec<String>) -> Vec<PathBuf> {
+    paths.into_iter().map(PathBuf::from).collect()
 }
 
 pub fn add_library_roots(paths: Vec<String>) -> Result<ActionResultDto> {
@@ -66,6 +79,96 @@ pub fn remove_tag(paths: Vec<String>, tag: String) -> Result<ActionResultDto> {
     let paths = paths.into_iter().map(PathBuf::from).collect::<Vec<_>>();
     let affected = rt.state.remove_tags(&paths, &tag)?;
     finish(&rt, affected)
+}
+
+pub fn batch_set_favorite(paths: Vec<String>, favorite: bool) -> Result<u64> {
+    let rt = runtime()?;
+    let paths = paths_from_strings(paths);
+    let affected = rt.state.set_favorite(&paths, favorite)?;
+    finish_batch(&rt, affected)
+}
+
+pub fn batch_set_star(paths: Vec<String>, star: u8) -> Result<u64> {
+    let rt = runtime()?;
+    let paths = paths_from_strings(paths);
+    let affected = rt.state.set_star(&paths, star)?;
+    finish_batch(&rt, affected)
+}
+
+pub fn batch_add_tag(paths: Vec<String>, tag: String) -> Result<u64> {
+    let rt = runtime()?;
+    let paths = paths_from_strings(paths);
+    let affected = rt.state.add_tags(&paths, &tag)?;
+    finish_batch(&rt, affected)
+}
+
+pub fn batch_remove_tag(paths: Vec<String>, tag: String) -> Result<u64> {
+    let rt = runtime()?;
+    let paths = paths_from_strings(paths);
+    let affected = rt.state.remove_tags(&paths, &tag)?;
+    finish_batch(&rt, affected)
+}
+
+pub fn export_assets(paths: Vec<String>, format: String, dest_path: String) -> Result<u64> {
+    let rt = runtime()?;
+    let format = format.trim().to_ascii_lowercase();
+    if !matches!(format.as_str(), "csv" | "json") {
+        bail!("不支持的导出格式：{format}");
+    }
+
+    let mut seen = HashSet::new();
+    let requested = paths
+        .into_iter()
+        .filter(|path| seen.insert(path.clone()))
+        .map(PathBuf::from)
+        .collect::<Vec<_>>();
+    let assets = {
+        let shared = rt
+            .state
+            .shared
+            .lock()
+            .map_err(|_| anyhow::anyhow!("library state lock poisoned"))?;
+        let assets = shared
+            .assets
+            .read()
+            .map_err(|_| anyhow::anyhow!("asset list lock poisoned"))?;
+        let by_path = assets
+            .iter()
+            .map(|asset| (asset.path.as_path(), asset))
+            .collect::<std::collections::HashMap<_, _>>();
+        requested
+            .iter()
+            .filter_map(|path| by_path.get(path.as_path()).map(|asset| (*asset).clone()))
+            .collect::<Vec<_>>()
+    };
+    let content = match format.as_str() {
+        "csv" => export::to_csv(&assets),
+        "json" => export::to_json(&assets)?,
+        _ => unreachable!(),
+    };
+    std::fs::write(&dest_path, content).with_context(|| format!("写入导出文件 {dest_path}"))?;
+    Ok(u64::try_from(assets.len()).unwrap_or(u64::MAX))
+}
+
+pub fn repair_asset(path: String) -> Result<String> {
+    let rt = runtime()?;
+    rt.state.repair_asset(PathBuf::from(path))?;
+    rt.invalidate_summary_cache();
+    rt.bump_revision();
+    Ok("修复已开始；完成状态会通过状态栏与 revision 更新。".to_string())
+}
+
+pub fn export_repaired_copy(path: String, output_path: String) -> Result<String> {
+    let rt = runtime()?;
+    rt.state
+        .export_repaired_copy(PathBuf::from(path), PathBuf::from(&output_path))?;
+    rt.invalidate_summary_cache();
+    rt.bump_revision();
+    Ok(format!("修复副本导出已开始：{output_path}"))
+}
+
+pub fn ffmpeg_available() -> bool {
+    kanalib_core::ffmpeg::available()
 }
 
 pub fn undo_last() -> Result<ActionResultDto> {

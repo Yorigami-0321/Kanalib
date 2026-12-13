@@ -3,7 +3,10 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show PlatformInt64;
 
 import '../rust/api/types.dart';
 import 'library_backend.dart';
@@ -125,12 +128,16 @@ class AppController extends ChangeNotifier {
   String? _sourceRoot;
   final List<String> _searchHistory = <String>[];
   final List<SavedSearchDto> _savedSearches = <SavedSearchDto>[];
+  final List<CollectionDto> _collections = <CollectionDto>[];
+  final Set<String> _organizeSelection = <String>{};
   String? _toastMessage;
+  PlatformInt64? _activeCollectionId;
   int _totalItems = 0;
   bool _hasMore = false;
   bool _loading = false;
   bool _loadingMore = false;
   bool _busy = false;
+  bool _organizeMode = false;
   bool _initializing = false;
   bool _polling = false;
   bool _disposed = false;
@@ -165,6 +172,22 @@ class AppController extends ChangeNotifier {
       UnmodifiableListView(_searchHistory);
   UnmodifiableListView<SavedSearchDto> get savedSearches =>
       UnmodifiableListView(_savedSearches);
+  UnmodifiableListView<CollectionDto> get collections =>
+      UnmodifiableListView(_collections);
+  PlatformInt64? get activeCollectionId => _activeCollectionId;
+  CollectionDto? get activeCollection {
+    for (final collection in _collections) {
+      if (collection.id == _activeCollectionId) return collection;
+    }
+    return null;
+  }
+
+  bool get organizeMode => _organizeMode;
+  Set<String> get organizeSelection =>
+      Set<String>.unmodifiable(_organizeSelection);
+  List<WallItemDto> get organizeSelectedItems => _items
+      .where((item) => _organizeSelection.contains(item.path))
+      .toList(growable: false);
   String? get toastMessage => _toastMessage;
   int get totalItems => _totalItems;
   bool get hasMore => _hasMore;
@@ -235,6 +258,7 @@ class AppController extends ChangeNotifier {
       limit: limit ?? pageSize,
       filterKind: _filterKind == 'all' ? null : _filterKind,
       sourceRoot: _sourceRoot,
+      collectionId: _activeCollectionId,
     );
   }
 
@@ -257,6 +281,7 @@ class AppController extends ChangeNotifier {
       }
       await _loadSearchHistory();
       await refreshSavedSearches();
+      await refreshCollections();
     } catch (error) {
       _errorMessage = '$error';
       _showToast('初始化失败：$error');
@@ -360,11 +385,13 @@ class AppController extends ChangeNotifier {
     _ascending = false;
     _filterKind = 'all';
     _sourceRoot = null;
+    _activeCollectionId = null;
     _route = const AppRoute.wall();
     _selectedPath = null;
     _detailItem = null;
     _inspectorOpen = false;
     _immersive = false;
+    _organizeSelection.clear();
     _notify();
     await _reloadFirstPage();
   }
@@ -378,6 +405,7 @@ class AppController extends ChangeNotifier {
     };
     if (_filterKind == normalized && _route.kind == AppRouteKind.wall) return;
     _filterKind = normalized;
+    _activeCollectionId = null;
     _route = const AppRoute.wall();
     _selectedPath = null;
     _detailItem = null;
@@ -390,6 +418,7 @@ class AppController extends ChangeNotifier {
     final normalized = (root == null || root.trim().isEmpty) ? null : root;
     if (_sourceRoot == normalized && _route.kind == AppRouteKind.wall) return;
     _sourceRoot = normalized;
+    _activeCollectionId = null;
     _route = const AppRoute.wall();
     _selectedPath = null;
     _detailItem = null;
@@ -399,6 +428,8 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _go(AppRouteKind kind, [String? arg]) async {
+    _activeCollectionId = null;
+    _organizeSelection.clear();
     _route = AppRoute(kind: kind, arg: arg);
     _selectedPath = null;
     _detailItem = null;
@@ -809,16 +840,218 @@ class AppController extends ChangeNotifier {
 
   Future<void> togglePinSmartCollection(SavedSearchDto saved) async {
     try {
-      await backend.setSavedSearchPinned(
-        id: saved.id,
-        pinned: !saved.pinned,
-      );
+      await backend.setSavedSearchPinned(id: saved.id, pinned: !saved.pinned);
       await refreshSavedSearches();
       _showToast(saved.pinned ? '已取消置顶' : '已置顶收藏夹');
     } catch (error) {
       _errorMessage = '$error';
       _showToast('更新收藏夹失败：$error');
     }
+  }
+
+  Future<void> refreshCollections() async {
+    try {
+      final collections = await backend.listCollections();
+      _collections
+        ..clear()
+        ..addAll(collections);
+      _collections.sort((left, right) {
+        final byName = left.name.toLowerCase().compareTo(
+          right.name.toLowerCase(),
+        );
+        return byName != 0 ? byName : left.id.compareTo(right.id);
+      });
+      if (_activeCollectionId != null &&
+          !_collections.any((entry) => entry.id == _activeCollectionId)) {
+        _activeCollectionId = null;
+      }
+      _notify();
+    } catch (error) {
+      _errorMessage = '手动相册不可用：$error';
+    }
+  }
+
+  Future<CollectionDto?> createCollection(String name) async {
+    final value = name.trim();
+    if (value.isEmpty) return null;
+    try {
+      final created = await backend.createCollection(name: value);
+      await refreshCollections();
+      _showToast('已创建相册「${created.name}」');
+      return created;
+    } catch (error) {
+      _errorMessage = '$error';
+      _showToast('创建相册失败：$error');
+      return null;
+    }
+  }
+
+  Future<void> renameCollection(PlatformInt64 id, String name) async {
+    final value = name.trim();
+    if (value.isEmpty) return;
+    try {
+      await backend.renameCollection(id: id, name: value);
+      await refreshCollections();
+      _showToast('已重命名相册');
+    } catch (error) {
+      _errorMessage = '$error';
+      _showToast('重命名相册失败：$error');
+    }
+  }
+
+  Future<void> deleteCollection(PlatformInt64 id) async {
+    final wasActive = _activeCollectionId == id;
+    try {
+      await backend.deleteCollection(id: id);
+      if (wasActive) _activeCollectionId = null;
+      await refreshCollections();
+      if (wasActive) await _reloadFirstPage();
+      _showToast('已删除相册');
+    } catch (error) {
+      _errorMessage = '$error';
+      _showToast('删除相册失败：$error');
+    }
+  }
+
+  Future<void> openCollection(CollectionDto collection) async {
+    _activeCollectionId = collection.id;
+    _route = const AppRoute.wall();
+    _filterKind = 'all';
+    _sourceRoot = null;
+    _selectedPath = null;
+    _detailItem = null;
+    _inspectorOpen = false;
+    _immersive = false;
+    _organizeSelection.clear();
+    _notify();
+    await _reloadFirstPage();
+  }
+
+  Future<void> clearCollectionFilter() async {
+    if (_activeCollectionId == null) return;
+    _activeCollectionId = null;
+    _organizeSelection.clear();
+    _notify();
+    await _reloadFirstPage();
+  }
+
+  Future<void> addPathsToCollection(
+    PlatformInt64 id,
+    List<String> paths,
+  ) async {
+    if (paths.isEmpty) return;
+    try {
+      final added = await backend.addAssetsToCollection(id: id, paths: paths);
+      await refreshCollections();
+      if (_activeCollectionId == id) {
+        await _reloadFirstPage(notifyLoading: false);
+      }
+      _showToast(added > BigInt.zero ? '已加入 ${added.toInt()} 张到相册' : '图片已在相册中');
+    } catch (error) {
+      _errorMessage = '$error';
+      _showToast('加入相册失败：$error');
+    }
+  }
+
+  Future<void> removePathsFromCollection(
+    PlatformInt64 id,
+    List<String> paths,
+  ) async {
+    if (paths.isEmpty) return;
+    try {
+      final removed = await backend.removeAssetsFromCollection(
+        id: id,
+        paths: paths,
+      );
+      await refreshCollections();
+      if (_activeCollectionId == id) {
+        await _reloadFirstPage(notifyLoading: false);
+      }
+      _showToast('已从相册移除 ${removed.toInt()} 张');
+    } catch (error) {
+      _errorMessage = '$error';
+      _showToast('移出相册失败：$error');
+    }
+  }
+
+  Future<Set<int>> assetCollectionIds(String path) async {
+    final ids = await backend.getAssetCollections(path: path);
+    return ids.map((id) => id.toInt()).toSet();
+  }
+
+  Future<void> exportCollectionPaths(CollectionDto collection) async {
+    final dest = await FilePicker.saveFile(
+      dialogTitle: '导出相册路径',
+      fileName: '${_safeFileName(collection.name)}-paths.csv',
+      type: FileType.custom,
+      allowedExtensions: const <String>['csv'],
+    );
+    if (dest == null) return;
+    try {
+      final exported = await backend.exportCollectionPaths(
+        id: collection.id,
+        destPath: dest,
+      );
+      _showToast('已导出 ${exported.toInt()} 条路径');
+    } catch (error) {
+      _errorMessage = '$error';
+      _showToast('导出相册失败：$error');
+    }
+  }
+
+  void enterOrganizeMode() {
+    _organizeMode = true;
+    _paletteOpen = false;
+    _settingsOpen = false;
+    _inspectorOpen = false;
+    _selectedPath = null;
+    _detailItem = null;
+    _immersive = false;
+    if (_route.kind == AppRouteKind.detail) {
+      _route = _route.previous ?? const AppRoute.wall();
+    }
+    _notify();
+  }
+
+  void exitOrganizeMode() {
+    if (!_organizeMode) return;
+    _organizeMode = false;
+    _organizeSelection.clear();
+    _notify();
+  }
+
+  void toggleOrganizeMode() {
+    if (_organizeMode) {
+      exitOrganizeMode();
+    } else {
+      enterOrganizeMode();
+    }
+  }
+
+  void toggleOrganizeSelect(String path) {
+    if (!_organizeMode) return;
+    if (!_organizeSelection.remove(path)) {
+      _organizeSelection.add(path);
+    }
+    _notify();
+  }
+
+  void selectOrganizeRange(List<String> paths) {
+    if (!_organizeMode || paths.isEmpty) return;
+    _organizeSelection.addAll(paths);
+    _notify();
+  }
+
+  void selectAllOrganize() {
+    if (!_organizeMode) return;
+    _organizeSelection.addAll(_items.map((item) => item.path));
+    _notify();
+  }
+
+  void clearOrganizeSelection() {
+    if (_organizeSelection.isEmpty) return;
+    _organizeSelection.clear();
+    _notify();
   }
 
   Future<void> openRecycleBin() async {
@@ -898,9 +1131,7 @@ class AppController extends ChangeNotifier {
       await _refreshSummaryAndPage();
       final snapshot = await backend.getStatusBarSnapshot();
       if (!_disposed) _applyStatusSnapshot(snapshot);
-      _showToast(
-        result.message.isNotEmpty ? result.message : '已重新排队失败任务',
-      );
+      _showToast(result.message.isNotEmpty ? result.message : '已重新排队失败任务');
     } catch (error) {
       _errorMessage = '$error';
       _showToast('重试失败：$error');
@@ -968,6 +1199,125 @@ class AppController extends ChangeNotifier {
     );
   }
 
+  Future<void> batchFavorite({required bool favorite}) {
+    return _runBatch(
+      () => backend.batchSetFavorite(
+        paths: organizeSelection.toList(growable: false),
+        favorite: favorite,
+      ),
+      fallback: favorite ? '已收藏' : '已取消收藏',
+    );
+  }
+
+  Future<void> batchStar(int star) {
+    return _runBatch(
+      () => backend.batchSetStar(
+        paths: organizeSelection.toList(growable: false),
+        star: star.clamp(0, 5),
+      ),
+      fallback: '已更新星级',
+    );
+  }
+
+  Future<void> batchAddTag(String tag) {
+    final value = tag.trim();
+    if (value.isEmpty) return Future<void>.value();
+    return _runBatch(
+      () => backend.batchAddTag(
+        paths: organizeSelection.toList(growable: false),
+        tag: value,
+      ),
+      fallback: '已批量打标',
+    );
+  }
+
+  Future<void> batchRemoveTag(String tag) {
+    final value = tag.trim();
+    if (value.isEmpty) return Future<void>.value();
+    return _runBatch(
+      () => backend.batchRemoveTag(
+        paths: organizeSelection.toList(growable: false),
+        tag: value,
+      ),
+      fallback: '已批量移除标签',
+    );
+  }
+
+  Future<void> batchTrash() async {
+    final targets = organizeSelectedItems;
+    if (targets.isEmpty) return;
+    await trashItems(targets);
+    final remainingPaths = _items.map((item) => item.path).toSet();
+    if (targets.every((item) => !remainingPaths.contains(item.path))) {
+      _organizeSelection.removeAll(targets.map((item) => item.path));
+      _notify();
+    }
+  }
+
+  Future<void> exportSelectedAssets(String format) async {
+    if (_organizeSelection.isEmpty) return;
+    final normalized = format.trim().toLowerCase() == 'json' ? 'json' : 'csv';
+    final dest = await FilePicker.saveFile(
+      dialogTitle: '导出选中图片信息',
+      fileName: 'kanalib-selection.$normalized',
+      type: FileType.custom,
+      allowedExtensions: <String>[normalized],
+    );
+    if (dest == null) return;
+    try {
+      final exported = await backend.exportAssets(
+        paths: organizeSelection.toList(growable: false),
+        format: normalized,
+        destPath: dest,
+      );
+      _showToast('已导出 ${exported.toInt()} 项');
+    } catch (error) {
+      _errorMessage = '$error';
+      _showToast('导出失败：$error');
+    }
+  }
+
+  Future<void> repairAsset(String path) async {
+    if (path.isEmpty) return;
+    try {
+      final message = await backend.repairAsset(path: path);
+      await _refreshSummaryAndPage();
+      await _refreshSelectedItem(extraPaths: <String>[path]);
+      _showToast(message.isNotEmpty ? message : '已修复原文件');
+    } catch (error) {
+      _errorMessage = '$error';
+      _showToast('修复失败：$error');
+    }
+  }
+
+  Future<void> exportRepairedCopy(String path, String outputPath) async {
+    if (path.isEmpty || outputPath.isEmpty) return;
+    try {
+      final message = await backend.exportRepairedCopy(
+        path: path,
+        outputPath: outputPath,
+      );
+      _showToast(message.isNotEmpty ? message : '已导出修复副本');
+    } catch (error) {
+      _errorMessage = '$error';
+      _showToast('导出修复副本失败：$error');
+    }
+  }
+
+  Future<void> exportRepairedCopyWithDialog(String path) async {
+    final base = _safeFileName(path.split(RegExp(r'[\\/]')).last);
+    final dot = base.lastIndexOf('.');
+    final stem = dot > 0 ? base.substring(0, dot) : base;
+    final extension = dot > 0 ? base.substring(dot) : '';
+    final dest = await FilePicker.saveFile(
+      dialogTitle: '导出修复副本',
+      fileName: '$stem-repaired$extension',
+      type: FileType.any,
+    );
+    if (dest == null) return;
+    await exportRepairedCopy(path, dest);
+  }
+
   Future<void> removeFromLibrary(List<WallItemDto> targets) {
     if (targets.isEmpty) return Future<void>.value();
     return _runAction(
@@ -983,6 +1333,17 @@ class AppController extends ChangeNotifier {
     try {
       await backend.openExternally(path: item.path);
       await _refreshSummaryAndPage();
+      _showToast('已用外部程序打开');
+    } catch (error) {
+      _errorMessage = '$error';
+      _showToast('打开失败：$error');
+    }
+  }
+
+  Future<void> openExternallyPath(String path) async {
+    if (path.isEmpty) return;
+    try {
+      await backend.openExternally(path: path);
       _showToast('已用外部程序打开');
     } catch (error) {
       _errorMessage = '$error';
@@ -1047,8 +1408,7 @@ class AppController extends ChangeNotifier {
           previous.lastError != snapshot.lastError ||
           previous.pendingRestoreHint != snapshot.pendingRestoreHint;
       final revisionChanged =
-          _lastScanRevision != null &&
-          snapshot.revision != _lastScanRevision;
+          _lastScanRevision != null && snapshot.revision != _lastScanRevision;
       _applyStatusSnapshot(snapshot);
       if (revisionChanged) {
         try {
@@ -1106,6 +1466,28 @@ class AppController extends ChangeNotifier {
       _errorMessage = '$error';
       _showToast('操作失败：$error');
       return null;
+    } finally {
+      _busy = false;
+      _notify();
+    }
+  }
+
+  Future<void> _runBatch(
+    Future<BigInt> Function() operation, {
+    String? fallback,
+  }) async {
+    if (_busy || _organizeSelection.isEmpty) return;
+    _busy = true;
+    final paths = _organizeSelection.toList(growable: false);
+    _notify();
+    try {
+      final affected = await operation();
+      await _refreshSummaryAndPage();
+      await _refreshSelectedItem(extraPaths: paths);
+      _showToast('${fallback ?? '操作完成'} ${affected.toInt()} 项');
+    } catch (error) {
+      _errorMessage = '$error';
+      _showToast('批量操作失败：$error');
     } finally {
       _busy = false;
       _notify();
@@ -1219,4 +1601,9 @@ class AppController extends ChangeNotifier {
     _toastTimer?.cancel();
     super.dispose();
   }
+}
+
+String _safeFileName(String name) {
+  final sanitized = name.replaceAll(RegExp(r'[<>:"/\\|?*]'), '_').trim();
+  return sanitized.isEmpty ? 'export' : sanitized;
 }

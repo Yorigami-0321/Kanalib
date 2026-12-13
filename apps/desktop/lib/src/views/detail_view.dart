@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -12,10 +13,26 @@ import '../wall/image_paths.dart';
 import 'web_parity_format.dart';
 
 const ColorFilter _monoFilter = ColorFilter.matrix(<double>[
-  0.2126, 0.7152, 0.0722, 0, 0,
-  0.2126, 0.7152, 0.0722, 0, 0,
-  0.2126, 0.7152, 0.0722, 0, 0,
-  0, 0, 0, 1, 0,
+  0.2126,
+  0.7152,
+  0.0722,
+  0,
+  0,
+  0.2126,
+  0.7152,
+  0.0722,
+  0,
+  0,
+  0.2126,
+  0.7152,
+  0.0722,
+  0,
+  0,
+  0,
+  0,
+  0,
+  1,
+  0,
 ]);
 
 const int _filmstripRadius = 8;
@@ -41,6 +58,7 @@ class DetailView extends StatefulWidget {
     required this.onToggleMono,
     required this.onToggleMatte,
     required this.onToggleImmersive,
+    this.onOpenExternally,
     required this.mono,
     required this.matte,
     required this.immersive,
@@ -63,6 +81,7 @@ class DetailView extends StatefulWidget {
   final VoidCallback onToggleMono;
   final VoidCallback onToggleMatte;
   final VoidCallback onToggleImmersive;
+  final ValueChanged<String>? onOpenExternally;
   final bool mono;
   final bool matte;
   final bool immersive;
@@ -97,7 +116,9 @@ class _DetailViewState extends State<DetailView> {
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
-    final displayIndex = widget.items.indexWhere((entry) => entry.id == item.id);
+    final displayIndex = widget.items.indexWhere(
+      (entry) => entry.id == item.id,
+    );
     final index = displayIndex >= 0 ? displayIndex : widget.index;
     final total = widget.items.length;
     final hasPrev = index > 0;
@@ -149,6 +170,7 @@ class _DetailViewState extends State<DetailView> {
                       zoomController: _zoomController,
                       item: item,
                       mono: widget.mono,
+                      onOpenExternally: widget.onOpenExternally,
                     ),
                   ),
                 ),
@@ -404,11 +426,12 @@ class _FilmstripState extends State<_Filmstrip> {
 
   void _centerActive() {
     if (!mounted || !_scroll.hasClients) return;
-    final index = widget.items.indexWhere((entry) => entry.id == widget.activeId);
+    final index = widget.items.indexWhere(
+      (entry) => entry.id == widget.activeId,
+    );
     if (index < 0) return;
     const extent = 44.0 + 6;
-    final target =
-        index * extent + 22 - _scroll.position.viewportDimension / 2;
+    final target = index * extent + 22 - _scroll.position.viewportDimension / 2;
     final clamped = target.clamp(0.0, _scroll.position.maxScrollExtent);
     _scroll.animateTo(
       clamped,
@@ -796,11 +819,13 @@ class _DetailImage extends StatefulWidget {
     required this.zoomController,
     required this.item,
     required this.mono,
+    this.onOpenExternally,
   });
 
   final _DetailZoomController zoomController;
   final WallItemDto item;
   final bool mono;
+  final ValueChanged<String>? onOpenExternally;
 
   @override
   State<_DetailImage> createState() => _DetailImageState();
@@ -813,7 +838,20 @@ class _DetailImageState extends State<_DetailImage> {
   Offset _offset = Offset.zero;
   Size _viewport = Size.zero;
   bool _dragging = false;
+  bool _loadOriginal = false;
   Offset _lastDoubleTap = Offset.zero;
+  ImageProvider? _trackedProvider;
+
+  static const int _hugePixelThreshold = 100000000;
+  static const int _maxCacheDimension = 2560;
+  static const Set<String> _videoExtensions = <String>{
+    '.mp4',
+    '.webm',
+    '.mov',
+    '.mkv',
+    '.avi',
+    '.m4v',
+  };
 
   @override
   void initState() {
@@ -823,13 +861,23 @@ class _DetailImageState extends State<_DetailImage> {
 
   double get _zoomFactor => _fitScale > 0 ? (_scale / _fitScale) : 1.0;
 
+  bool get _isVideo {
+    final lower = widget.item.path.toLowerCase();
+    return _videoExtensions.any(lower.endsWith);
+  }
+
+  bool get _isHuge =>
+      widget.item.width * widget.item.height > _hugePixelThreshold;
+
   @override
   void didUpdateWidget(covariant _DetailImage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.item.path != widget.item.path) {
+      _evictTrackedProvider();
       _scale = 0;
       _offset = Offset.zero;
       _dragging = false;
+      _loadOriginal = false;
     }
     if (oldWidget.zoomController != widget.zoomController) {
       oldWidget.zoomController._reset = null;
@@ -839,10 +887,23 @@ class _DetailImageState extends State<_DetailImage> {
 
   @override
   void dispose() {
+    _evictTrackedProvider();
     if (widget.zoomController._reset == resetZoom) {
       widget.zoomController._reset = null;
     }
     super.dispose();
+  }
+
+  void _evictTrackedProvider() {
+    final provider = _trackedProvider;
+    _trackedProvider = null;
+    if (provider != null) unawaited(provider.evict());
+  }
+
+  void _loadOriginalImage() {
+    if (_loadOriginal) return;
+    _evictTrackedProvider();
+    setState(() => _loadOriginal = true);
   }
 
   void resetZoom() {
@@ -945,102 +1006,254 @@ class _DetailImageState extends State<_DetailImage> {
       builder: (context, constraints) {
         final viewport = constraints.biggest;
         _ensureMetrics(viewport);
+        if (_isVideo) {
+          return _buildVideoFallback(context, viewport);
+        }
         final rect = _imageRect(viewport, _scale);
         final zoomed = _scale > _fitScale * 1.02;
-        return MouseRegion(
-          cursor: zoomed
-              ? (_dragging
-                    ? SystemMouseCursors.grabbing
-                    : SystemMouseCursors.grab)
-              : SystemMouseCursors.basic,
-          child: Listener(
-            onPointerSignal: _onPointerSignal,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onDoubleTapDown: (details) {
-                _lastDoubleTap = details.localPosition;
-              },
-              onDoubleTap: _toggleOneToOne,
-              onPanStart: zoomed
-                  ? (_) => setState(() => _dragging = true)
-                  : null,
-              onPanUpdate: zoomed
-                  ? (details) {
-                      setState(() {
-                        _offset = _clampOffset(
-                          viewport,
-                          _scale,
-                          _offset + details.delta,
-                        );
-                      });
-                    }
-                  : null,
-              onPanEnd: zoomed
-                  ? (_) => setState(() => _dragging = false)
-                  : null,
-              onPanCancel: zoomed
-                  ? () => setState(() => _dragging = false)
-                  : null,
-              child: Stack(
-                fit: StackFit.expand,
-                children: <Widget>[
-                  Positioned.fromRect(
-                    rect: rect,
-                    child: zoomed
-                        ? _detailImage()
-                        : DraggableImageWrapper(
-                            item: widget.item,
-                            child: _detailImage(),
-                          ),
-                  ),
-                  if (_scale > _fitScale * 1.02)
-                    Positioned(
-                      top: 0,
-                      left: 0,
-                      right: 0,
-                      child: IgnorePointer(
-                        child: Center(
-                          child: FrostedSurface(
-                            borderRadius: const BorderRadius.all(
-                              Radius.circular(999),
-                            ),
-                            blur: 12,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            child: Text(
-                              '${(_zoomFactor * 100).round()}%',
-                              style: const TextStyle(
-                                color: KanalibColors.ink,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                fontFeatures: <ui.FontFeature>[
-                                  ui.FontFeature.tabularFigures(),
-                                ],
+        return Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            Positioned.fill(
+              child: MouseRegion(
+                cursor: zoomed
+                    ? (_dragging
+                          ? SystemMouseCursors.grabbing
+                          : SystemMouseCursors.grab)
+                    : SystemMouseCursors.basic,
+                child: Listener(
+                  onPointerSignal: _onPointerSignal,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onDoubleTapDown: (details) {
+                      _lastDoubleTap = details.localPosition;
+                    },
+                    onDoubleTap: _toggleOneToOne,
+                    onPanStart: zoomed
+                        ? (_) => setState(() => _dragging = true)
+                        : null,
+                    onPanUpdate: zoomed
+                        ? (details) {
+                            setState(() {
+                              _offset = _clampOffset(
+                                viewport,
+                                _scale,
+                                _offset + details.delta,
+                              );
+                            });
+                          }
+                        : null,
+                    onPanEnd: zoomed
+                        ? (_) => setState(() => _dragging = false)
+                        : null,
+                    onPanCancel: zoomed
+                        ? () => setState(() => _dragging = false)
+                        : null,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: <Widget>[
+                        Positioned.fromRect(
+                          rect: rect,
+                          child: zoomed
+                              ? _detailImage(context, viewport)
+                              : DraggableImageWrapper(
+                                  item: widget.item,
+                                  child: _detailImage(context, viewport),
+                                ),
+                        ),
+                        if (_scale > _fitScale * 1.02)
+                          Positioned(
+                            top: 0,
+                            left: 0,
+                            right: 0,
+                            child: IgnorePointer(
+                              child: Center(
+                                child: FrostedSurface(
+                                  borderRadius: const BorderRadius.all(
+                                    Radius.circular(999),
+                                  ),
+                                  blur: 12,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 4,
+                                  ),
+                                  child: Text(
+                                    '${(_zoomFactor * 100).round()}%',
+                                    style: const TextStyle(
+                                      color: KanalibColors.ink,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      fontFeatures: <ui.FontFeature>[
+                                        ui.FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
                           ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (_isHuge && !_loadOriginal)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 150,
+                child: Center(
+                  child: GestureDetector(
+                    key: const ValueKey<String>('detail-huge-load'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _loadOriginalImage,
+                    child: FrostedSurface(
+                      borderRadius: const BorderRadius.all(
+                        Radius.circular(999),
+                      ),
+                      blur: 14,
+                      tint: const Color(0xCC0C0C0C),
+                      borderColor: KanalibColors.ink.withValues(alpha: 0.16),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 13,
+                        vertical: 7,
+                      ),
+                      child: Text(
+                        '超大图（${(widget.item.width * widget.item.height / 1000000).round()} MP）'
+                        ' · 点击加载原图',
+                        style: TextStyle(
+                          color: KanalibColors.ink.withValues(alpha: 0.82),
+                          fontSize: 11.5,
+                          letterSpacing: 0.2,
                         ),
                       ),
                     ),
-                ],
+                  ),
+                ),
               ),
-            ),
-          ),
+          ],
         );
       },
     );
   }
 
-  Widget _detailImage() {
-    final path = firstExistingImagePath(<String?>[
-      widget.item.path,
-      widget.item.thumb512,
-      widget.item.thumb256,
-    ]);
-    final image = Image.file(
-      File(path),
+  Widget _buildVideoFallback(BuildContext context, Size viewport) {
+    final provider = _providerFor(context, viewport);
+    _trackedProvider = provider;
+    final preview = Image(
+      image: provider,
+      fit: BoxFit.contain,
+      filterQuality: FilterQuality.medium,
+      gaplessPlayback: true,
+      errorBuilder: (context, error, stack) => Center(
+        child: Icon(
+          Icons.movie_outlined,
+          color: KanalibColors.ink.withValues(alpha: 0.28),
+          size: 54,
+        ),
+      ),
+    );
+    return ColoredBox(
+      color: const Color(0xFF050505),
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          Center(
+            child: widget.mono
+                ? ColorFiltered(colorFilter: _monoFilter, child: preview)
+                : preview,
+          ),
+          Center(
+            child: InkWell(
+              key: const ValueKey<String>('detail-video-open'),
+              onTap: () => widget.onOpenExternally?.call(widget.item.path),
+              borderRadius: BorderRadius.circular(999),
+              child: FrostedSurface(
+                borderRadius: const BorderRadius.all(Radius.circular(999)),
+                blur: 18,
+                tint: const Color(0xD90C0C0C),
+                borderColor: KanalibColors.ink.withValues(alpha: 0.18),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 11,
+                ),
+                boxShadow: const <BoxShadow>[
+                  BoxShadow(
+                    color: Color(0x7A000000),
+                    blurRadius: 32,
+                    offset: Offset(0, 10),
+                  ),
+                ],
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    const Icon(
+                      Icons.play_arrow_rounded,
+                      size: 19,
+                      color: KanalibColors.ink,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      '用系统播放器打开',
+                      style: TextStyle(
+                        color: KanalibColors.ink.withValues(alpha: 0.9),
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.3,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  ImageProvider _providerFor(BuildContext context, Size viewport) {
+    final preview = _isVideo || (_isHuge && !_loadOriginal);
+    final path = preview
+        ? firstExistingImagePath(<String?>[
+            widget.item.thumb512,
+            widget.item.thumb256,
+            widget.item.path,
+          ])
+        : firstExistingImagePath(<String?>[
+            widget.item.path,
+            widget.item.thumb512,
+            widget.item.thumb256,
+          ]);
+    final base = FileImage(File(path));
+    if (preview || _loadOriginal || _zoomFactor > 1.25) return base;
+    final width = widget.item.width;
+    final height = widget.item.height;
+    if (width <= 0 || height <= 0) return base;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final viewportMax = math.max(viewport.width, viewport.height) * dpr;
+    final cap = math.min(
+      _maxCacheDimension.toDouble(),
+      math.max(1.0, viewportMax),
+    );
+    final sourceMax = math.max(width, height).toDouble();
+    if (cap >= sourceMax) return base;
+    final scale = cap / sourceMax;
+    return ResizeImage(
+      base,
+      width: math.max(1, (width * scale).round()),
+      height: math.max(1, (height * scale).round()),
+      policy: ResizeImagePolicy.fit,
+      allowUpscaling: false,
+    );
+  }
+
+  Widget _detailImage(BuildContext context, Size viewport) {
+    final provider = _providerFor(context, viewport);
+    _trackedProvider = provider;
+    final image = Image(
+      image: provider,
       fit: BoxFit.contain,
       filterQuality: FilterQuality.high,
       gaplessPlayback: true,

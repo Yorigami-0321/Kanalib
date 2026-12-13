@@ -3,6 +3,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
 
 import '../rust/api/actions.dart' as rust_actions;
 import '../rust/api/backup.dart' as rust_backup;
+import '../rust/api/collections.dart' as rust_collections;
 import '../rust/api/library.dart' as rust_library;
 import '../rust/api/saved_searches.dart' as rust_saved_searches;
 import '../rust/api/settings.dart' as rust_settings;
@@ -194,6 +195,66 @@ abstract class LibraryBackend {
   Future<void> reorderSavedSearches({required Int64List orderedIds});
 
   Future<void> deleteSavedSearch({required PlatformInt64 id});
+
+  Future<List<CollectionDto>> listCollections();
+
+  Future<CollectionDto> createCollection({required String name});
+
+  Future<void> renameCollection({
+    required PlatformInt64 id,
+    required String name,
+  });
+
+  Future<void> deleteCollection({required PlatformInt64 id});
+
+  Future<Int64List> getAssetCollections({required String path});
+
+  Future<BigInt> addAssetsToCollection({
+    required PlatformInt64 id,
+    required List<String> paths,
+  });
+
+  Future<BigInt> removeAssetsFromCollection({
+    required PlatformInt64 id,
+    required List<String> paths,
+  });
+
+  Future<BigInt> exportCollectionPaths({
+    required PlatformInt64 id,
+    required String destPath,
+  });
+
+  Future<BigInt> batchSetFavorite({
+    required List<String> paths,
+    required bool favorite,
+  });
+
+  Future<BigInt> batchSetStar({required List<String> paths, required int star});
+
+  Future<BigInt> batchAddTag({
+    required List<String> paths,
+    required String tag,
+  });
+
+  Future<BigInt> batchRemoveTag({
+    required List<String> paths,
+    required String tag,
+  });
+
+  Future<BigInt> exportAssets({
+    required List<String> paths,
+    required String format,
+    required String destPath,
+  });
+
+  Future<String> repairAsset({required String path});
+
+  Future<String> exportRepairedCopy({
+    required String path,
+    required String outputPath,
+  });
+
+  Future<bool> ffmpegAvailable();
 }
 
 /// Production backend: direct delegation to the generated Rust bindings.
@@ -368,8 +429,10 @@ class FrbLibraryBackend implements LibraryBackend {
   Future<IgnoreRulesDto> getIgnoreRules() => rust_settings.getIgnoreRules();
 
   @override
-  Future<bool> addIgnoredGlob({required String root, required String pattern}) =>
-      rust_settings.addIgnoredGlob(root: root, pattern: pattern);
+  Future<bool> addIgnoredGlob({
+    required String root,
+    required String pattern,
+  }) => rust_settings.addIgnoredGlob(root: root, pattern: pattern);
 
   @override
   Future<int> restoreIgnoredPaths({required List<String> paths}) =>
@@ -495,4 +558,92 @@ class FrbLibraryBackend implements LibraryBackend {
   @override
   Future<void> deleteSavedSearch({required PlatformInt64 id}) =>
       rust_saved_searches.deleteSavedSearch(id: id);
+
+  @override
+  Future<List<CollectionDto>> listCollections() =>
+      rust_collections.listCollections();
+
+  @override
+  Future<CollectionDto> createCollection({required String name}) =>
+      rust_collections.createCollection(name: name);
+
+  @override
+  Future<void> renameCollection({
+    required PlatformInt64 id,
+    required String name,
+  }) => rust_collections.renameCollection(id: id, name: name);
+
+  @override
+  Future<void> deleteCollection({required PlatformInt64 id}) =>
+      rust_collections.deleteCollection(id: id);
+
+  @override
+  Future<Int64List> getAssetCollections({required String path}) =>
+      rust_collections.getAssetCollections(path: path);
+
+  @override
+  Future<BigInt> addAssetsToCollection({
+    required PlatformInt64 id,
+    required List<String> paths,
+  }) => rust_collections.addAssetsToCollection(id: id, paths: paths);
+
+  @override
+  Future<BigInt> removeAssetsFromCollection({
+    required PlatformInt64 id,
+    required List<String> paths,
+  }) => rust_collections.removeAssetsFromCollection(id: id, paths: paths);
+
+  @override
+  Future<BigInt> exportCollectionPaths({
+    required PlatformInt64 id,
+    required String destPath,
+  }) => rust_collections.exportCollectionPaths(id: id, destPath: destPath);
+
+  @override
+  Future<BigInt> batchSetFavorite({
+    required List<String> paths,
+    required bool favorite,
+  }) => rust_actions.batchSetFavorite(paths: paths, favorite: favorite);
+
+  @override
+  Future<BigInt> batchSetStar({
+    required List<String> paths,
+    required int star,
+  }) => rust_actions.batchSetStar(paths: paths, star: star);
+
+  @override
+  Future<BigInt> batchAddTag({
+    required List<String> paths,
+    required String tag,
+  }) => rust_actions.batchAddTag(paths: paths, tag: tag);
+
+  @override
+  Future<BigInt> batchRemoveTag({
+    required List<String> paths,
+    required String tag,
+  }) => rust_actions.batchRemoveTag(paths: paths, tag: tag);
+
+  @override
+  Future<BigInt> exportAssets({
+    required List<String> paths,
+    required String format,
+    required String destPath,
+  }) => rust_actions.exportAssets(
+    paths: paths,
+    format: format,
+    destPath: destPath,
+  );
+
+  @override
+  Future<String> repairAsset({required String path}) =>
+      rust_actions.repairAsset(path: path);
+
+  @override
+  Future<String> exportRepairedCopy({
+    required String path,
+    required String outputPath,
+  }) => rust_actions.exportRepairedCopy(path: path, outputPath: outputPath);
+
+  @override
+  Future<bool> ffmpegAvailable() => rust_actions.ffmpegAvailable();
 }
