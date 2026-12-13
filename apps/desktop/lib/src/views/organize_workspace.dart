@@ -34,8 +34,31 @@ class OrganizeWorkspace extends StatefulWidget {
 
 class _OrganizeWorkspaceState extends State<OrganizeWorkspace> {
   String? _anchorPath;
+  late final ScrollController _gridController;
 
   AppController get _controller => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _gridController = ScrollController()..addListener(_handleGridScroll);
+  }
+
+  @override
+  void dispose() {
+    _gridController
+      ..removeListener(_handleGridScroll)
+      ..dispose();
+    super.dispose();
+  }
+
+  void _handleGridScroll() {
+    if (!_gridController.hasClients) return;
+    final position = _gridController.position;
+    if (position.pixels >= position.maxScrollExtent - 400) {
+      unawaited(_controller.loadMore());
+    }
+  }
 
   void _select(WallItemDto item, int index) {
     final items = _controller.items;
@@ -83,6 +106,15 @@ class _OrganizeWorkspaceState extends State<OrganizeWorkspace> {
     if (collection == null) return;
     await _controller.addPathsToCollection(
       collection.id,
+      _controller.organizeSelection.toList(growable: false),
+    );
+  }
+
+  Future<void> _removeFromCollection() async {
+    final id = _controller.activeCollectionId;
+    if (id == null) return;
+    await _controller.removePathsFromCollection(
+      id,
       _controller.organizeSelection.toList(growable: false),
     );
   }
@@ -216,6 +248,7 @@ class _OrganizeWorkspaceState extends State<OrganizeWorkspace> {
                                   .clamp(2, 8);
                               return GridView.builder(
                                 key: const ValueKey<String>('organize-grid'),
+                                controller: _gridController,
                                 padding: EdgeInsets.fromLTRB(
                                   18,
                                   10,
@@ -254,6 +287,8 @@ class _OrganizeWorkspaceState extends State<OrganizeWorkspace> {
                     controller: _controller,
                     onBatchTag: () => unawaited(_batchTag()),
                     onAddToCollection: () => unawaited(_addToCollection()),
+                    onRemoveFromCollection: () =>
+                        unawaited(_removeFromCollection()),
                     onTrash: () => unawaited(_confirmTrash()),
                   ),
                 ),
@@ -308,7 +343,7 @@ class _OrganizeTopBar extends StatelessWidget {
               const SizedBox(width: 8),
               Text(
                 '· 已选 ${controller.organizeSelection.length} / '
-                '${controller.items.length} 张',
+                '已加载 ${controller.items.length}（共 ${controller.totalItems} 张）',
                 style: const TextStyle(color: _muted, fontSize: 12),
               ),
               const Spacer(),
@@ -615,12 +650,14 @@ class _BatchBar extends StatelessWidget {
     required this.controller,
     required this.onBatchTag,
     required this.onAddToCollection,
+    required this.onRemoveFromCollection,
     required this.onTrash,
   });
 
   final AppController controller;
   final VoidCallback onBatchTag;
   final VoidCallback onAddToCollection;
+  final VoidCallback onRemoveFromCollection;
   final VoidCallback onTrash;
 
   @override
@@ -666,6 +703,14 @@ class _BatchBar extends StatelessWidget {
             padding: EdgeInsets.only(right: 4),
             child: Text('星级', style: TextStyle(color: _muted, fontSize: 11)),
           ),
+          _BatchButton(
+            key: const ValueKey<String>('organize-batch-star-0'),
+            icon: Icons.star_border_rounded,
+            label: '0 星（清除）',
+            onTap: busy
+                ? null
+                : () => unawaited(controller.batchStar(0)),
+          ),
           for (var star = 1; star <= 5; star += 1)
             IconButton(
               key: ValueKey<String>('organize-batch-star-$star'),
@@ -695,6 +740,13 @@ class _BatchBar extends StatelessWidget {
             label: '加入相册',
             onTap: busy ? null : onAddToCollection,
           ),
+          if (controller.activeCollectionId != null)
+            _BatchButton(
+              key: const ValueKey<String>('organize-batch-remove-album'),
+              icon: Icons.playlist_remove_rounded,
+              label: '移出当前相册',
+              onTap: busy ? null : onRemoveFromCollection,
+            ),
           _BatchButton(
             key: const ValueKey<String>('organize-export-csv'),
             icon: Icons.table_view_outlined,

@@ -73,10 +73,11 @@ class _BucketGalleryState extends State<BucketGallery> {
         return ColoredBox(
           color: _background,
           child: CustomScrollView(
+            key: const PageStorageKey<String>('bucket-gallery-scroll'),
             slivers: [
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(26, 24, 26, 0),
+                  padding: const EdgeInsets.fromLTRB(26, 40, 26, 0),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [

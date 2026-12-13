@@ -185,6 +185,7 @@ class _DedupWorkspaceState extends State<DedupWorkspace> {
     try {
       await _controller.backend.setSimilarThreshold(threshold: _threshold);
       _controller.showToast('已保存相似阈值 $_threshold');
+      unawaited(_controller.pollScanStatus());
       await _loadAll();
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
@@ -200,6 +201,7 @@ class _DedupWorkspaceState extends State<DedupWorkspace> {
     try {
       await _controller.backend.startSimilarScan();
       _controller.showToast('已开始相似扫描');
+      unawaited(_controller.pollScanStatus());
       await _loadAll();
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
@@ -215,6 +217,7 @@ class _DedupWorkspaceState extends State<DedupWorkspace> {
     try {
       final selected = await _controller.backend.preselectDedup(kind: _kind);
       _controller.showToast('已预选 ${selected.toInt()} 个重复组');
+      unawaited(_controller.pollScanStatus());
       await _loadAll();
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
@@ -287,6 +290,7 @@ class _DedupWorkspaceState extends State<DedupWorkspace> {
         kind: _kind,
       );
       _controller.showToast('已移入回收站 ${moved.toInt()} 个文件');
+      unawaited(_controller.pollScanStatus());
       await _loadAll();
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
@@ -306,6 +310,7 @@ class _DedupWorkspaceState extends State<DedupWorkspace> {
         keeperPath: entry.item.path,
       );
       _selectedKey = group.groupKey;
+      unawaited(_controller.pollScanStatus());
       await _loadAll();
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
@@ -325,6 +330,7 @@ class _DedupWorkspaceState extends State<DedupWorkspace> {
         status: status,
       );
       _controller.showToast(status == 'ignored' ? '已忽略该组' : '已标记完成');
+      unawaited(_controller.pollScanStatus());
       await _loadAll();
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
@@ -374,6 +380,7 @@ class _DedupWorkspaceState extends State<DedupWorkspace> {
       );
       _controller.showToast('已移入回收站 ${moved.toInt()} 个文件');
       _selectedKey = null;
+      unawaited(_controller.pollScanStatus());
       await _loadAll();
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
@@ -399,7 +406,12 @@ class _DedupWorkspaceState extends State<DedupWorkspace> {
       _controller.showToast('该组至少需要 2 张图片才能对比');
       return;
     }
-    _controller.openCompare(items);
+    _controller.openCompare(
+      items,
+      dedupKind: _kind,
+      dedupGroupKey: group.groupKey,
+      keeperPath: group.keeperPath,
+    );
   }
 
   @override
@@ -790,7 +802,7 @@ class _SimilarThresholdBar extends StatelessWidget {
             key: const ValueKey<String>('dedup-start-scan'),
             label: '开始相似扫描',
             emphasis: true,
-            onTap: busy ? null : onScan,
+            onTap: busy || (summary?.similarScanning ?? false) ? null : onScan,
           ),
         ],
       ),
@@ -986,6 +998,9 @@ class _GroupDetail extends StatelessWidget {
       0,
       (best, entry) => math.max(best, entry.item.width * entry.item.height),
     );
+    final trashableCount = group.items
+        .where((entry) => !entry.isKeeper && !entry.isProtected)
+        .length;
     final maxBytes = group.items.fold<BigInt>(
       BigInt.zero,
       (best, entry) => entry.item.bytes > best ? entry.item.bytes : best,
@@ -1053,7 +1068,7 @@ class _GroupDetail extends StatelessWidget {
                 key: const ValueKey<String>('dedup-group-trash'),
                 label: '删除非保留项',
                 danger: true,
-                onTap: busy ? null : onTrash,
+                onTap: busy || trashableCount == 0 ? null : onTrash,
               ),
             ],
           ),

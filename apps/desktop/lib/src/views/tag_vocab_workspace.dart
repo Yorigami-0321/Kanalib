@@ -38,6 +38,7 @@ class _TagVocabWorkspaceState extends State<TagVocabWorkspace> {
   String _query = '';
   String? _error;
   bool _loading = false;
+  bool _busy = false;
 
   AppController get _controller => widget.controller;
 
@@ -108,20 +109,26 @@ class _TagVocabWorkspaceState extends State<TagVocabWorkspace> {
   }
 
   Future<void> _toggleBlocked(TagVocabularyItemDto item) async {
+    if (_busy) return;
+    setState(() => _busy = true);
     try {
       await _controller.backend.setTagBlocked(
         name: item.name,
         blocked: !item.blocked,
       );
+      unawaited(_controller.pollScanStatus());
       await _load();
       _controller.showToast(item.blocked ? '已取消屏蔽' : '已屏蔽标签');
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
       _controller.showToast('更新屏蔽状态失败：$error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _rename(TagVocabularyItemDto item) async {
+    if (_busy) return;
     var draft = item.name;
     final result = await showDialog<String>(
       context: context,
@@ -155,20 +162,25 @@ class _TagVocabWorkspaceState extends State<TagVocabWorkspace> {
     );
     final next = result?.trim() ?? '';
     if (next.isEmpty || next == item.name) return;
+    setState(() => _busy = true);
     try {
       final affected = await _controller.backend.renameTag(
         oldName: item.name,
         newName: next,
       );
+      unawaited(_controller.pollScanStatus());
       await _load();
       _controller.showToast('已重命名 ${affected.toInt()} 张');
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
       _controller.showToast('重命名失败：$error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _merge(TagVocabularyItemDto item) async {
+    if (_busy) return;
     var draft = '';
     final result = await showDialog<String>(
       context: context,
@@ -204,16 +216,49 @@ class _TagVocabWorkspaceState extends State<TagVocabWorkspace> {
     );
     final target = result?.trim() ?? '';
     if (target.isEmpty || target == item.name) return;
+    if (!mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: _elevated,
+        title: const Text('确认合并标签', style: TextStyle(color: _ink)),
+        content: Text(
+          '将把「${displayTag(item.name)}」合并到「${displayTag(target)}」，'
+          '此操作不可撤销。',
+          style: const TextStyle(color: _muted, fontSize: 13, height: 1.5),
+        ),
+        actions: <Widget>[
+          TextButton(
+            key: const ValueKey<String>('vocab-merge-cancel'),
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            key: const ValueKey<String>('vocab-merge-apply'),
+            onPressed: () => Navigator.of(context).pop(true),
+            style: TextButton.styleFrom(
+              foregroundColor: KanalibColors.favorite,
+            ),
+            child: const Text('合并'),
+          ),
+        ],
+      ),
+    );
+    if (!(confirmed ?? false) || !mounted) return;
+    setState(() => _busy = true);
     try {
       final affected = await _controller.backend.mergeTags(
         source: item.name,
         target: target,
       );
+      unawaited(_controller.pollScanStatus());
       await _load();
       _controller.showToast('已合并 ${affected.toInt()} 张');
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
       _controller.showToast('合并失败：$error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -274,9 +319,13 @@ class _TagVocabWorkspaceState extends State<TagVocabWorkspace> {
                         key: ValueKey<String>('vocab-row-${item.name}'),
                         item: item,
                         onOpen: () => _openTagWall(item),
-                        onBlocked: () => unawaited(_toggleBlocked(item)),
-                        onRename: () => unawaited(_rename(item)),
-                        onMerge: () => unawaited(_merge(item)),
+                        onBlocked: _busy
+                            ? null
+                            : () => unawaited(_toggleBlocked(item)),
+                        onRename: _busy
+                            ? null
+                            : () => unawaited(_rename(item)),
+                        onMerge: _busy ? null : () => unawaited(_merge(item)),
                       );
                     },
                   ),
@@ -446,9 +495,9 @@ class _VocabRow extends StatelessWidget {
 
   final TagVocabularyItemDto item;
   final VoidCallback onOpen;
-  final VoidCallback onBlocked;
-  final VoidCallback onRename;
-  final VoidCallback onMerge;
+  final VoidCallback? onBlocked;
+  final VoidCallback? onRename;
+  final VoidCallback? onMerge;
 
   @override
   Widget build(BuildContext context) {

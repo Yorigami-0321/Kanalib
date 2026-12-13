@@ -105,7 +105,10 @@ class _SimilarViewState extends State<SimilarView> {
   }
 
   void _openCompare(SimilarMatchDto match) {
-    _controller.openCompare(<WallItemDto>[widget.anchor, match.item]);
+    _controller.openCompare(
+      <WallItemDto>[widget.anchor, match.item],
+      keepSimilar: true,
+    );
   }
 
   @override
@@ -124,6 +127,13 @@ class _SimilarViewState extends State<SimilarView> {
             onThresholdChanged: _onThresholdChanged,
             onClose: _controller.closeSimilar,
           ),
+          if (_loading && _matches.isNotEmpty)
+            const LinearProgressIndicator(
+              key: ValueKey<String>('similar-requery-progress'),
+              minHeight: 1.5,
+              backgroundColor: Colors.transparent,
+              color: KanalibColors.accent,
+            ),
           if (_error != null)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 7),
@@ -217,7 +227,10 @@ class _SimilarTopBar extends StatelessWidget {
         color: _surface,
         border: Border(bottom: BorderSide(color: _hairline)),
       ),
-      child: Row(
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: <Widget>[
           ClipRRect(
             borderRadius: BorderRadius.circular(7),
@@ -249,7 +262,6 @@ class _SimilarTopBar extends StatelessWidget {
                     ),
             ),
           ),
-          const SizedBox(width: 10),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 260),
             child: Column(
@@ -272,7 +284,6 @@ class _SimilarTopBar extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: 18),
           const Text(
             'pHash 距离',
             style: TextStyle(
@@ -282,7 +293,7 @@ class _SimilarTopBar extends StatelessWidget {
             ),
           ),
           SizedBox(
-            width: 250,
+            width: 200,
             child: SliderTheme(
               data: SliderTheme.of(context).copyWith(
                 trackHeight: 3,
@@ -314,13 +325,11 @@ class _SimilarTopBar extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(width: 12),
           Text(
             '$matchCount 个匹配',
             key: const ValueKey<String>('similar-match-count'),
             style: const TextStyle(color: _muted, fontSize: 11),
           ),
-          const Spacer(),
           InkWell(
             key: const ValueKey<String>('similar-close'),
             onTap: onClose,

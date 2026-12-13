@@ -144,10 +144,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(controller.similarOpen, isFalse);
+      expect(controller.similarOpen, isTrue);
       expect(controller.compareItems, hasLength(2));
       expect(find.byType(CompareView), findsOneWidget);
-      expect(find.byType(SimilarView), findsNothing);
+      expect(find.byType(SimilarView), findsOneWidget);
     });
   });
 
@@ -274,7 +274,8 @@ void main() {
 
       expect(controller.compareItems, hasLength(2));
       expect(find.byType(CompareView), findsOneWidget);
-      expect(find.byType(OrganizeWorkspace), findsOneWidget);
+      expect(controller.organizeMode, isFalse);
+      expect(find.byType(OrganizeWorkspace), findsNothing);
     });
   });
 }

@@ -95,6 +95,8 @@ class DesktopShell extends StatefulWidget {
 
 class _DesktopShellState extends State<DesktopShell>
     with TickerProviderStateMixin {
+  static const Offset _homeCameraOrigin = Offset.zero;
+
   late final AppController _controller;
   late final WallCameraController _camera;
   late final WallImagePool _imagePool;
@@ -113,6 +115,8 @@ class _DesktopShellState extends State<DesktopShell>
   final SidebarHandle _sidebarHandle = SidebarHandle();
   Map<String, int> _tagCountsCache = const <String, int>{};
   Object? _tagCountsSource;
+  final Map<String, _WallCameraSnapshot> _cameraSnapshots =
+      <String, _WallCameraSnapshot>{};
 
   @override
   void initState() {
@@ -158,6 +162,7 @@ class _DesktopShellState extends State<DesktopShell>
 
   void _handleControllerChanged() {
     final route = _controller.route;
+    _syncCameraForRoute(_lastRoute, route);
     if (_lastRoute.kind == AppRouteKind.detail &&
         route.kind != AppRouteKind.detail) {
       final origin = _lastRoute.previous ?? const AppRoute.wall();
@@ -182,6 +187,67 @@ class _DesktopShellState extends State<DesktopShell>
       if (_slideshowPlaying) _pauseSlideshow();
     }
     _lastRoute = route;
+  }
+
+  AppRoute? _wallRouteOf(AppRoute route) {
+    if (route.kind == AppRouteKind.detail) {
+      return route.previous ?? const AppRoute.wall();
+    }
+    switch (route.kind) {
+      case AppRouteKind.wall:
+      case AppRouteKind.tag:
+      case AppRouteKind.fav:
+      case AppRouteKind.rating:
+      case AppRouteKind.group:
+        return route;
+      case AppRouteKind.tags:
+      case AppRouteKind.favs:
+      case AppRouteKind.ratings:
+      case AppRouteKind.groups:
+      case AppRouteKind.detail:
+        return null;
+    }
+  }
+
+  String? _cameraKeyFor(AppRoute route) {
+    final wall = _wallRouteOf(route);
+    if (wall == null) return null;
+    return '${wall.kind.name}:${wall.arg ?? ''}'
+        '|root=${_controller.sourceRoot ?? ''}'
+        '|collection=${_controller.activeCollectionId ?? ''}'
+        '|filter=${_controller.filterKind}'
+        '|q=${_controller.searchQuery.trim()}';
+  }
+
+  void _syncCameraForRoute(AppRoute previous, AppRoute next) {
+    final previousKey = _cameraKeyFor(previous);
+    final nextKey = _cameraKeyFor(next);
+    if (previousKey == nextKey) return;
+    if (previousKey != null) {
+      _cameraSnapshots[previousKey] = _WallCameraSnapshot(
+        origin: _camera.origin,
+        x: _camera.x,
+        y: _camera.y,
+        zoom: _camera.zoom,
+      );
+    }
+    if (nextKey == null) return;
+    final snapshot = _cameraSnapshots[nextKey];
+    if (snapshot != null) {
+      _camera.setCamera(
+        origin: snapshot.origin,
+        x: snapshot.x,
+        y: snapshot.y,
+        zoom: snapshot.zoom,
+      );
+      return;
+    }
+    _camera.setCamera(
+      origin: _homeCameraOrigin,
+      x: 0,
+      y: 0,
+      zoom: 1,
+    );
   }
 
   void _pauseSlideshow() {
@@ -669,6 +735,11 @@ class _DesktopShellState extends State<DesktopShell>
     final sidebarWidth = immersiveDetail
         ? 0.0
         : (_controller.sidebarCollapsed ? 52.0 : 156.0);
+    final breadcrumb = _buildBreadcrumb(
+      wallRoute,
+      sidebarWidth: sidebarWidth,
+      hidden: route.kind == AppRouteKind.detail || immersiveDetail,
+    );
     return Stack(
       fit: StackFit.expand,
       children: <Widget>[
@@ -688,6 +759,7 @@ class _DesktopShellState extends State<DesktopShell>
             ),
           ),
         ),
+        ?breadcrumb,
         if (detailItem != null)
           Positioned.fill(
             child: DetailView(
@@ -794,6 +866,9 @@ class _DesktopShellState extends State<DesktopShell>
               items: _controller.compareItems,
               enableWindowChrome: widget.enableWindowChrome,
               onClose: _controller.closeCompare,
+              onSetKeeper: (item) =>
+                  unawaited(_controller.setCompareKeeper(item)),
+              initialKeeperPath: _controller.compareKeeperPath,
             ),
           ),
         if (_controller.taggingOpen)
@@ -882,6 +957,179 @@ class _DesktopShellState extends State<DesktopShell>
       case AppRouteKind.group:
       case AppRouteKind.detail:
         return _buildWall(route);
+    }
+  }
+
+  Widget? _buildBreadcrumb(
+    AppRoute route, {
+    required double sidebarWidth,
+    required bool hidden,
+  }) {
+    if (hidden) return null;
+    final label = _activeFilterLabel(route);
+    if (label == null) return null;
+    final parent = _parentLabelFor(route);
+    final top = widget.enableWindowChrome ? 34.0 : 10.0;
+    return Positioned(
+      left: sidebarWidth + 16,
+      top: top,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: FrostedSurface(
+          key: const ValueKey<String>('wall-breadcrumb'),
+          borderRadius: const BorderRadius.all(Radius.circular(999)),
+          blur: 18,
+          tint: const Color(0xCC0C0C0C),
+          borderColor: const Color(0x26F7F4EE),
+          padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: KanalibColors.ink,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              InkWell(
+                key: const ValueKey<String>('wall-breadcrumb-back'),
+                onTap: () => unawaited(_returnToParentWall(route)),
+                borderRadius: BorderRadius.circular(999),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: KanalibColors.ink.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: KanalibColors.ink.withValues(alpha: 0.16),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      const Icon(
+                        Icons.arrow_back_rounded,
+                        size: 11,
+                        color: KanalibColors.ink,
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        parent,
+                        style: const TextStyle(
+                          color: KanalibColors.ink,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String? _activeFilterLabel(AppRoute route) {
+    switch (route.kind) {
+      case AppRouteKind.tag:
+        return '标签 · ${route.arg ?? ''}';
+      case AppRouteKind.fav:
+        return '收藏 · 仅收藏';
+      case AppRouteKind.rating:
+        return '分级 · ${route.arg ?? ''}';
+      case AppRouteKind.group:
+        return '分组 · ${route.arg ?? ''}';
+      case AppRouteKind.wall:
+        final collection = _controller.activeCollection;
+        if (collection != null) return '相册 · ${collection.name}';
+        final root = _controller.sourceRoot;
+        if (root != null) return '来源 · ${_shortRootLabel(root)}';
+        if (_controller.filterKind != 'all') {
+          return '筛选 · ${_filterKindLabel(_controller.filterKind)}';
+        }
+        if (_controller.searchQuery.trim().isNotEmpty) {
+          return '搜索 · ${_controller.searchQuery.trim()}';
+        }
+        return null;
+      case AppRouteKind.tags:
+      case AppRouteKind.favs:
+      case AppRouteKind.ratings:
+      case AppRouteKind.groups:
+      case AppRouteKind.detail:
+        return null;
+    }
+  }
+
+  String _parentLabelFor(AppRoute route) {
+    switch (route.kind) {
+      case AppRouteKind.tag:
+        return '标签';
+      case AppRouteKind.fav:
+        return '收藏';
+      case AppRouteKind.rating:
+        return '分级';
+      case AppRouteKind.group:
+        return '分组';
+      default:
+        return '首页';
+    }
+  }
+
+  Future<void> _returnToParentWall(AppRoute route) async {
+    switch (route.kind) {
+      case AppRouteKind.tag:
+        await _controller.goTags();
+        return;
+      case AppRouteKind.fav:
+        await _controller.goFavs();
+        return;
+      case AppRouteKind.rating:
+        await _controller.goRatings();
+        return;
+      case AppRouteKind.group:
+        await _controller.goGroups();
+        return;
+      default:
+        if (_controller.activeCollectionId != null) {
+          await _controller.clearCollectionFilter();
+        } else if (_controller.sourceRoot != null) {
+          await _controller.setSourceRoot(null);
+        } else {
+          await _controller.clearFiltersAndSort();
+        }
+    }
+  }
+
+  String _shortRootLabel(String root) {
+    final normalized = root.replaceAll('\\', '/');
+    final parts = normalized.split('/').where((part) => part.isNotEmpty);
+    if (parts.isEmpty) return root;
+    return parts.last;
+  }
+
+  String _filterKindLabel(String kind) {
+    switch (kind) {
+      case 'untagged':
+        return '未打标';
+      case 'failed':
+        return '失败项';
+      case 'damaged':
+        return '损坏项';
+      default:
+        return kind;
     }
   }
 
@@ -1092,6 +1340,21 @@ String _stageKey(AppRoute route) {
     case AppRouteKind.detail:
       return 'detail';
   }
+}
+
+@immutable
+class _WallCameraSnapshot {
+  const _WallCameraSnapshot({
+    required this.origin,
+    required this.x,
+    required this.y,
+    required this.zoom,
+  });
+
+  final Offset origin;
+  final double x;
+  final double y;
+  final double zoom;
 }
 
 int? _starForKey(LogicalKeyboardKey key) {

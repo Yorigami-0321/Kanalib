@@ -50,6 +50,7 @@ class _TaggingWorkspaceState extends State<TaggingWorkspace> {
   List<IngestReviewItemDto> _ingestReviews = const <IngestReviewItemDto>[];
   String? _error;
   bool _busy = false;
+  Timer? _queuePollTimer;
 
   AppController get _controller => widget.controller;
 
@@ -61,9 +62,37 @@ class _TaggingWorkspaceState extends State<TaggingWorkspace> {
 
   @override
   void dispose() {
+    _queuePollTimer?.cancel();
     _endpointController.dispose();
     _tokenController.dispose();
     super.dispose();
+  }
+
+  void _syncQueuePoll() {
+    final queue = _queue;
+    final active = queue != null && (queue.pending > 0 || queue.running > 0);
+    if (!active) {
+      _queuePollTimer?.cancel();
+      _queuePollTimer = null;
+      return;
+    }
+    _queuePollTimer ??= Timer.periodic(const Duration(seconds: 3), (_) {
+      if (!mounted || _busy) return;
+      unawaited(_refreshQueueQuietly());
+    });
+  }
+
+  Future<void> _refreshQueueQuietly() async {
+    try {
+      final queue = await _controller.backend.getTagQueueStatus();
+      if (!mounted) return;
+      setState(() => _queue = queue);
+      _syncQueuePoll();
+      unawaited(_controller.pollScanStatus());
+    } catch (_) {
+      _queuePollTimer?.cancel();
+      _queuePollTimer = null;
+    }
   }
 
   Future<void> _loadAll() async {
@@ -92,6 +121,7 @@ class _TaggingWorkspaceState extends State<TaggingWorkspace> {
         _endpointController.text = config.endpoint;
         _busy = false;
       });
+      _syncQueuePoll();
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -139,6 +169,7 @@ class _TaggingWorkspaceState extends State<TaggingWorkspace> {
       _jobErrors = jobErrors;
       _error = null;
     });
+    _syncQueuePoll();
   }
 
   Future<void> _toggleSupervisor({required bool start}) async {
@@ -185,6 +216,7 @@ class _TaggingWorkspaceState extends State<TaggingWorkspace> {
     try {
       await _controller.backend.setAllowCpuTagging(allow: allow);
       _controller.showToast(allow ? '已允许 CPU 回退' : '已禁用 CPU 回退');
+      unawaited(_controller.pollScanStatus());
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -197,10 +229,6 @@ class _TaggingWorkspaceState extends State<TaggingWorkspace> {
   Future<void> _applyThresholdsAndRecompute() async {
     if (_busy) return;
     final paths = _controller.items.map((item) => item.path).toList();
-    if (paths.isEmpty) {
-      _controller.showToast('当前没有已加载的图片可重算');
-      return;
-    }
     setState(() => _busy = true);
     try {
       for (final entry in _categoryDraft.entries) {
@@ -216,7 +244,7 @@ class _TaggingWorkspaceState extends State<TaggingWorkspace> {
         );
       }
       final affected = await _controller.backend.recomputeTagThresholds(
-        paths: paths,
+        paths: paths.isEmpty ? const <String>[] : paths,
       );
       final thresholds = await _controller.backend.getTagThresholds();
       final queue = await _controller.backend.getTagQueueStatus();
@@ -227,6 +255,8 @@ class _TaggingWorkspaceState extends State<TaggingWorkspace> {
         _queue = queue;
         _busy = false;
       });
+      _syncQueuePoll();
+      unawaited(_controller.pollScanStatus());
       _controller.showToast('已应用阈值并重算 ${affected.toInt()} 张');
     } catch (error) {
       if (!mounted) return;
@@ -249,6 +279,27 @@ class _TaggingWorkspaceState extends State<TaggingWorkspace> {
     }
   }
 
+  Future<void> _refreshIngestReviews() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final reviews = await _controller.backend.fetchIngestReviews();
+      if (!mounted) return;
+      setState(() {
+        _ingestReviews = reviews;
+        _selectedIngest.removeWhere(
+          (id) => !reviews.any((review) => review.id == id),
+        );
+        _error = null;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = '$error');
+      _controller.showToast('刷新盒子队列失败：$error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _reviewCandidate(
     TagReviewAssetDto asset,
     TagCandidateDto candidate,
@@ -261,6 +312,7 @@ class _TaggingWorkspaceState extends State<TaggingWorkspace> {
         state: state,
       );
       await _loadReviews();
+      unawaited(_controller.pollScanStatus());
       _controller.showToast(state == 'accepted' ? '已接受候选标签' : '已忽略候选标签');
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
@@ -274,6 +326,7 @@ class _TaggingWorkspaceState extends State<TaggingWorkspace> {
         state: state,
       );
       await _loadReviews();
+      unawaited(_controller.pollScanStatus());
       _controller.showToast(state == 'accepted' ? '已接受全部候选' : '已忽略全部候选');
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
@@ -406,6 +459,7 @@ class _TaggingWorkspaceState extends State<TaggingWorkspace> {
         _busy = false;
       });
       _controller.showToast('已重入队 ${affected.toInt()} 条');
+      unawaited(_controller.pollScanStatus());
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -1046,14 +1100,7 @@ class _TaggingWorkspaceState extends State<TaggingWorkspace> {
               _TagButton(
                 key: const ValueKey<String>('ingest-refresh-reviews'),
                 label: '刷新队列',
-                onTap: _busy
-                    ? null
-                    : () async {
-                        final reviews = await _controller.backend
-                            .fetchIngestReviews();
-                        if (!mounted) return;
-                        setState(() => _ingestReviews = reviews);
-                      },
+                onTap: _busy ? null : () => unawaited(_refreshIngestReviews()),
               ),
               const SizedBox(width: 6),
               _TagButton(

@@ -166,7 +166,6 @@ class _InspectorBodyState extends State<_InspectorBody> {
   void didUpdateWidget(covariant _InspectorBody oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.item.path != widget.item.path) {
-      _expanded = false;
       _moreOpen = false;
       _editing = false;
     }

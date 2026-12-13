@@ -40,12 +40,19 @@ class _SettingsModalState extends State<SettingsModal> {
   String? _error;
 
   List<SourceInfoDto> _sources = <SourceInfoDto>[];
+  final Map<String, String> _aliasDrafts = <String, String>{};
+  final Map<String, TextEditingController> _aliasControllers =
+      <String, TextEditingController>{};
+  int? _lastRootCount;
+  BigInt? _lastRevision;
 
   String? _filterRoot;
   final TextEditingController _globsController = TextEditingController();
   final TextEditingController _minController = TextEditingController();
   final TextEditingController _maxController = TextEditingController();
   bool _includeHidden = false;
+  bool _removeExcluded = false;
+  String? _filterError;
   ScanFilterPreviewDto? _filterPreview;
   IgnoreRulesDto? _ignoreRules;
   List<ProtectedPathDto> _protectedPaths = <ProtectedPathDto>[];
@@ -61,6 +68,7 @@ class _SettingsModalState extends State<SettingsModal> {
   final TextEditingController _keepDaysController = TextEditingController();
   bool _planEnabled = true;
   String _planFrequency = 'daily';
+  String? _backupError;
 
   DataPathsDto? _dataPaths;
 
@@ -97,6 +105,9 @@ class _SettingsModalState extends State<SettingsModal> {
     _keepDaysController.dispose();
     _remoteNameController.dispose();
     _remoteUrlController.dispose();
+    for (final entry in _aliasControllers.values) {
+      entry.dispose();
+    }
     for (final entry in _apiKeyControllers.values) {
       entry.dispose();
     }
@@ -110,6 +121,17 @@ class _SettingsModalState extends State<SettingsModal> {
       if (!mounted) return;
       setState(() => _tab = requested.clamp(0, _tabLabels.length - 1));
       unawaited(_loadTab(_tab));
+      return;
+    }
+    if (!controller.settingsOpen || !mounted) return;
+    final summary = controller.summary;
+    final rootCount = summary?.roots.length;
+    final revision = summary?.revision;
+    final changed = rootCount != _lastRootCount || revision != _lastRevision;
+    _lastRootCount = rootCount;
+    _lastRevision = revision;
+    if (changed && _tab == 0) {
+      unawaited(_loadSources());
     }
   }
 
@@ -153,7 +175,22 @@ class _SettingsModalState extends State<SettingsModal> {
   Future<void> _loadSources() async {
     final sources = await controller.backend.listSources();
     if (!mounted) return;
-    setState(() => _sources = sources);
+    setState(() {
+      _sources = sources;
+      for (final source in sources.where((entry) => entry.kind == 'local')) {
+        _aliasDrafts.putIfAbsent(
+          source.locator,
+          () => source.alias ?? '',
+        );
+        final controller = _aliasControllers.putIfAbsent(
+          source.locator,
+          () => TextEditingController(),
+        );
+        if (!controller.selection.isValid) {
+          controller.text = _aliasDrafts[source.locator] ?? '';
+        }
+      }
+    });
   }
 
   Future<void> _loadFilterWorkspace() async {
@@ -220,9 +257,37 @@ class _SettingsModalState extends State<SettingsModal> {
     );
   }
 
+  bool _validateFilter() {
+    final minText = _minController.text.trim();
+    final maxText = _maxController.text.trim();
+    BigInt? minBytes;
+    BigInt? maxBytes;
+    if (minText.isNotEmpty) {
+      minBytes = BigInt.tryParse(minText);
+      if (minBytes == null || minBytes < BigInt.zero) {
+        setState(() => _filterError = '最小字节必须是非负整数');
+        return false;
+      }
+    }
+    if (maxText.isNotEmpty) {
+      maxBytes = BigInt.tryParse(maxText);
+      if (maxBytes == null || maxBytes < BigInt.zero) {
+        setState(() => _filterError = '最大字节必须是非负整数');
+        return false;
+      }
+    }
+    if (minBytes != null && maxBytes != null && minBytes > maxBytes) {
+      setState(() => _filterError = '最小字节不能大于最大字节');
+      return false;
+    }
+    if (_filterError != null) setState(() => _filterError = null);
+    return true;
+  }
+
   Future<void> _previewFilter() async {
     final root = _filterRoot;
     if (root == null) return;
+    if (!_validateFilter()) return;
     try {
       final preview = await controller.backend.previewScanFilter(
         root: root,
@@ -238,11 +303,12 @@ class _SettingsModalState extends State<SettingsModal> {
   Future<void> _applyFilter() async {
     final root = _filterRoot;
     if (root == null) return;
+    if (!_validateFilter()) return;
     try {
       final applied = await controller.backend.applyScanFilter(
         root: root,
         filter: _buildFilter(),
-        removeExcluded: false,
+        removeExcluded: _removeExcluded,
       );
       controller.showToast(
         '已应用过滤：保留 ${applied.kept}，排除 ${applied.excluded}',
@@ -455,6 +521,34 @@ class _SettingsModalState extends State<SettingsModal> {
         ? null
         : result.files.first.path;
     if (path == null) return;
+    if (!mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: _surfaceHigh,
+        title: const Text('确认从备份恢复', style: TextStyle(color: _text)),
+        content: Text(
+          '将用所选备份覆盖当前数据库，恢复后可能需要重启应用。\n$path',
+          style: const TextStyle(color: _muted, fontSize: 13, height: 1.5),
+        ),
+        actions: <Widget>[
+          TextButton(
+            key: const ValueKey<String>('settings-restore-cancel'),
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            key: const ValueKey<String>('settings-restore-confirm'),
+            onPressed: () => Navigator.of(context).pop(true),
+            style: TextButton.styleFrom(
+              foregroundColor: const Color(0xFFF46B7A),
+            ),
+            child: const Text('恢复'),
+          ),
+        ],
+      ),
+    );
+    if (!(confirmed ?? false) || !mounted) return;
     try {
       final report = await controller.backend.restoreBackup(candidate: path);
       controller.showToast(
@@ -472,13 +566,29 @@ class _SettingsModalState extends State<SettingsModal> {
   }
 
   Future<void> _saveBackupPlan() async {
+    final keepFilesText = _keepFilesController.text.trim();
+    final keepDaysText = _keepDaysController.text.trim();
+    final keepFiles = int.tryParse(keepFilesText);
+    if (keepFiles == null || keepFiles <= 0) {
+      setState(() => _backupError = '保留文件数必须是大于 0 的整数');
+      return;
+    }
+    int? keepDays;
+    if (keepDaysText.isNotEmpty) {
+      keepDays = int.tryParse(keepDaysText);
+      if (keepDays == null || keepDays <= 0) {
+        setState(() => _backupError = '保留天数必须留空或为大于 0 的整数');
+        return;
+      }
+    }
+    if (_backupError != null) setState(() => _backupError = null);
     try {
       await controller.backend.setBackupPlan(
         plan: BackupPlanDto(
           enabled: _planEnabled,
           frequency: _planFrequency,
-          keepFiles: int.tryParse(_keepFilesController.text.trim()) ?? 5,
-          keepDays: int.tryParse(_keepDaysController.text.trim()),
+          keepFiles: keepFiles,
+          keepDays: keepDays,
         ),
       );
       controller.showToast('已保存备份计划');
@@ -531,10 +641,12 @@ class _SettingsModalState extends State<SettingsModal> {
   }
 
   Future<void> _setAlias(SourceInfoDto source, String alias) async {
+    final trimmed = alias.trim();
+    _aliasDrafts[source.locator] = trimmed;
     try {
       await controller.backend.setSourceAlias(
         root: source.locator,
-        alias: alias.trim(),
+        alias: trimmed,
       );
       await _loadSources();
       controller.showToast('已更新来源别名');
@@ -553,8 +665,54 @@ class _SettingsModalState extends State<SettingsModal> {
   }
 
   Future<void> _removeLocalRoot(SourceInfoDto source) async {
+    final confirmed = await _confirmRemoval(
+      title: '移除本地图库',
+      message:
+          '将把「${source.alias?.trim().isNotEmpty == true ? source.alias : source.name}」'
+          '从图库来源中移除，磁盘文件不会被删除。',
+      confirmKey: 'settings-remove-root-confirm',
+      cancelKey: 'settings-remove-root-cancel',
+    );
+    if (!confirmed) return;
     await controller.removeRoot(source.locator);
+    _aliasDrafts.remove(source.locator);
     await _loadSources();
+  }
+
+  Future<bool> _confirmRemoval({
+    required String title,
+    required String message,
+    required String confirmKey,
+    required String cancelKey,
+  }) async {
+    if (!mounted) return false;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: _surfaceHigh,
+        title: Text(title, style: const TextStyle(color: _text)),
+        content: Text(
+          message,
+          style: const TextStyle(color: _muted, fontSize: 13, height: 1.5),
+        ),
+        actions: <Widget>[
+          TextButton(
+            key: ValueKey<String>(cancelKey),
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            key: ValueKey<String>(confirmKey),
+            onPressed: () => Navigator.of(context).pop(true),
+            style: TextButton.styleFrom(
+              foregroundColor: const Color(0xFFF46B7A),
+            ),
+            child: const Text('移除'),
+          ),
+        ],
+      ),
+    );
+    return confirmed ?? false;
   }
 
   Future<void> _addRemoteSource() async {
@@ -583,8 +741,18 @@ class _SettingsModalState extends State<SettingsModal> {
   Future<void> _removeRemoteSource(SourceInfoDto source) async {
     final id = source.id;
     if (id == null) return;
+    final confirmed = await _confirmRemoval(
+      title: '移除远端来源',
+      message:
+          '将移除「${source.alias?.trim().isNotEmpty == true ? source.alias : source.name}」'
+          '，已导入的本地索引不会自动删除。',
+      confirmKey: 'settings-remove-remote-confirm',
+      cancelKey: 'settings-remove-remote-cancel',
+    );
+    if (!confirmed) return;
     try {
       await controller.backend.removeRemoteSource(id: id);
+      _aliasDrafts.remove(source.locator);
       await _loadSources();
     } catch (error) {
       controller.showToast('移除远端来源失败：$error');
@@ -677,27 +845,33 @@ class _SettingsModalState extends State<SettingsModal> {
         Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: SizedBox(
-              width: 880,
-              height: 680,
-              child: FrostedSurface(
-                borderRadius: const BorderRadius.all(Radius.circular(18)),
-                tint: const Color(0xF20C0C0C),
-                borderColor: const Color(0x26F7F4EE),
-                padding: EdgeInsets.zero,
-                boxShadow: const <BoxShadow>[
-                  BoxShadow(
-                    color: Color(0xA6000000),
-                    blurRadius: 48,
-                    offset: Offset(0, 20),
-                  ),
-                ],
-                child: Row(
-                  children: <Widget>[
-                    _buildTabRail(),
-                    const VerticalDivider(width: 1, color: _border),
-                    Expanded(child: _buildBody()),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: 880,
+                maxHeight: 680,
+              ),
+              child: SizedBox(
+                width: double.infinity,
+                height: double.infinity,
+                child: FrostedSurface(
+                  borderRadius: const BorderRadius.all(Radius.circular(18)),
+                  tint: const Color(0xF20C0C0C),
+                  borderColor: const Color(0x26F7F4EE),
+                  padding: EdgeInsets.zero,
+                  boxShadow: const <BoxShadow>[
+                    BoxShadow(
+                      color: Color(0xA6000000),
+                      blurRadius: 48,
+                      offset: Offset(0, 20),
+                    ),
                   ],
+                  child: Row(
+                    children: <Widget>[
+                      _buildTabRail(),
+                      const VerticalDivider(width: 1, color: _border),
+                      Expanded(child: _buildBody()),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -957,11 +1131,39 @@ class _SettingsModalState extends State<SettingsModal> {
             style: const TextStyle(color: _muted, fontSize: 10.5),
           ),
           const SizedBox(height: 8),
-          TextFormField(
-            initialValue: source.alias ?? '',
-            style: const TextStyle(color: _text, fontSize: 11.5),
-            decoration: _inputDecoration('别名（留空恢复默认）'),
-            onFieldSubmitted: (value) => unawaited(_setAlias(source, value)),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: TextFormField(
+                  key: ValueKey<String>('settings-alias-${source.locator}'),
+                  controller: _aliasControllers.putIfAbsent(
+                    source.locator,
+                    () => TextEditingController(
+                      text: _aliasDrafts[source.locator] ?? source.alias ?? '',
+                    ),
+                  ),
+                  style: const TextStyle(color: _text, fontSize: 11.5),
+                  decoration: _inputDecoration('别名（留空恢复默认）'),
+                  onChanged: (value) =>
+                      setState(() => _aliasDrafts[source.locator] = value),
+                  onFieldSubmitted: (value) =>
+                      unawaited(_setAlias(source, value)),
+                ),
+              ),
+              const SizedBox(width: 8),
+              _ActionButton(
+                key: ValueKey<String>(
+                  'settings-save-alias-${source.locator}',
+                ),
+                label: '保存',
+                onTap: () => unawaited(
+                  _setAlias(
+                    source,
+                    _aliasDrafts[source.locator] ?? source.alias ?? '',
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 8),
           Wrap(
@@ -973,6 +1175,9 @@ class _SettingsModalState extends State<SettingsModal> {
                 onTap: () => unawaited(_rescanRoot(source)),
               ),
               _ActionButton(
+                key: ValueKey<String>(
+                  'settings-remove-root-${source.locator}',
+                ),
                 label: '移除',
                 tone: _ActionTone.danger,
                 onTap: () => unawaited(_removeLocalRoot(source)),
@@ -1069,6 +1274,9 @@ class _SettingsModalState extends State<SettingsModal> {
                 onTap: busy ? null : () => unawaited(_syncRemote(source)),
               ),
               _ActionButton(
+                key: ValueKey<String>(
+                  'settings-remove-remote-${source.locator}',
+                ),
                 label: '移除',
                 tone: _ActionTone.danger,
                 onTap: () => unawaited(_removeRemoteSource(source)),
@@ -1159,6 +1367,27 @@ class _SettingsModalState extends State<SettingsModal> {
                   ),
                 ],
               ),
+              Row(
+                children: <Widget>[
+                  Checkbox(
+                    key: const ValueKey<String>(
+                      'settings-remove-excluded',
+                    ),
+                    value: _removeExcluded,
+                    onChanged: (value) =>
+                        setState(() => _removeExcluded = value ?? false),
+                  ),
+                  const SizedBox(width: 6),
+                  const Expanded(
+                    child: Text(
+                      '同时从图库移除已入库的排除文件',
+                      style: TextStyle(color: _text, fontSize: 11.5),
+                    ),
+                  ),
+                ],
+              ),
+              if (_filterError != null)
+                _Notice(text: _filterError!, tone: _NoticeTone.error),
               if (_filterPreview != null)
                 _Notice(
                   text:
@@ -1488,6 +1717,8 @@ class _SettingsModalState extends State<SettingsModal> {
                 onTap: _saveBackupPlan,
               ),
             ),
+            if (_backupError != null)
+              _Notice(text: _backupError!, tone: _NoticeTone.error),
           ],
         ),
       ],

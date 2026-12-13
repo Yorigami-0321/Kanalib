@@ -131,6 +131,9 @@ class AppController extends ChangeNotifier {
   bool _importLabOpen = false;
   WallItemDto? _similarAnchor;
   List<WallItemDto> _compareItems = const <WallItemDto>[];
+  String? _compareDedupKind;
+  String? _compareDedupGroupKey;
+  String? _compareKeeperPath;
   String _filterKind = 'all';
   String? _sourceRoot;
   final List<String> _searchHistory = <String>[];
@@ -186,6 +189,8 @@ class AppController extends ChangeNotifier {
   List<WallItemDto> get compareItems =>
       List<WallItemDto>.unmodifiable(_compareItems);
   bool get compareOpen => _compareItems.isNotEmpty;
+  String? get compareDedupKind => _compareDedupKind;
+  String? get compareKeeperPath => _compareKeeperPath;
   String get filterKind => _filterKind;
   String? get sourceRoot => _sourceRoot;
   UnmodifiableListView<String> get searchHistory =>
@@ -643,6 +648,9 @@ class AppController extends ChangeNotifier {
     _dedupOpen = false;
     _similarAnchor = null;
     _compareItems = const <WallItemDto>[];
+    _compareDedupKind = null;
+    _compareDedupGroupKey = null;
+    _compareKeeperPath = null;
     _organizeMode = false;
     _organizeSelection.clear();
     _inspectorOpen = false;
@@ -717,15 +725,13 @@ class AppController extends ChangeNotifier {
 
   /// Opens the dedup workspace and dismisses every other workspace surface.
   void openDedup() {
+    _dismissWorkspaces();
     _taggingOpen = false;
     _tagVocabOpen = false;
     _importLabOpen = false;
     _dedupOpen = true;
-    _similarAnchor = null;
-    _compareItems = const <WallItemDto>[];
     _paletteOpen = false;
     _settingsOpen = false;
-    _inspectorOpen = false;
     _notify();
   }
 
@@ -745,15 +751,14 @@ class AppController extends ChangeNotifier {
 
   /// Opens the anchor-based similar-image workspace.
   void openSimilar(WallItemDto item) {
+    _dismissWorkspaces();
     _taggingOpen = false;
     _tagVocabOpen = false;
     _importLabOpen = false;
     _dedupOpen = false;
-    _compareItems = const <WallItemDto>[];
     _similarAnchor = item;
     _paletteOpen = false;
     _settingsOpen = false;
-    _inspectorOpen = false;
     _notify();
   }
 
@@ -764,20 +769,30 @@ class AppController extends ChangeNotifier {
   }
 
   /// Opens up to four items in the synchronized comparison workspace.
-  void openCompare(List<WallItemDto> items) {
+  void openCompare(
+    List<WallItemDto> items, {
+    bool keepSimilar = false,
+    String? dedupKind,
+    String? dedupGroupKey,
+    String? keeperPath,
+  }) {
     if (items.length < 2) {
       _showToast('并排对比至少需要 2 张图片');
       return;
     }
+    final anchor = keepSimilar ? _similarAnchor : null;
+    _dismissWorkspaces();
     _taggingOpen = false;
     _tagVocabOpen = false;
     _importLabOpen = false;
     _dedupOpen = false;
-    _similarAnchor = null;
+    _similarAnchor = anchor;
     _compareItems = items.take(4).toList(growable: false);
+    _compareDedupKind = dedupKind;
+    _compareDedupGroupKey = dedupGroupKey;
+    _compareKeeperPath = keeperPath;
     _paletteOpen = false;
     _settingsOpen = false;
-    _inspectorOpen = false;
     _notify();
   }
 
@@ -810,7 +825,37 @@ class AppController extends ChangeNotifier {
   void closeCompare() {
     if (_compareItems.isEmpty) return;
     _compareItems = const <WallItemDto>[];
+    _compareDedupKind = null;
+    _compareDedupGroupKey = null;
+    _compareKeeperPath = null;
     _notify();
+  }
+
+  /// Persists the keeper picked inside [CompareView].
+  ///
+  /// When the view was opened from the dedup workspace the choice is written
+  /// back through `setDedupKeeper`; otherwise "keeper" maps to favourite.
+  Future<void> setCompareKeeper(WallItemDto item) async {
+    final kind = _compareDedupKind;
+    final groupKey = _compareDedupGroupKey;
+    if (kind != null && groupKey != null) {
+      try {
+        await backend.setDedupKeeper(
+          kind: kind,
+          groupKey: groupKey,
+          keeperPath: item.path,
+        );
+        _compareKeeperPath = item.path;
+        _showToast('已设为保留项');
+        _notify();
+      } catch (error) {
+        _errorMessage = '$error';
+        _showToast('设置保留项失败：$error');
+      }
+      return;
+    }
+    _compareKeeperPath = item.path;
+    await toggleFavorite(item);
   }
 
   Future<void> recordSearchHistory(String value) async {
@@ -1297,10 +1342,21 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> removeRoot(String root) => _runAction(
-    () => backend.removeLibraryRoot(root: root),
-    fallback: '已移除图库目录',
-  );
+  Future<void> removeRoot(String root) async {
+    final result = await _runAction(
+      () => backend.removeLibraryRoot(root: root),
+      fallback: '已移除图库目录',
+    );
+    if (result != null && _sourceRoot == root) {
+      _sourceRoot = null;
+      _activeCollectionId = null;
+      if (_route.kind == AppRouteKind.wall) {
+        _route = const AppRoute.wall();
+      }
+      _notify();
+      await _reloadFirstPage();
+    }
+  }
 
   Future<void> triggerScan() async {
     if (_busy) return;
@@ -1463,8 +1519,12 @@ class AppController extends ChangeNotifier {
     if (targets.isEmpty) return;
     await trashItems(targets);
     final remainingPaths = _items.map((item) => item.path).toSet();
-    if (targets.every((item) => !remainingPaths.contains(item.path))) {
-      _organizeSelection.removeAll(targets.map((item) => item.path));
+    final vanished = targets
+        .where((item) => !remainingPaths.contains(item.path))
+        .map((item) => item.path)
+        .toList(growable: false);
+    if (vanished.isNotEmpty) {
+      _organizeSelection.removeAll(vanished);
       _notify();
     }
   }
@@ -1775,11 +1835,15 @@ class AppController extends ChangeNotifier {
     _invalidateItemsView();
     if (_sortMode == SortMode.resolution) {
       _items.sort((left, right) {
-        final byArea = (right.width * right.height).compareTo(
-          left.width * left.height,
-        );
+        final leftArea = left.width * left.height;
+        final rightArea = right.width * right.height;
+        final byArea = _ascending
+            ? leftArea.compareTo(rightArea)
+            : rightArea.compareTo(leftArea);
         if (byArea != 0) return byArea;
-        return right.mtime.compareTo(left.mtime);
+        return _ascending
+            ? left.mtime.compareTo(right.mtime)
+            : right.mtime.compareTo(left.mtime);
       });
       return;
     }
@@ -1787,7 +1851,9 @@ class AppController extends ChangeNotifier {
       _items.sort((left, right) {
         final leftRatio = left.width / max(1, left.height);
         final rightRatio = right.width / max(1, right.height);
-        return rightRatio.compareTo(leftRatio);
+        return _ascending
+            ? leftRatio.compareTo(rightRatio)
+            : rightRatio.compareTo(leftRatio);
       });
     }
   }

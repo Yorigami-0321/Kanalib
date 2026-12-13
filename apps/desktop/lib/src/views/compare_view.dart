@@ -29,11 +29,15 @@ class CompareView extends StatefulWidget {
     super.key,
     required this.items,
     required this.onClose,
+    this.onSetKeeper,
+    this.initialKeeperPath,
     this.enableWindowChrome = false,
   }) : assert(items.length >= 2, 'CompareView needs at least two items');
 
   final List<WallItemDto> items;
   final VoidCallback onClose;
+  final ValueChanged<WallItemDto>? onSetKeeper;
+  final String? initialKeeperPath;
   final bool enableWindowChrome;
 
   @visibleForTesting
@@ -63,7 +67,8 @@ class _CompareViewState extends State<CompareView> {
     super.didUpdateWidget(oldWidget);
     final oldPaths = oldWidget.items.map((item) => item.path).toList();
     final nextPaths = widget.items.map((item) => item.path).toList();
-    if (!listEquals(oldPaths, nextPaths)) {
+    final keeperChanged = oldWidget.initialKeeperPath != widget.initialKeeperPath;
+    if (!listEquals(oldPaths, nextPaths) || keeperChanged) {
       _zoom = 1.0;
       _pan = Offset.zero;
       _syncKeepers(force: true);
@@ -79,7 +84,23 @@ class _CompareViewState extends State<CompareView> {
   void _syncKeepers({bool force = false}) {
     final existing = _items.map((item) => item.path).toSet();
     _keepers.removeWhere((path) => !existing.contains(path));
-    if (force || _keepers.isEmpty) {
+    final preferred = widget.initialKeeperPath;
+    if (force) {
+      _keepers.clear();
+      if (preferred != null && existing.contains(preferred)) {
+        _keepers.add(preferred);
+      } else {
+        _keepers.add(_items.first.path);
+      }
+      return;
+    }
+    if (preferred != null && existing.contains(preferred)) {
+      _keepers
+        ..clear()
+        ..add(preferred);
+      return;
+    }
+    if (_keepers.isEmpty) {
       _keepers
         ..clear()
         ..add(_items.first.path);
@@ -132,6 +153,16 @@ class _CompareViewState extends State<CompareView> {
   }
 
   void _toggleKeeper(WallItemDto item) {
+    final callback = widget.onSetKeeper;
+    if (callback != null) {
+      setState(() {
+        _keepers
+          ..clear()
+          ..add(item.path);
+      });
+      callback(item);
+      return;
+    }
     setState(() {
       if (!_keepers.remove(item.path)) _keepers.add(item.path);
     });

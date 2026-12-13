@@ -294,6 +294,7 @@ class _SidebarState extends State<Sidebar> {
           icon: Icons.home_outlined,
           label: '首页',
           expanded: expanded,
+          tooltip: '首页',
           active: kind == AppRouteKind.wall,
           onTap: controller.goWall,
         ),
@@ -301,6 +302,7 @@ class _SidebarState extends State<Sidebar> {
           icon: Icons.sell_outlined,
           label: '标签',
           expanded: expanded,
+          tooltip: '标签',
           active: kind == AppRouteKind.tags || kind == AppRouteKind.tag,
           onTap: controller.goTags,
         ),
@@ -308,6 +310,7 @@ class _SidebarState extends State<Sidebar> {
           icon: Icons.favorite_border_rounded,
           label: '收藏',
           expanded: expanded,
+          tooltip: '收藏',
           active: kind == AppRouteKind.favs || kind == AppRouteKind.fav,
           onTap: controller.goFavs,
         ),
@@ -315,6 +318,7 @@ class _SidebarState extends State<Sidebar> {
           icon: Icons.shield_outlined,
           label: '分级',
           expanded: expanded,
+          tooltip: '分级',
           active: kind == AppRouteKind.ratings || kind == AppRouteKind.rating,
           onTap: controller.goRatings,
         ),
@@ -322,6 +326,7 @@ class _SidebarState extends State<Sidebar> {
           icon: Icons.folder_outlined,
           label: '分组',
           expanded: expanded,
+          tooltip: '分组',
           active: kind == AppRouteKind.groups || kind == AppRouteKind.group,
           onTap: controller.goGroups,
         ),
@@ -971,10 +976,17 @@ class _PanelCard extends StatelessWidget {
                     onSort: onSort,
                     onReshuffle: onReshuffle,
                   )
-                : _AboutPanel(
-                    controller: controller,
-                    onClose: onClose,
-                    onOpenSettings: onOpenSettings,
+                : ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.sizeOf(context).height - 120,
+                    ),
+                    child: SingleChildScrollView(
+                      child: _AboutPanel(
+                        controller: controller,
+                        onClose: onClose,
+                        onOpenSettings: onOpenSettings,
+                      ),
+                    ),
                   ),
           ),
         ),
