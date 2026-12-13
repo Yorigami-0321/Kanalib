@@ -296,6 +296,18 @@ class FakeLibraryBackend implements LibraryBackend {
   bool similarScanning = false;
   int similarScanStarts = 0;
   final List<int> previewThresholds = <int>[];
+  TagQueueStatusDto tagQueueStatus = _defaultTagQueueStatus();
+  bool allowCpuTagging = true;
+  TagThresholdsDto tagThresholds = _defaultTagThresholds();
+  List<TagReviewAssetDto> pendingTagReviews = <TagReviewAssetDto>[];
+  List<TagJobErrorDto> tagJobErrors = <TagJobErrorDto>[];
+  IngestConfigDto ingestConfig = _defaultIngestConfig();
+  IngestSnapshotDto ingestSnapshot = _defaultIngestSnapshot();
+  List<IngestReviewItemDto> ingestReviews = <IngestReviewItemDto>[];
+  LocalTaggerHealthDto localTaggerHealth = _defaultTaggerHealth();
+  ImportLabStatusDto importLabStatus = _defaultImportLabStatus();
+  List<WallItemDto> recentImports = <WallItemDto>[];
+  List<TagVocabularyItemDto> tagVocabulary = <TagVocabularyItemDto>[];
   int _nextSourceId = 10;
   int _nextSavedId = 1;
   int _nextCollectionId = 1;
@@ -1393,6 +1405,371 @@ class FakeLibraryBackend implements LibraryBackend {
     ];
   }
 
+  @override
+  Future<TagQueueStatusDto> getTagQueueStatus() async {
+    log.add('getTagQueueStatus');
+    return tagQueueStatus;
+  }
+
+  @override
+  Future<void> pauseTagQueue() async {
+    log.add('pauseTagQueue');
+    tagQueueStatus = _copyQueueStatus(tagQueueStatus, paused: true);
+  }
+
+  @override
+  Future<void> resumeTagQueue() async {
+    log.add('resumeTagQueue');
+    tagQueueStatus = _copyQueueStatus(tagQueueStatus, paused: false);
+  }
+
+  @override
+  Future<void> cancelTagQueue() async {
+    log.add('cancelTagQueue');
+    tagQueueStatus = _copyQueueStatus(
+      tagQueueStatus,
+      cancelling: true,
+      pending: 0,
+      message: '已取消',
+    );
+  }
+
+  @override
+  Future<BigInt> retagPaths({required List<String> paths}) async {
+    log.add('retagPaths');
+    return BigInt.from(paths.length);
+  }
+
+  @override
+  Future<BigInt> prioritizeTagJobs({required List<String> paths}) async {
+    log.add('prioritizeTagJobs');
+    return BigInt.from(paths.length);
+  }
+
+  @override
+  Future<List<TagJobErrorDto>> getTagJobErrors({required int limit}) async {
+    log.add('getTagJobErrors');
+    return tagJobErrors.take(limit).toList();
+  }
+
+  @override
+  Future<bool> getAllowCpuTagging() async {
+    log.add('getAllowCpuTagging');
+    return allowCpuTagging;
+  }
+
+  @override
+  Future<void> setAllowCpuTagging({required bool allow}) async {
+    log.add('setAllowCpuTagging:$allow');
+    allowCpuTagging = allow;
+  }
+
+  @override
+  Future<TagThresholdsDto> getTagThresholds() async {
+    log.add('getTagThresholds');
+    return tagThresholds;
+  }
+
+  @override
+  Future<void> setCategoryThreshold({
+    required String category,
+    required double threshold,
+  }) async {
+    log.add('setCategoryThreshold:$category=$threshold');
+    final categories = <TagThresholdOverrideDto>[
+      for (final entry in tagThresholds.categories)
+        if (entry.name == category)
+          TagThresholdOverrideDto(name: category, threshold: threshold)
+        else
+          entry,
+    ];
+    if (!categories.any((entry) => entry.name == category)) {
+      categories.add(
+        TagThresholdOverrideDto(name: category, threshold: threshold),
+      );
+    }
+    tagThresholds = TagThresholdsDto(
+      categories: categories,
+      overrides: tagThresholds.overrides,
+    );
+  }
+
+  @override
+  Future<void> setTagThreshold({required String tag, double? threshold}) async {
+    log.add('setTagThreshold:$tag=$threshold');
+    final overrides = <TagThresholdOverrideDto>[
+      for (final entry in tagThresholds.overrides)
+        if (entry.name != tag) entry,
+    ];
+    if (threshold != null) {
+      overrides.add(TagThresholdOverrideDto(name: tag, threshold: threshold));
+    }
+    tagThresholds = TagThresholdsDto(
+      categories: tagThresholds.categories,
+      overrides: overrides,
+    );
+  }
+
+  @override
+  Future<BigInt> recomputeTagThresholds({required List<String> paths}) async {
+    log.add('recomputeTagThresholds:${paths.length}');
+    return BigInt.from(paths.length);
+  }
+
+  @override
+  Future<List<TagReviewAssetDto>> getPendingTagReviews({
+    required int limit,
+  }) async {
+    log.add('getPendingTagReviews');
+    return pendingTagReviews.take(limit).toList();
+  }
+
+  @override
+  Future<void> reviewTagCandidate({
+    required String path,
+    required String tag,
+    required String state,
+  }) async {
+    log.add('reviewTagCandidate:$path:$tag:$state');
+    pendingTagReviews = <TagReviewAssetDto>[
+      for (final asset in pendingTagReviews)
+        if (asset.path == path)
+          TagReviewAssetDto(
+            path: asset.path,
+            title: asset.title,
+            candidates: asset.candidates
+                .where((candidate) => candidate.tag != tag)
+                .toList(),
+          )
+        else
+          asset,
+    ].where((asset) => asset.candidates.isNotEmpty).toList();
+  }
+
+  @override
+  Future<void> reviewAssetCandidates({
+    required String path,
+    required String state,
+  }) async {
+    log.add('reviewAssetCandidates:$path:$state');
+    pendingTagReviews = pendingTagReviews
+        .where((asset) => asset.path != path)
+        .toList();
+  }
+
+  @override
+  Future<IngestConfigDto> getIngestConfig() async {
+    log.add('getIngestConfig');
+    return ingestConfig;
+  }
+
+  @override
+  Future<void> setIngestConnection({
+    required String endpoint,
+    String? token,
+  }) async {
+    log.add('setIngestConnection:$endpoint');
+    ingestConfig = IngestConfigDto(
+      endpoint: endpoint,
+      hasToken: ingestConfig.hasToken || (token?.trim().isNotEmpty ?? false),
+    );
+    ingestSnapshot = _copyIngestSnapshot(
+      ingestSnapshot,
+      configured: true,
+      endpoint: endpoint,
+    );
+  }
+
+  @override
+  Future<void> clearIngestToken() async {
+    log.add('clearIngestToken');
+    ingestConfig = IngestConfigDto(
+      endpoint: ingestConfig.endpoint,
+      hasToken: false,
+    );
+  }
+
+  @override
+  Future<IngestSnapshotDto> fetchIngestSnapshot() async {
+    log.add('fetchIngestSnapshot');
+    return ingestSnapshot;
+  }
+
+  @override
+  Future<List<IngestReviewItemDto>> fetchIngestReviews() async {
+    log.add('fetchIngestReviews');
+    return List<IngestReviewItemDto>.of(ingestReviews);
+  }
+
+  @override
+  Future<void> setIngestQueue({required bool enabled}) async {
+    log.add('setIngestQueue:$enabled');
+    ingestSnapshot = _copyIngestSnapshot(ingestSnapshot, enabled: enabled);
+  }
+
+  @override
+  Future<BigInt> requeueIngestReviews({required List<String> ids}) async {
+    log.add('requeueIngestReviews:${ids.length}');
+    ingestReviews = ingestReviews
+        .where((review) => !ids.contains(review.id))
+        .toList();
+    ingestSnapshot = _copyIngestSnapshot(
+      ingestSnapshot,
+      pending: ingestReviews.length,
+    );
+    return BigInt.from(ids.length);
+  }
+
+  @override
+  Future<LocalTaggerHealthDto> probeLocalTagger() async {
+    log.add('probeLocalTagger');
+    return localTaggerHealth;
+  }
+
+  @override
+  Future<bool> startTaggerSupervisor() async {
+    log.add('startTaggerSupervisor');
+    final wasRunning = localTaggerHealth.running;
+    localTaggerHealth = LocalTaggerHealthDto(
+      running: true,
+      status: 'ready',
+      device: localTaggerHealth.device,
+      classCount: localTaggerHealth.classCount,
+      detail: '已启动',
+    );
+    return !wasRunning;
+  }
+
+  @override
+  Future<void> stopTaggerSupervisor() async {
+    log.add('stopTaggerSupervisor');
+    localTaggerHealth = LocalTaggerHealthDto(
+      running: false,
+      status: 'stopped',
+      device: localTaggerHealth.device,
+      classCount: localTaggerHealth.classCount,
+      detail: '已停止',
+    );
+  }
+
+  @override
+  Future<ImportLabStatusDto> getImportLabStatus() async {
+    log.add('getImportLabStatus');
+    return importLabStatus;
+  }
+
+  @override
+  Future<List<WallItemDto>> getRecentImports({required int limit}) async {
+    log.add('getRecentImports');
+    return recentImports.take(limit).toList();
+  }
+
+  @override
+  Future<List<TagVocabularyItemDto>> listTagVocabulary() async {
+    log.add('listTagVocabulary');
+    return List<TagVocabularyItemDto>.of(tagVocabulary);
+  }
+
+  @override
+  Future<void> setTagBlocked({
+    required String name,
+    required bool blocked,
+  }) async {
+    log.add('setTagBlocked:$name:$blocked');
+    tagVocabulary = <TagVocabularyItemDto>[
+      for (final item in tagVocabulary)
+        if (item.name == name)
+          TagVocabularyItemDto(
+            name: item.name,
+            category: item.category,
+            count: item.count,
+            manualCount: item.manualCount,
+            blocked: blocked,
+          )
+        else
+          item,
+    ];
+  }
+
+  @override
+  Future<BigInt> renameTag({
+    required String oldName,
+    required String newName,
+  }) async {
+    log.add('renameTag:$oldName:$newName');
+    var affected = 0;
+    tagVocabulary = <TagVocabularyItemDto>[
+      for (final item in tagVocabulary)
+        if (item.name == oldName)
+          TagVocabularyItemDto(
+            name: newName,
+            category: item.category,
+            count: item.count,
+            manualCount: item.manualCount,
+            blocked: item.blocked,
+          )
+        else
+          item,
+    ];
+    for (var index = 0; index < _items.length; index++) {
+      final item = _items[index];
+      if (!item.tags.any((tag) => tag.name == oldName)) continue;
+      affected++;
+      _items[index] = _copyItem(
+        item,
+        tags: <TagItemDto>[
+          for (final tag in item.tags)
+            if (tag.name == oldName)
+              TagItemDto(
+                name: newName,
+                category: tag.category,
+                score: tag.score,
+                manual: tag.manual,
+              )
+            else
+              tag,
+        ],
+      );
+    }
+    _bump();
+    return BigInt.from(affected);
+  }
+
+  @override
+  Future<BigInt> mergeTags({
+    required String source,
+    required String target,
+  }) async {
+    log.add('mergeTags:$source:$target');
+    var affected = 0;
+    tagVocabulary = tagVocabulary.where((item) => item.name != source).toList();
+    for (var index = 0; index < _items.length; index++) {
+      final item = _items[index];
+      if (!item.tags.any((tag) => tag.name == source)) continue;
+      affected++;
+      final tags = <TagItemDto>[];
+      for (final tag in item.tags) {
+        if (tag.name == source) {
+          if (!tags.any((entry) => entry.name == target)) {
+            tags.add(
+              TagItemDto(
+                name: target,
+                category: tag.category,
+                score: tag.score,
+                manual: tag.manual,
+              ),
+            );
+          }
+        } else if (!tags.any((entry) => entry.name == tag.name)) {
+          tags.add(tag);
+        }
+      }
+      _items[index] = _copyItem(item, tags: tags);
+    }
+    _bump();
+    return BigInt.from(affected);
+  }
+
   CollectionDto _collectionDto(int id) {
     final members = collectionPaths[id] ?? const <String>{};
     final ordered = members.toList()..sort();
@@ -1499,6 +1876,139 @@ class FakeLibraryBackend implements LibraryBackend {
       revision: BigInt.from(revision),
     );
   }
+}
+
+TagQueueStatusDto _defaultTagQueueStatus() {
+  return TagQueueStatusDto(
+    paused: false,
+    cancelling: false,
+    pending: 0,
+    running: 0,
+    error: 0,
+    done: 0,
+    total: 0,
+    completed: 0,
+    failed: 0,
+    elapsedSecs: 0,
+    throughputPerSec: 0,
+    etaSecs: null,
+    lastError: null,
+    lastErrorPath: null,
+    device: null,
+    gpuAvailable: null,
+    message: null,
+  );
+}
+
+TagQueueStatusDto _copyQueueStatus(
+  TagQueueStatusDto status, {
+  bool? paused,
+  bool? cancelling,
+  int? pending,
+  String? message,
+}) {
+  return TagQueueStatusDto(
+    paused: paused ?? status.paused,
+    cancelling: cancelling ?? status.cancelling,
+    pending: pending ?? status.pending,
+    running: status.running,
+    error: status.error,
+    done: status.done,
+    total: status.total,
+    completed: status.completed,
+    failed: status.failed,
+    elapsedSecs: status.elapsedSecs,
+    throughputPerSec: status.throughputPerSec,
+    etaSecs: status.etaSecs,
+    lastError: status.lastError,
+    lastErrorPath: status.lastErrorPath,
+    device: status.device,
+    gpuAvailable: status.gpuAvailable,
+    message: message ?? status.message,
+  );
+}
+
+TagThresholdsDto _defaultTagThresholds() {
+  return const TagThresholdsDto(
+    categories: <TagThresholdOverrideDto>[],
+    overrides: <TagThresholdOverrideDto>[],
+  );
+}
+
+IngestConfigDto _defaultIngestConfig() {
+  return const IngestConfigDto(endpoint: '', hasToken: false);
+}
+
+IngestSnapshotDto _defaultIngestSnapshot() {
+  return IngestSnapshotDto(
+    enabled: false,
+    configured: false,
+    endpoint: null,
+    pending: 0,
+    pendingItems: const <IngestReviewItemDto>[],
+    taggerRequestsTotal: BigInt.zero,
+    modelErrorsTotal: BigInt.zero,
+    modelErrorStreak: BigInt.zero,
+    taggerUnavailableReviews: 0,
+    reviewTotal: 0,
+    sources: const <IngestSourceDto>[],
+  );
+}
+
+IngestSnapshotDto _copyIngestSnapshot(
+  IngestSnapshotDto snapshot, {
+  bool? enabled,
+  bool? configured,
+  String? endpoint,
+  int? pending,
+}) {
+  return IngestSnapshotDto(
+    enabled: enabled ?? snapshot.enabled,
+    configured: configured ?? snapshot.configured,
+    endpoint: endpoint ?? snapshot.endpoint,
+    pending: pending ?? snapshot.pending,
+    pendingItems: snapshot.pendingItems,
+    taggerRequestsTotal: snapshot.taggerRequestsTotal,
+    modelErrorsTotal: snapshot.modelErrorsTotal,
+    modelErrorStreak: snapshot.modelErrorStreak,
+    taggerUnavailableReviews: snapshot.taggerUnavailableReviews,
+    reviewTotal: snapshot.reviewTotal,
+    sources: snapshot.sources,
+  );
+}
+
+LocalTaggerHealthDto _defaultTaggerHealth() {
+  return const LocalTaggerHealthDto(
+    running: false,
+    status: 'stopped',
+    device: 'cpu',
+    classCount: 0,
+    detail: '未启动',
+  );
+}
+
+ImportLabStatusDto _defaultImportLabStatus() {
+  return ImportLabStatusDto(
+    scanning: false,
+    phase: 'idle',
+    discovered: BigInt.zero,
+    processed: BigInt.zero,
+    total: BigInt.zero,
+    throughput: 0,
+    etaSecs: null,
+    sourceName: '',
+    sourceIndex: 0,
+    sourceTotal: 0,
+    statusText: '空闲',
+    hasSummary: false,
+    imported: 0,
+    updated: 0,
+    skipped: 0,
+    removed: 0,
+    failed: 0,
+    elapsedSecs: 0,
+    cancelled: false,
+  );
 }
 
 List<WallItemDto> _sorted(List<WallItemDto> items, WallQueryDto query) {

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use kanalib_core::db::Db;
 use kanalib_core::media::ContentHashes;
-use kanalib_core::model::TagHit;
+use kanalib_core::model::{ScanPhase, ScanSummary, TagHit};
 
 use super::actions::{
     add_tag, batch_add_tag, batch_remove_tag, batch_set_favorite, batch_set_star, export_assets,
@@ -23,8 +23,9 @@ use super::dedup::{
     start_similar_scan, trash_dedup_group, trash_preselected_dedup,
 };
 use super::library::{
-    get_item_detail, get_library_summary, get_scan_status, get_status_bar_snapshot,
-    init_library_with_data_root, query_wall, reload_rules, runtime, shutdown_library,
+    get_import_lab_status, get_item_detail, get_library_summary, get_recent_imports,
+    get_scan_status, get_status_bar_snapshot, init_library_with_data_root, query_wall,
+    reload_rules, runtime, shutdown_library,
 };
 use super::saved_searches::{
     delete_saved_search, list_saved_searches, rename_saved_search, reorder_saved_searches,
@@ -34,6 +35,12 @@ use super::settings::{
     add_protected_entry, get_cache_stats, get_ignore_rules, list_protected_paths,
 };
 use super::sources::{list_sources, set_source_alias};
+use super::tagging::{
+    clear_ingest_token, fetch_ingest_reviews, get_allow_cpu_tagging, get_ingest_config,
+    get_pending_tag_reviews, get_tag_job_errors, get_tag_queue_status, get_tag_thresholds,
+    set_allow_cpu_tagging, set_category_threshold, set_ingest_connection, set_tag_threshold,
+};
+use super::tags::{list_tag_vocabulary, merge_tags, rename_tag, set_tag_blocked};
 use super::types::{LibrarySummaryDto, SavedSearchViewDto, WallPageDto, WallQueryDto};
 
 static TEST_SERIAL: Mutex<()> = Mutex::new(());
@@ -1333,4 +1340,241 @@ fn protected_paths_block_single_and_batch_trash() {
     assert_eq!(moved, 0);
     assert!(Path::new(&alpha).exists());
     assert!(Path::new(&beta).exists());
+}
+
+#[test]
+fn tag_vocabulary_block_rename_and_merge_update_summary() {
+    let _fixture = test_library("tag-vocabulary");
+
+    let vocabulary = list_tag_vocabulary().expect("tag vocabulary");
+    let blue = vocabulary
+        .iter()
+        .find(|tag| tag.name == "blue")
+        .expect("blue tag");
+    assert_eq!(blue.count, 2);
+    assert_eq!(blue.manual_count, 0);
+    assert!(!blue.blocked);
+
+    set_tag_blocked("blue".to_string(), true).expect("block blue");
+    assert!(
+        list_tag_vocabulary()
+            .expect("blocked vocabulary")
+            .iter()
+            .find(|tag| tag.name == "blue")
+            .expect("blocked blue")
+            .blocked
+    );
+    set_tag_blocked("blue".to_string(), false).expect("unblock blue");
+
+    assert_eq!(
+        rename_tag("blue".to_string(), "cobalt".to_string()).expect("rename blue"),
+        2
+    );
+    let vocabulary = list_tag_vocabulary().expect("renamed vocabulary");
+    assert!(!vocabulary.iter().any(|tag| tag.name == "blue"));
+    let cobalt = vocabulary
+        .iter()
+        .find(|tag| tag.name == "cobalt")
+        .expect("cobalt tag");
+    assert_eq!(cobalt.count, 2);
+    let summary = get_library_summary().expect("summary after rename");
+    assert!(
+        summary.tag_facets.iter().any(|tag| tag.name == "cobalt"),
+        "summary cache must be invalidated after rename"
+    );
+
+    assert_eq!(
+        merge_tags("cobalt".to_string(), "azure".to_string()).expect("merge cobalt"),
+        2
+    );
+    let vocabulary = list_tag_vocabulary().expect("merged vocabulary");
+    assert!(!vocabulary.iter().any(|tag| tag.name == "cobalt"));
+    assert_eq!(
+        vocabulary
+            .iter()
+            .find(|tag| tag.name == "azure")
+            .expect("azure tag")
+            .count,
+        2
+    );
+    let summary = get_library_summary().expect("summary after merge");
+    assert!(summary.tag_facets.iter().any(|tag| tag.name == "azure"));
+    assert!(!summary.tag_facets.iter().any(|tag| tag.name == "cobalt"));
+}
+
+#[test]
+fn tag_queue_cpu_thresholds_and_pending_reviews_roundtrip() {
+    let _fixture = test_library("tag-settings");
+
+    let queue = get_tag_queue_status().expect("tag queue status");
+    assert!(!queue.paused);
+    assert!(!queue.cancelling);
+    assert_eq!(queue.pending, 0);
+    assert_eq!(queue.running, 0);
+    assert_eq!(queue.error, 0);
+    assert!(get_tag_job_errors(10).expect("tag job errors").is_empty());
+
+    assert!(!get_allow_cpu_tagging().expect("cpu default"));
+    set_allow_cpu_tagging(true).expect("allow cpu");
+    assert!(get_allow_cpu_tagging().expect("cpu allowed"));
+    set_allow_cpu_tagging(false).expect("disallow cpu");
+    assert!(!get_allow_cpu_tagging().expect("cpu disallowed"));
+
+    let thresholds = get_tag_thresholds().expect("tag thresholds");
+    let general = thresholds
+        .categories
+        .iter()
+        .find(|entry| entry.name == "general")
+        .expect("general threshold");
+    assert!((general.threshold - 0.17).abs() < 0.0001);
+
+    set_category_threshold("general".to_string(), 0.5).expect("set category threshold");
+    let thresholds = get_tag_thresholds().expect("updated thresholds");
+    assert!(
+        (thresholds
+            .categories
+            .iter()
+            .find(|entry| entry.name == "general")
+            .expect("general threshold")
+            .threshold
+            - 0.5)
+            .abs()
+            < 0.0001
+    );
+
+    set_tag_threshold("sunset".to_string(), Some(0.33)).expect("set tag threshold");
+    let thresholds = get_tag_thresholds().expect("tag override");
+    assert!(
+        (thresholds
+            .overrides
+            .iter()
+            .find(|entry| entry.name == "sunset")
+            .expect("sunset override")
+            .threshold
+            - 0.33)
+            .abs()
+            < 0.0001
+    );
+    set_tag_threshold("sunset".to_string(), None).expect("clear tag threshold");
+    assert!(
+        !get_tag_thresholds()
+            .expect("cleared thresholds")
+            .overrides
+            .iter()
+            .any(|entry| entry.name == "sunset")
+    );
+
+    assert!(
+        get_pending_tag_reviews(80)
+            .expect("pending tag reviews")
+            .is_empty()
+    );
+}
+
+#[test]
+fn ingest_config_never_exposes_token_and_requires_it_for_network_calls() {
+    let _fixture = test_library("ingest-config");
+    let config = get_ingest_config().expect("default ingest config");
+    assert_eq!(
+        config.endpoint,
+        kanalib_core::ingest_admin::DEFAULT_ENDPOINT
+    );
+    assert!(!config.has_token);
+
+    let secret = "test-admin-token-value";
+    set_ingest_connection(
+        " http://127.0.0.1:9/admin/ ".to_string(),
+        Some(secret.to_string()),
+    )
+    .expect("save ingest connection");
+    let config = get_ingest_config().expect("saved ingest config");
+    assert_eq!(config.endpoint, "http://127.0.0.1:9");
+    assert!(config.has_token);
+    let encoded = serde_json::to_string(&config).expect("serialize config");
+    assert!(!encoded.contains(secret));
+    assert!(!encoded.contains("token_value"));
+
+    clear_ingest_token().expect("clear ingest token");
+    assert!(
+        !get_ingest_config()
+            .expect("cleared ingest config")
+            .has_token
+    );
+    let error = fetch_ingest_reviews().expect_err("review fetch needs a token");
+    assert!(
+        format!("{error:#}").contains("未配置 box 管理 token"),
+        "{error:#}"
+    );
+}
+
+#[test]
+fn import_lab_status_and_recent_imports_resolve_without_asset_clone() {
+    let fixture = test_library("import-lab");
+    let alpha = fixture.image("alpha.jpg");
+    let beta = fixture.image("beta.jpg");
+    let gamma = fixture.image("gamma.jpg");
+    {
+        let rt = runtime().expect("runtime");
+        let mut shared = rt.state.shared.lock().expect("shared");
+        shared.scanning = true;
+        shared.set_plain_status("正在扫描");
+        shared.scan_progress.phase = ScanPhase::Thumbnails;
+        shared.scan_progress.done = 3;
+        shared.scan_progress.total = 6;
+        shared.scan_progress.source = Some(fixture.images.clone());
+        shared.scan_progress.source_index = 1;
+        shared.scan_progress.source_total = 2;
+        shared.scan_progress.throughput = 1.5;
+        shared.scan_progress.eta_secs = Some(4);
+        shared
+            .source_aliases
+            .insert(fixture.images.clone(), "主图库".to_string());
+        shared.scan_summary = Some(ScanSummary {
+            files: 8,
+            imported: 2,
+            updated: 1,
+            skipped: 3,
+            removed: 0,
+            failed: 1,
+            elapsed_secs: 1.5,
+            cancelled: true,
+            sources: Vec::new(),
+        });
+        shared.scan_imports = vec![
+            PathBuf::from(&alpha),
+            PathBuf::from(&beta),
+            PathBuf::from(&gamma),
+        ];
+    }
+
+    let status = get_import_lab_status().expect("import lab status");
+    assert!(status.scanning);
+    assert_eq!(status.phase, "thumbnails");
+    assert_eq!(status.discovered, 8);
+    assert_eq!(status.processed, 3);
+    assert_eq!(status.total, 6);
+    assert_eq!(status.throughput, 1.5);
+    assert_eq!(status.eta_secs, Some(4));
+    assert_eq!(status.source_name, "主图库");
+    assert_eq!(status.source_index, 1);
+    assert_eq!(status.source_total, 2);
+    assert_eq!(status.status_text, "正在扫描");
+    assert!(status.has_summary);
+    assert_eq!(status.imported, 2);
+    assert_eq!(status.updated, 1);
+    assert_eq!(status.skipped, 3);
+    assert_eq!(status.removed, 0);
+    assert_eq!(status.failed, 1);
+    assert_eq!(status.elapsed_secs, 1.5);
+    assert!(status.cancelled);
+
+    let recent = get_recent_imports(2).expect("recent imports");
+    assert_eq!(
+        recent
+            .iter()
+            .map(|item| item.path.clone())
+            .collect::<Vec<_>>(),
+        vec![gamma.clone(), beta.clone()]
+    );
+    assert!(get_recent_imports(0).expect("empty limit").is_empty());
 }

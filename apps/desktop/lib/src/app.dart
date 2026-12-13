@@ -17,12 +17,15 @@ import 'views/compare_view.dart';
 import 'views/dedup_workspace.dart';
 import 'views/detail_view.dart';
 import 'views/inspector_panel.dart';
+import 'views/import_lab_modal.dart';
 import 'views/organize_workspace.dart';
 import 'views/settings_modal.dart';
 import 'views/sidebar.dart';
 import 'views/similar_view.dart';
 import 'views/status_pill.dart';
 import 'views/tag_gallery.dart';
+import 'views/tag_vocab_workspace.dart';
+import 'views/tagging_workspace.dart';
 import 'wall/camera_controller.dart';
 import 'wall/image_pool.dart';
 import 'wall/infinite_wall.dart';
@@ -244,6 +247,16 @@ class _DesktopShellState extends State<DesktopShell>
       return true;
     }
 
+    if (control && shift && key == LogicalKeyboardKey.keyA && !editing) {
+      if (event is KeyDownEvent) _controller.toggleTagging();
+      return true;
+    }
+
+    if (control && shift && key == LogicalKeyboardKey.keyT && !editing) {
+      if (event is KeyDownEvent) _controller.toggleTagVocab();
+      return true;
+    }
+
     if (control && key == LogicalKeyboardKey.keyK && !editing) {
       if (event is KeyDownEvent) _controller.togglePalette();
       return true;
@@ -298,6 +311,16 @@ class _DesktopShellState extends State<DesktopShell>
       return false;
     }
 
+    if (_controller.taggingOpen ||
+        _controller.tagVocabOpen ||
+        _controller.importLabOpen) {
+      if (key == LogicalKeyboardKey.escape) {
+        if (event is KeyDownEvent) _handleEscape();
+        return true;
+      }
+      return false;
+    }
+
     if (control &&
         key == LogicalKeyboardKey.keyA &&
         !editing &&
@@ -317,7 +340,11 @@ class _DesktopShellState extends State<DesktopShell>
       // Workspace overlays own Esc even when their search field has focus;
       // plain text fields keep the key so they can clear/cancel on their own.
       final workspaceOpen =
-          _controller.dedupOpen || _controller.similarOpen;
+          _controller.dedupOpen ||
+          _controller.similarOpen ||
+          _controller.taggingOpen ||
+          _controller.tagVocabOpen ||
+          _controller.importLabOpen;
       if (editing && !workspaceOpen) return false;
       _handleEscape();
       return true;
@@ -458,6 +485,10 @@ class _DesktopShellState extends State<DesktopShell>
       _controller.closeSettings();
       return;
     }
+    if (_controller.importLabOpen) {
+      _controller.closeImportLab();
+      return;
+    }
     if (_controller.compareOpen) {
       _controller.closeCompare();
       return;
@@ -468,6 +499,14 @@ class _DesktopShellState extends State<DesktopShell>
     }
     if (_controller.dedupOpen) {
       _controller.closeDedup();
+      return;
+    }
+    if (_controller.tagVocabOpen) {
+      _controller.closeTagVocab();
+      return;
+    }
+    if (_controller.taggingOpen) {
+      _controller.closeTagging();
       return;
     }
     if (_controller.organizeMode) {
@@ -682,6 +721,22 @@ class _DesktopShellState extends State<DesktopShell>
               onClose: _controller.closeCompare,
             ),
           ),
+        if (_controller.taggingOpen)
+          Positioned.fill(
+            child: TaggingWorkspace(
+              controller: _controller,
+              enableWindowChrome: widget.enableWindowChrome,
+            ),
+          ),
+        if (_controller.tagVocabOpen)
+          Positioned.fill(
+            child: TagVocabWorkspace(
+              controller: _controller,
+              enableWindowChrome: widget.enableWindowChrome,
+            ),
+          ),
+        if (_controller.importLabOpen)
+          Positioned.fill(child: ImportLabModal(controller: _controller)),
         CommandPalette(
           controller: _controller,
           onZoomReset: _camera.zoomReset,
@@ -695,7 +750,10 @@ class _DesktopShellState extends State<DesktopShell>
                 ? kInspectorWidth + 18
                 : 16,
             bottom: 16,
-            child: StatusPill(controller: _controller),
+            child: StatusPill(
+              controller: _controller,
+              onOpenImportLab: _controller.openImportLab,
+            ),
           ),
         if (widget.enableWindowChrome) ...<Widget>[
           const Positioned(
@@ -903,6 +961,11 @@ class _DesktopShellState extends State<DesktopShell>
   }
 
   bool get _statusPillVisible {
+    if (_controller.taggingOpen ||
+        _controller.tagVocabOpen ||
+        _controller.importLabOpen) {
+      return false;
+    }
     final snapshot = _controller.statusSnapshot;
     if (snapshot == null) return false;
     return snapshot.scanning ||

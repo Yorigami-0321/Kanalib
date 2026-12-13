@@ -9,6 +9,8 @@ import '../rust/api/library.dart' as rust_library;
 import '../rust/api/saved_searches.dart' as rust_saved_searches;
 import '../rust/api/settings.dart' as rust_settings;
 import '../rust/api/sources.dart' as rust_sources;
+import '../rust/api/tagging.dart' as rust_tagging;
+import '../rust/api/tags.dart' as rust_tags;
 import '../rust/api/types.dart';
 
 /// Thin seam over the generated flutter_rust_bridge API.
@@ -302,6 +304,80 @@ abstract class LibraryBackend {
   });
 
   Future<List<WallItemDto>> getItemsDetail({required List<String> paths});
+
+  Future<TagQueueStatusDto> getTagQueueStatus();
+
+  Future<void> pauseTagQueue();
+
+  Future<void> resumeTagQueue();
+
+  Future<void> cancelTagQueue();
+
+  Future<BigInt> retagPaths({required List<String> paths});
+
+  Future<BigInt> prioritizeTagJobs({required List<String> paths});
+
+  Future<List<TagJobErrorDto>> getTagJobErrors({required int limit});
+
+  Future<bool> getAllowCpuTagging();
+
+  Future<void> setAllowCpuTagging({required bool allow});
+
+  Future<TagThresholdsDto> getTagThresholds();
+
+  Future<void> setCategoryThreshold({
+    required String category,
+    required double threshold,
+  });
+
+  Future<void> setTagThreshold({required String tag, double? threshold});
+
+  Future<BigInt> recomputeTagThresholds({required List<String> paths});
+
+  Future<List<TagReviewAssetDto>> getPendingTagReviews({required int limit});
+
+  Future<void> reviewTagCandidate({
+    required String path,
+    required String tag,
+    required String state,
+  });
+
+  Future<void> reviewAssetCandidates({
+    required String path,
+    required String state,
+  });
+
+  Future<IngestConfigDto> getIngestConfig();
+
+  Future<void> setIngestConnection({required String endpoint, String? token});
+
+  Future<void> clearIngestToken();
+
+  Future<IngestSnapshotDto> fetchIngestSnapshot();
+
+  Future<List<IngestReviewItemDto>> fetchIngestReviews();
+
+  Future<void> setIngestQueue({required bool enabled});
+
+  Future<BigInt> requeueIngestReviews({required List<String> ids});
+
+  Future<LocalTaggerHealthDto> probeLocalTagger();
+
+  Future<bool> startTaggerSupervisor();
+
+  Future<void> stopTaggerSupervisor();
+
+  Future<ImportLabStatusDto> getImportLabStatus();
+
+  Future<List<WallItemDto>> getRecentImports({required int limit});
+
+  Future<List<TagVocabularyItemDto>> listTagVocabulary();
+
+  Future<void> setTagBlocked({required String name, required bool blocked});
+
+  Future<BigInt> renameTag({required String oldName, required String newName});
+
+  Future<BigInt> mergeTags({required String source, required String target});
 }
 
 /// Production backend: direct delegation to the generated Rust bindings.
@@ -770,4 +846,136 @@ class FrbLibraryBackend implements LibraryBackend {
   @override
   Future<List<WallItemDto>> getItemsDetail({required List<String> paths}) =>
       rust_dedup.getItemsDetail(paths: paths);
+
+  @override
+  Future<TagQueueStatusDto> getTagQueueStatus() =>
+      rust_tagging.getTagQueueStatus();
+
+  @override
+  Future<void> pauseTagQueue() => rust_tagging.pauseTagQueue();
+
+  @override
+  Future<void> resumeTagQueue() => rust_tagging.resumeTagQueue();
+
+  @override
+  Future<void> cancelTagQueue() => rust_tagging.cancelTagQueue();
+
+  @override
+  Future<BigInt> retagPaths({required List<String> paths}) =>
+      rust_tagging.retagPaths(paths: paths);
+
+  @override
+  Future<BigInt> prioritizeTagJobs({required List<String> paths}) =>
+      rust_tagging.prioritizeTagJobs(paths: paths);
+
+  @override
+  Future<List<TagJobErrorDto>> getTagJobErrors({required int limit}) =>
+      rust_tagging.getTagJobErrors(limit: limit);
+
+  @override
+  Future<bool> getAllowCpuTagging() => rust_tagging.getAllowCpuTagging();
+
+  @override
+  Future<void> setAllowCpuTagging({required bool allow}) =>
+      rust_tagging.setAllowCpuTagging(allow: allow);
+
+  @override
+  Future<TagThresholdsDto> getTagThresholds() =>
+      rust_tagging.getTagThresholds();
+
+  @override
+  Future<void> setCategoryThreshold({
+    required String category,
+    required double threshold,
+  }) => rust_tagging.setCategoryThreshold(
+    category: category,
+    threshold: threshold,
+  );
+
+  @override
+  Future<void> setTagThreshold({required String tag, double? threshold}) =>
+      rust_tagging.setTagThreshold(tag: tag, threshold: threshold);
+
+  @override
+  Future<BigInt> recomputeTagThresholds({required List<String> paths}) =>
+      rust_tagging.recomputeTagThresholds(paths: paths);
+
+  @override
+  Future<List<TagReviewAssetDto>> getPendingTagReviews({required int limit}) =>
+      rust_tagging.getPendingTagReviews(limit: limit);
+
+  @override
+  Future<void> reviewTagCandidate({
+    required String path,
+    required String tag,
+    required String state,
+  }) => rust_tagging.reviewTagCandidate(path: path, tag: tag, state: state);
+
+  @override
+  Future<void> reviewAssetCandidates({
+    required String path,
+    required String state,
+  }) => rust_tagging.reviewAssetCandidates(path: path, state: state);
+
+  @override
+  Future<IngestConfigDto> getIngestConfig() => rust_tagging.getIngestConfig();
+
+  @override
+  Future<void> setIngestConnection({required String endpoint, String? token}) =>
+      rust_tagging.setIngestConnection(endpoint: endpoint, token: token);
+
+  @override
+  Future<void> clearIngestToken() => rust_tagging.clearIngestToken();
+
+  @override
+  Future<IngestSnapshotDto> fetchIngestSnapshot() =>
+      rust_tagging.fetchIngestSnapshot();
+
+  @override
+  Future<List<IngestReviewItemDto>> fetchIngestReviews() =>
+      rust_tagging.fetchIngestReviews();
+
+  @override
+  Future<void> setIngestQueue({required bool enabled}) =>
+      rust_tagging.setIngestQueue(enabled: enabled);
+
+  @override
+  Future<BigInt> requeueIngestReviews({required List<String> ids}) =>
+      rust_tagging.requeueIngestReviews(ids: ids);
+
+  @override
+  Future<LocalTaggerHealthDto> probeLocalTagger() =>
+      rust_library.probeLocalTagger();
+
+  @override
+  Future<bool> startTaggerSupervisor() => rust_library.startTaggerSupervisor();
+
+  @override
+  Future<void> stopTaggerSupervisor() => rust_library.stopTaggerSupervisor();
+
+  @override
+  Future<ImportLabStatusDto> getImportLabStatus() =>
+      rust_library.getImportLabStatus();
+
+  @override
+  Future<List<WallItemDto>> getRecentImports({required int limit}) =>
+      rust_library.getRecentImports(limit: limit);
+
+  @override
+  Future<List<TagVocabularyItemDto>> listTagVocabulary() =>
+      rust_tags.listTagVocabulary();
+
+  @override
+  Future<void> setTagBlocked({required String name, required bool blocked}) =>
+      rust_tags.setTagBlocked(name: name, blocked: blocked);
+
+  @override
+  Future<BigInt> renameTag({
+    required String oldName,
+    required String newName,
+  }) => rust_tags.renameTag(oldName: oldName, newName: newName);
+
+  @override
+  Future<BigInt> mergeTags({required String source, required String target}) =>
+      rust_tags.mergeTags(source: source, target: target);
 }

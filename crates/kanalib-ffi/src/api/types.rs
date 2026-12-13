@@ -451,3 +451,162 @@ pub struct SimilarMatchDto {
     pub item: WallItemDto,
     pub distance: u32,
 }
+
+/// 本机打标服务的探测结果；`status` 来自托管阶段或 `/health` 探测。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LocalTaggerHealthDto {
+    pub running: bool,
+    pub status: String,
+    pub device: String,
+    pub class_count: u32,
+    pub detail: String,
+}
+
+/// 本地打标队列快照；计数与核心 `TagQueueStatus` 一一对应。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TagQueueStatusDto {
+    pub paused: bool,
+    pub cancelling: bool,
+    pub pending: u32,
+    pub running: u32,
+    pub error: u32,
+    pub done: u32,
+    pub total: u32,
+    pub completed: u32,
+    pub failed: u32,
+    pub elapsed_secs: f64,
+    pub throughput_per_sec: f32,
+    pub eta_secs: Option<u64>,
+    pub last_error: Option<String>,
+    pub last_error_path: Option<String>,
+    pub device: Option<String>,
+    pub gpu_available: Option<bool>,
+    pub message: Option<String>,
+}
+
+/// 一条打标失败任务；用于设置页与诊断面板。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TagJobErrorDto {
+    pub job_id: i64,
+    pub path: String,
+    pub attempts: u32,
+    pub last_error: Option<String>,
+    pub priority: i64,
+}
+
+/// `categories` 中的 `name` 是类别名；`overrides` 中的 `name` 是标签名。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TagThresholdOverrideDto {
+    pub name: String,
+    pub threshold: f32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TagThresholdsDto {
+    pub categories: Vec<TagThresholdOverrideDto>,
+    pub overrides: Vec<TagThresholdOverrideDto>,
+}
+
+/// 单条低置信度候选；`state` 为 `pending` / `accepted` / `ignored`。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TagCandidateDto {
+    pub tag: String,
+    pub category: String,
+    pub score: f32,
+    pub threshold: f32,
+    pub state: String,
+}
+
+/// 按资产分组的待审候选。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TagReviewAssetDto {
+    pub path: String,
+    pub title: String,
+    pub candidates: Vec<TagCandidateDto>,
+}
+
+/// box 管理面连接配置；绝不包含 token 明文。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct IngestConfigDto {
+    pub endpoint: String,
+    pub has_token: bool,
+}
+
+/// box 私网来源摘要；`targets` 是只读展示文本。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct IngestSourceDto {
+    pub id: String,
+    pub kind: String,
+    pub enabled: bool,
+    pub active: bool,
+    pub items: i64,
+    pub bookmark_users: u32,
+    pub last_sync_at: Option<i64>,
+    pub last_error: Option<String>,
+    pub targets: Vec<String>,
+}
+
+/// box 端待补标条目。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct IngestReviewItemDto {
+    pub id: String,
+    pub reason: Option<String>,
+    pub width: u32,
+    pub height: u32,
+    pub updated_at: i64,
+    pub source: String,
+    pub title: String,
+    pub author_name: Option<String>,
+    pub score: Option<f64>,
+    pub tags: Vec<String>,
+}
+
+/// box 管理面快照；不含 token。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct IngestSnapshotDto {
+    pub enabled: bool,
+    pub configured: bool,
+    pub endpoint: Option<String>,
+    pub pending: i64,
+    pub pending_items: Vec<IngestReviewItemDto>,
+    pub tagger_requests_total: u64,
+    pub model_errors_total: u64,
+    pub model_error_streak: u64,
+    pub tagger_unavailable_reviews: i64,
+    pub review_total: i64,
+    pub sources: Vec<IngestSourceDto>,
+}
+
+/// 完整标签词表；`blocked` 只影响显示，不删除标签数据。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TagVocabularyItemDto {
+    pub name: String,
+    pub category: String,
+    pub count: u32,
+    pub manual_count: u32,
+    pub blocked: bool,
+}
+
+/// 导入灯箱的零拷贝状态快照。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ImportLabStatusDto {
+    pub scanning: bool,
+    pub phase: String,
+    pub discovered: u64,
+    pub processed: u64,
+    pub total: u64,
+    pub throughput: f32,
+    pub eta_secs: Option<u64>,
+    pub source_name: String,
+    pub source_index: u32,
+    pub source_total: u32,
+    pub status_text: String,
+    pub has_summary: bool,
+    pub imported: u32,
+    pub updated: u32,
+    pub skipped: u32,
+    pub removed: u32,
+    pub failed: u32,
+    pub elapsed_secs: f64,
+    pub cancelled: bool,
+}

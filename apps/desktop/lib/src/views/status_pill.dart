@@ -10,9 +10,10 @@ import '../theme/kanalib_theme.dart';
 /// It renders nothing at all while the library is idle; the pill only exists
 /// for an active scan, a library error, or a pending backup restore.
 class StatusPill extends StatelessWidget {
-  const StatusPill({super.key, required this.controller});
+  const StatusPill({super.key, required this.controller, this.onOpenImportLab});
 
   final AppController controller;
+  final VoidCallback? onOpenImportLab;
 
   @override
   Widget build(BuildContext context) {
@@ -23,38 +24,45 @@ class StatusPill extends StatelessWidget {
       final total = snapshot.scanTotal.toInt();
       final processed = snapshot.processed.toInt();
       final progress = total > 0 ? '$processed/$total' : snapshot.phase;
-      return _Pill(
-        key: const ValueKey<String>('status-pill'),
-        tint: const Color(0xD9121212),
-        borderColor: const Color(0x338F8F92),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            const SizedBox(
-              width: 12,
-              height: 12,
-              child: CircularProgressIndicator(
-                strokeWidth: 1.6,
-                color: KanalibColors.accent,
-              ),
+      return MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          key: const ValueKey<String>('status-pill'),
+          behavior: HitTestBehavior.opaque,
+          onTap: onOpenImportLab ?? controller.openImportLab,
+          child: _Pill(
+            tint: const Color(0xD9121212),
+            borderColor: const Color(0x338F8F92),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const SizedBox(
+                  width: 12,
+                  height: 12,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 1.6,
+                    color: KanalibColors.accent,
+                  ),
+                ),
+                const SizedBox(width: 9),
+                Text(
+                  '扫描中 · $progress',
+                  style: const TextStyle(
+                    color: KanalibColors.ink,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                _PillButton(
+                  key: const ValueKey<String>('status-pill-stop'),
+                  label: '×',
+                  tooltip: '停止扫描',
+                  onTap: () => unawaited(controller.stopScan()),
+                ),
+              ],
             ),
-            const SizedBox(width: 9),
-            Text(
-              '扫描中 · $progress',
-              style: const TextStyle(
-                color: KanalibColors.ink,
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(width: 6),
-            _PillButton(
-              key: const ValueKey<String>('status-pill-stop'),
-              label: '×',
-              tooltip: '停止扫描',
-              onTap: () => unawaited(controller.stopScan()),
-            ),
-          ],
+          ),
         ),
       );
     }
@@ -80,10 +88,7 @@ class StatusPill extends StatelessWidget {
                 error,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Color(0xFFF7E6C4),
-                  fontSize: 11,
-                ),
+                style: const TextStyle(color: Color(0xFFF7E6C4), fontSize: 11),
               ),
             ),
             const SizedBox(width: 8),
@@ -119,10 +124,7 @@ class StatusPill extends StatelessWidget {
                 restoreHint,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: KanalibColors.ink,
-                  fontSize: 11,
-                ),
+                style: const TextStyle(color: KanalibColors.ink, fontSize: 11),
               ),
             ),
             const SizedBox(width: 8),

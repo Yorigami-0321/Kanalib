@@ -11,6 +11,8 @@ import 'api/library.dart';
 import 'api/saved_searches.dart';
 import 'api/settings.dart';
 import 'api/sources.dart';
+import 'api/tagging.dart';
+import 'api/tags.dart';
 import 'api/types.dart';
 
 import 'dart:async';
@@ -55,6 +57,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BackupPlanDto dco_decode_box_autoadd_backup_plan_dto(dynamic raw);
+
+  @protected
+  bool dco_decode_box_autoadd_bool(dynamic raw);
+
+  @protected
+  double dco_decode_box_autoadd_f_32(dynamic raw);
+
+  @protected
+  double dco_decode_box_autoadd_f_64(dynamic raw);
 
   @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
@@ -108,6 +119,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_32(dynamic raw);
 
   @protected
+  double dco_decode_f_64(dynamic raw);
+
+  @protected
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
@@ -115,6 +129,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   IgnoreRulesDto dco_decode_ignore_rules_dto(dynamic raw);
+
+  @protected
+  ImportLabStatusDto dco_decode_import_lab_status_dto(dynamic raw);
+
+  @protected
+  IngestConfigDto dco_decode_ingest_config_dto(dynamic raw);
+
+  @protected
+  IngestReviewItemDto dco_decode_ingest_review_item_dto(dynamic raw);
+
+  @protected
+  IngestSnapshotDto dco_decode_ingest_snapshot_dto(dynamic raw);
+
+  @protected
+  IngestSourceDto dco_decode_ingest_source_dto(dynamic raw);
 
   @protected
   LibrarySummaryDto dco_decode_library_summary_dto(dynamic raw);
@@ -141,6 +170,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<IgnoreGlobDto> dco_decode_list_ignore_glob_dto(dynamic raw);
 
   @protected
+  List<IngestReviewItemDto> dco_decode_list_ingest_review_item_dto(dynamic raw);
+
+  @protected
+  List<IngestSourceDto> dco_decode_list_ingest_source_dto(dynamic raw);
+
+  @protected
   Int64List dco_decode_list_prim_i_64_strict(dynamic raw);
 
   @protected
@@ -159,16 +194,47 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SourceInfoDto> dco_decode_list_source_info_dto(dynamic raw);
 
   @protected
+  List<TagCandidateDto> dco_decode_list_tag_candidate_dto(dynamic raw);
+
+  @protected
   List<TagFacetDto> dco_decode_list_tag_facet_dto(dynamic raw);
 
   @protected
   List<TagItemDto> dco_decode_list_tag_item_dto(dynamic raw);
 
   @protected
+  List<TagJobErrorDto> dco_decode_list_tag_job_error_dto(dynamic raw);
+
+  @protected
+  List<TagReviewAssetDto> dco_decode_list_tag_review_asset_dto(dynamic raw);
+
+  @protected
+  List<TagThresholdOverrideDto> dco_decode_list_tag_threshold_override_dto(
+    dynamic raw,
+  );
+
+  @protected
+  List<TagVocabularyItemDto> dco_decode_list_tag_vocabulary_item_dto(
+    dynamic raw,
+  );
+
+  @protected
   List<WallItemDto> dco_decode_list_wall_item_dto(dynamic raw);
 
   @protected
+  LocalTaggerHealthDto dco_decode_local_tagger_health_dto(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
+
+  @protected
+  double? dco_decode_opt_box_autoadd_f_32(dynamic raw);
+
+  @protected
+  double? dco_decode_opt_box_autoadd_f_64(dynamic raw);
 
   @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
@@ -243,10 +309,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StatusBarSnapshotDto dco_decode_status_bar_snapshot_dto(dynamic raw);
 
   @protected
+  TagCandidateDto dco_decode_tag_candidate_dto(dynamic raw);
+
+  @protected
   TagFacetDto dco_decode_tag_facet_dto(dynamic raw);
 
   @protected
   TagItemDto dco_decode_tag_item_dto(dynamic raw);
+
+  @protected
+  TagJobErrorDto dco_decode_tag_job_error_dto(dynamic raw);
+
+  @protected
+  TagQueueStatusDto dco_decode_tag_queue_status_dto(dynamic raw);
+
+  @protected
+  TagReviewAssetDto dco_decode_tag_review_asset_dto(dynamic raw);
+
+  @protected
+  TagThresholdOverrideDto dco_decode_tag_threshold_override_dto(dynamic raw);
+
+  @protected
+  TagThresholdsDto dco_decode_tag_thresholds_dto(dynamic raw);
+
+  @protected
+  TagVocabularyItemDto dco_decode_tag_vocabulary_item_dto(dynamic raw);
 
   @protected
   int dco_decode_u_32(dynamic raw);
@@ -299,6 +386,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BackupPlanDto sse_decode_box_autoadd_backup_plan_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  double sse_decode_box_autoadd_f_32(SseDeserializer deserializer);
+
+  @protected
+  double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
@@ -362,6 +458,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_f_32(SseDeserializer deserializer);
 
   @protected
+  double sse_decode_f_64(SseDeserializer deserializer);
+
+  @protected
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
@@ -369,6 +468,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   IgnoreRulesDto sse_decode_ignore_rules_dto(SseDeserializer deserializer);
+
+  @protected
+  ImportLabStatusDto sse_decode_import_lab_status_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  IngestConfigDto sse_decode_ingest_config_dto(SseDeserializer deserializer);
+
+  @protected
+  IngestReviewItemDto sse_decode_ingest_review_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  IngestSnapshotDto sse_decode_ingest_snapshot_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  IngestSourceDto sse_decode_ingest_source_dto(SseDeserializer deserializer);
 
   @protected
   LibrarySummaryDto sse_decode_library_summary_dto(
@@ -409,6 +529,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<IngestReviewItemDto> sse_decode_list_ingest_review_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<IngestSourceDto> sse_decode_list_ingest_source_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Int64List sse_decode_list_prim_i_64_strict(SseDeserializer deserializer);
 
   @protected
@@ -435,16 +565,55 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<TagCandidateDto> sse_decode_list_tag_candidate_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<TagFacetDto> sse_decode_list_tag_facet_dto(SseDeserializer deserializer);
 
   @protected
   List<TagItemDto> sse_decode_list_tag_item_dto(SseDeserializer deserializer);
 
   @protected
+  List<TagJobErrorDto> sse_decode_list_tag_job_error_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<TagReviewAssetDto> sse_decode_list_tag_review_asset_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<TagThresholdOverrideDto> sse_decode_list_tag_threshold_override_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<TagVocabularyItemDto> sse_decode_list_tag_vocabulary_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<WallItemDto> sse_decode_list_wall_item_dto(SseDeserializer deserializer);
 
   @protected
+  LocalTaggerHealthDto sse_decode_local_tagger_health_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  double? sse_decode_opt_box_autoadd_f_32(SseDeserializer deserializer);
+
+  @protected
+  double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
@@ -535,10 +704,39 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  TagCandidateDto sse_decode_tag_candidate_dto(SseDeserializer deserializer);
+
+  @protected
   TagFacetDto sse_decode_tag_facet_dto(SseDeserializer deserializer);
 
   @protected
   TagItemDto sse_decode_tag_item_dto(SseDeserializer deserializer);
+
+  @protected
+  TagJobErrorDto sse_decode_tag_job_error_dto(SseDeserializer deserializer);
+
+  @protected
+  TagQueueStatusDto sse_decode_tag_queue_status_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TagReviewAssetDto sse_decode_tag_review_asset_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TagThresholdOverrideDto sse_decode_tag_threshold_override_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TagThresholdsDto sse_decode_tag_thresholds_dto(SseDeserializer deserializer);
+
+  @protected
+  TagVocabularyItemDto sse_decode_tag_vocabulary_item_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   int sse_decode_u_32(SseDeserializer deserializer);
@@ -608,6 +806,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     BackupPlanDto self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_f_32(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_i_64(
@@ -688,6 +895,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_f_32(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_f_64(double self, SseSerializer serializer);
+
+  @protected
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
@@ -696,6 +906,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_ignore_rules_dto(
     IgnoreRulesDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_import_lab_status_dto(
+    ImportLabStatusDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ingest_config_dto(
+    IngestConfigDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ingest_review_item_dto(
+    IngestReviewItemDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ingest_snapshot_dto(
+    IngestSnapshotDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ingest_source_dto(
+    IngestSourceDto self,
     SseSerializer serializer,
   );
 
@@ -745,6 +985,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_ingest_review_item_dto(
+    List<IngestReviewItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_ingest_source_dto(
+    List<IngestSourceDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_i_64_strict(
     Int64List self,
     SseSerializer serializer,
@@ -781,6 +1033,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_tag_candidate_dto(
+    List<TagCandidateDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_tag_facet_dto(
     List<TagFacetDto> self,
     SseSerializer serializer,
@@ -793,13 +1051,52 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_tag_job_error_dto(
+    List<TagJobErrorDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_tag_review_asset_dto(
+    List<TagReviewAssetDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_tag_threshold_override_dto(
+    List<TagThresholdOverrideDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_tag_vocabulary_item_dto(
+    List<TagVocabularyItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_wall_item_dto(
     List<WallItemDto> self,
     SseSerializer serializer,
   );
 
   @protected
+  void sse_encode_local_tagger_health_dto(
+    LocalTaggerHealthDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_f_32(double? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_i_64(
@@ -919,10 +1216,52 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_tag_candidate_dto(
+    TagCandidateDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_tag_facet_dto(TagFacetDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_tag_item_dto(TagItemDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_tag_job_error_dto(
+    TagJobErrorDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_tag_queue_status_dto(
+    TagQueueStatusDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_tag_review_asset_dto(
+    TagReviewAssetDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_tag_threshold_override_dto(
+    TagThresholdOverrideDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_tag_thresholds_dto(
+    TagThresholdsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_tag_vocabulary_item_dto(
+    TagVocabularyItemDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);

@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `action_result`, `add_bucket`, `add_tag`, `asset_to_dto`, `blocked_by_rules`, `bucket_facets`, `bump_revision`, `cached_summary`, `compare_keys`, `filter_kind_matches`, `init_library_impl`, `invalidate_summary_cache`, `load_rules`, `lock_runtime_slot`, `matches_query`, `observe_revision`, `path_string`, `phase_key`, `revision_fingerprint`, `rule_config`, `runtime`, `scan_status_for`, `seeded_hash`, `sort_indices`, `sort_key`, `sort_mode`, `status_snapshot`, `store_summary`, `summary_for`, `tag_facets`, `thumb_256`, `thumb_512`, `wants_duplicates`
+// These functions are ignored because they are not marked as `pub`: `action_result`, `add_bucket`, `add_tag`, `asset_to_dto`, `blocked_by_rules`, `bucket_facets`, `bump_revision`, `cached_summary`, `compare_keys`, `filter_kind_matches`, `init_library_impl`, `invalidate_summary_cache`, `load_rules`, `lock_runtime_slot`, `matches_query`, `observe_revision`, `path_string`, `phase_key`, `revision_fingerprint`, `rule_config`, `runtime`, `scan_status_for`, `seeded_hash`, `sort_indices`, `sort_key`, `sort_mode`, `status_snapshot`, `stop_tagger_supervisor`, `store_summary`, `summary_for`, `tag_facets`, `tagger_phase_key`, `thumb_256`, `thumb_512`, `wants_duplicates`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `CachedSummary`, `QueryFilters`, `Runtime`, `SortKey`, `SortMode`, `StatusSnapshot`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`
 
@@ -40,3 +40,23 @@ Future<LibrarySummaryDto> reloadRules({String? rulesFile}) =>
 
 Future<void> shutdownLibrary() =>
     RustLib.instance.api.crateApiLibraryShutdownLibrary();
+
+/// 显式启动本机打标托管器；返回 true 表示本次新启动，false 表示已在运行。
+Future<bool> startTaggerSupervisor() =>
+    RustLib.instance.api.crateApiLibraryStartTaggerSupervisor();
+
+/// 停止并回收本机打标子进程；重复调用是安全的。
+Future<void> stopTaggerSupervisor() =>
+    RustLib.instance.api.crateApiLibraryStopTaggerSupervisor();
+
+/// 探测本机打标服务；不启动托管器，只读取当前托管阶段与 `/health`。
+Future<LocalTaggerHealthDto> probeLocalTagger() =>
+    RustLib.instance.api.crateApiLibraryProbeLocalTagger();
+
+/// 导入灯箱快照：在共享状态锁内只读计数与进度，不克隆资产列表。
+Future<ImportLabStatusDto> getImportLabStatus() =>
+    RustLib.instance.api.crateApiLibraryGetImportLabStatus();
+
+/// 最近导入资产：只克隆需要的少量资产，绝不克隆整个 `assets` 向量。
+Future<List<WallItemDto>> getRecentImports({required int limit}) =>
+    RustLib.instance.api.crateApiLibraryGetRecentImports(limit: limit);

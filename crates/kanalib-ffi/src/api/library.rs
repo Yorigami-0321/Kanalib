@@ -8,19 +8,24 @@ use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 use anyhow::{Context, Result, anyhow};
 use kanalib_core::model::{Asset, ScanPhase, SearchQuery};
+use kanalib_core::sidecar::{
+    TaggerPhase, TaggerSupervisor, tagger_service_health, tagger_supervisor_status,
+};
 use kanalib_core::state::AppState;
 use kanalib_rules::{Decision, RuleConfig, WebScreenSubject, screen_web};
 
 use crate::aggregate::{BucketAccumulator, TagAccumulator};
 
 use super::types::{
-    ActionResultDto, BucketFacetDto, LibrarySummaryDto, ScanStatusDto, StatusBarSnapshotDto,
-    TagFacetDto, TagItemDto, WallItemDto, WallPageDto, WallQueryDto,
+    ActionResultDto, BucketFacetDto, ImportLabStatusDto, LibrarySummaryDto, LocalTaggerHealthDto,
+    ScanStatusDto, StatusBarSnapshotDto, TagFacetDto, TagItemDto, WallItemDto, WallPageDto,
+    WallQueryDto,
 };
 
 pub(crate) struct Runtime {
     pub(crate) state: Arc<AppState>,
     rules: RwLock<Option<Arc<RuleConfig>>>,
+    tagger_supervisor: Mutex<Option<TaggerSupervisor>>,
     revision: AtomicU64,
     last_fingerprint: AtomicU64,
     rules_generation: AtomicU64,
@@ -134,6 +139,19 @@ impl Runtime {
             }
         }
     }
+
+    fn stop_tagger_supervisor(&self) -> Result<()> {
+        let supervisor = self
+            .tagger_supervisor
+            .lock()
+            .map_err(|_| anyhow!("tagger supervisor lock poisoned"))?
+            .take();
+        if let Some(supervisor) = supervisor {
+            supervisor.stop();
+            drop(supervisor);
+        }
+        Ok(())
+    }
 }
 
 fn revision_fingerprint(
@@ -172,7 +190,7 @@ pub(crate) struct StatusSnapshot {
     pub(crate) scan_summary_files: Option<u64>,
 }
 
-fn status_snapshot(state: &AppState) -> Result<StatusSnapshot> {
+pub(crate) fn status_snapshot(state: &AppState) -> Result<StatusSnapshot> {
     let (
         shared_revision,
         asset_count,
@@ -595,6 +613,7 @@ fn init_library_impl(
         return summary_for(rt);
     }
     if let Some(old) = slot.take() {
+        old.stop_tagger_supervisor()?;
         old.state.stop();
         old.state.stop_watching();
     }
@@ -621,6 +640,7 @@ fn init_library_impl(
     let rt = Arc::new(Runtime {
         state,
         rules: RwLock::new(rules),
+        tagger_supervisor: Mutex::new(None),
         revision: AtomicU64::new(1),
         last_fingerprint: AtomicU64::new(0),
         rules_generation: AtomicU64::new(0),
@@ -951,10 +971,183 @@ pub fn reload_rules(rules_file: Option<String>) -> Result<LibrarySummaryDto> {
 }
 
 pub fn shutdown_library() -> Result<()> {
-    let mut slot = lock_runtime_slot()?;
-    if let Some(rt) = slot.take() {
+    let rt = {
+        let mut slot = lock_runtime_slot()?;
+        slot.take()
+    };
+    if let Some(rt) = rt {
+        rt.stop_tagger_supervisor()?;
         rt.state.stop();
         rt.state.stop_watching();
     }
     Ok(())
+}
+
+/// 显式启动本机打标托管器；返回 true 表示本次新启动，false 表示已在运行。
+pub fn start_tagger_supervisor() -> Result<bool> {
+    let rt = runtime()?;
+    let mut supervisor = rt
+        .tagger_supervisor
+        .lock()
+        .map_err(|_| anyhow!("tagger supervisor lock poisoned"))?;
+    if supervisor.is_some() {
+        return Ok(false);
+    }
+    *supervisor = Some(TaggerSupervisor::start());
+    Ok(true)
+}
+
+/// 停止并回收本机打标子进程；重复调用是安全的。
+pub fn stop_tagger_supervisor() -> Result<()> {
+    let rt = runtime()?;
+    rt.stop_tagger_supervisor()
+}
+
+fn tagger_phase_key(phase: TaggerPhase) -> &'static str {
+    match phase {
+        TaggerPhase::Stopped => "stopped",
+        TaggerPhase::Starting => "starting",
+        TaggerPhase::Ready => "ready",
+        TaggerPhase::Backoff => "backoff",
+        TaggerPhase::Stopping => "stopping",
+    }
+}
+
+/// 探测本机打标服务；不启动托管器，只读取当前托管阶段与 `/health`。
+pub fn probe_local_tagger() -> Result<LocalTaggerHealthDto> {
+    let status = tagger_supervisor_status();
+    let phase = tagger_phase_key(status.phase);
+    match status.phase {
+        TaggerPhase::Starting => {
+            return Ok(LocalTaggerHealthDto {
+                running: true,
+                status: phase.to_string(),
+                detail: "进程已启动，等待健康检查".to_string(),
+                ..LocalTaggerHealthDto::default()
+            });
+        }
+        TaggerPhase::Backoff => {
+            let error = status
+                .last_error
+                .unwrap_or_else(|| "打标服务启动失败".to_string());
+            return Ok(LocalTaggerHealthDto {
+                running: false,
+                status: phase.to_string(),
+                detail: format!("{error}（{}s 后重试）", status.backoff_secs),
+                ..LocalTaggerHealthDto::default()
+            });
+        }
+        _ => {}
+    }
+    match tagger_service_health() {
+        Ok(health) => Ok(LocalTaggerHealthDto {
+            running: true,
+            status: "ready".to_string(),
+            device: health.device,
+            class_count: u32::try_from(health.classes).unwrap_or(u32::MAX),
+            detail: if health.loaded {
+                "就绪".to_string()
+            } else {
+                "服务在线，模型空闲".to_string()
+            },
+        }),
+        Err(error) => Ok(LocalTaggerHealthDto {
+            running: false,
+            status: phase.to_string(),
+            detail: format!("{error:#}"),
+            ..LocalTaggerHealthDto::default()
+        }),
+    }
+}
+
+/// 导入灯箱快照：在共享状态锁内只读计数与进度，不克隆资产列表。
+pub fn get_import_lab_status() -> Result<ImportLabStatusDto> {
+    let rt = runtime()?;
+    let shared = rt
+        .state
+        .shared
+        .lock()
+        .map_err(|_| anyhow!("library state lock poisoned"))?;
+    let progress = &shared.scan_progress;
+    let summary = shared.scan_summary.as_ref();
+    let source_name = progress
+        .source
+        .as_ref()
+        .map(|source| {
+            shared
+                .source_aliases
+                .get(source)
+                .cloned()
+                .unwrap_or_else(|| {
+                    source
+                        .file_name()
+                        .map(|name| name.to_string_lossy().to_string())
+                        .unwrap_or_else(|| source.to_string_lossy().to_string())
+                })
+        })
+        .unwrap_or_default();
+    let total = u64::try_from(progress.total).unwrap_or(u64::MAX);
+    let processed = u64::try_from(progress.done).unwrap_or(u64::MAX);
+    let discovered = summary
+        .map(|summary| u64::try_from(summary.files).unwrap_or(u64::MAX))
+        .unwrap_or(total)
+        .max(total);
+    let count = |value: usize| u32::try_from(value).unwrap_or(u32::MAX);
+    Ok(ImportLabStatusDto {
+        scanning: shared.scanning,
+        phase: phase_key(progress.phase).to_string(),
+        discovered,
+        processed,
+        total,
+        throughput: progress.throughput,
+        eta_secs: progress.eta_secs,
+        source_name,
+        source_index: u32::try_from(progress.source_index).unwrap_or(u32::MAX),
+        source_total: u32::try_from(progress.source_total).unwrap_or(u32::MAX),
+        status_text: shared.status.text().to_string(),
+        has_summary: summary.is_some(),
+        imported: summary.map_or(0, |summary| count(summary.imported)),
+        updated: summary.map_or(0, |summary| count(summary.updated)),
+        skipped: summary.map_or(0, |summary| count(summary.skipped)),
+        removed: summary.map_or(0, |summary| count(summary.removed)),
+        failed: summary.map_or(0, |summary| count(summary.failed)),
+        elapsed_secs: summary.map_or(0.0, |summary| summary.elapsed_secs),
+        cancelled: summary.is_some_and(|summary| summary.cancelled),
+    })
+}
+
+/// 最近导入资产：只克隆需要的少量资产，绝不克隆整个 `assets` 向量。
+pub fn get_recent_imports(limit: u32) -> Result<Vec<WallItemDto>> {
+    let rt = runtime()?;
+    let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let shared = rt
+        .state
+        .shared
+        .lock()
+        .map_err(|_| anyhow!("library state lock poisoned"))?;
+    let imports = shared
+        .scan_imports
+        .iter()
+        .rev()
+        .take(limit)
+        .cloned()
+        .collect::<Vec<_>>();
+    if imports.is_empty() {
+        return Ok(Vec::new());
+    }
+    let assets = shared
+        .assets
+        .read()
+        .map_err(|_| anyhow!("asset list lock poisoned"))?;
+    let by_path = assets
+        .iter()
+        .map(|asset| (asset.path.as_path(), asset))
+        .collect::<HashMap<_, _>>();
+    Ok(imports
+        .iter()
+        .filter_map(|path| by_path.get(path.as_path()).map(|asset| asset_to_dto(asset)))
+        .collect())
 }

@@ -125,6 +125,9 @@ class AppController extends ChangeNotifier {
   bool _settingsOpen = false;
   int _settingsInitialTab = 0;
   bool _dedupOpen = false;
+  bool _taggingOpen = false;
+  bool _tagVocabOpen = false;
+  bool _importLabOpen = false;
   WallItemDto? _similarAnchor;
   List<WallItemDto> _compareItems = const <WallItemDto>[];
   String _filterKind = 'all';
@@ -170,6 +173,9 @@ class AppController extends ChangeNotifier {
   bool get settingsOpen => _settingsOpen;
   int get settingsInitialTab => _settingsInitialTab;
   bool get dedupOpen => _dedupOpen;
+  bool get taggingOpen => _taggingOpen;
+  bool get tagVocabOpen => _tagVocabOpen;
+  bool get importLabOpen => _importLabOpen;
   WallItemDto? get similarAnchor => _similarAnchor;
   bool get similarOpen => _similarAnchor != null;
   List<WallItemDto> get compareItems =>
@@ -622,8 +628,87 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  void _dismissWorkspaces() {
+    _dedupOpen = false;
+    _similarAnchor = null;
+    _compareItems = const <WallItemDto>[];
+    _organizeMode = false;
+    _organizeSelection.clear();
+    _inspectorOpen = false;
+  }
+
+  /// Opens the AI tagging / ingest-box workspace.
+  void openTagging() {
+    _dismissWorkspaces();
+    _taggingOpen = true;
+    _tagVocabOpen = false;
+    _importLabOpen = false;
+    _paletteOpen = false;
+    _settingsOpen = false;
+    _notify();
+  }
+
+  void closeTagging() {
+    if (!_taggingOpen) return;
+    _taggingOpen = false;
+    _notify();
+  }
+
+  void toggleTagging() {
+    if (_taggingOpen) {
+      closeTagging();
+    } else {
+      openTagging();
+    }
+  }
+
+  /// Opens the full-stage tag vocabulary manager.
+  void openTagVocab() {
+    _dismissWorkspaces();
+    _taggingOpen = false;
+    _tagVocabOpen = true;
+    _importLabOpen = false;
+    _paletteOpen = false;
+    _settingsOpen = false;
+    _notify();
+  }
+
+  void closeTagVocab() {
+    if (!_tagVocabOpen) return;
+    _tagVocabOpen = false;
+    _notify();
+  }
+
+  void toggleTagVocab() {
+    if (_tagVocabOpen) {
+      closeTagVocab();
+    } else {
+      openTagVocab();
+    }
+  }
+
+  /// Opens the import lightbox over the active wall.
+  void openImportLab() {
+    _dismissWorkspaces();
+    _taggingOpen = false;
+    _tagVocabOpen = false;
+    _importLabOpen = true;
+    _paletteOpen = false;
+    _settingsOpen = false;
+    _notify();
+  }
+
+  void closeImportLab() {
+    if (!_importLabOpen) return;
+    _importLabOpen = false;
+    _notify();
+  }
+
   /// Opens the dedup workspace and dismisses every other workspace surface.
   void openDedup() {
+    _taggingOpen = false;
+    _tagVocabOpen = false;
+    _importLabOpen = false;
     _dedupOpen = true;
     _similarAnchor = null;
     _compareItems = const <WallItemDto>[];
@@ -649,6 +734,9 @@ class AppController extends ChangeNotifier {
 
   /// Opens the anchor-based similar-image workspace.
   void openSimilar(WallItemDto item) {
+    _taggingOpen = false;
+    _tagVocabOpen = false;
+    _importLabOpen = false;
     _dedupOpen = false;
     _compareItems = const <WallItemDto>[];
     _similarAnchor = item;
@@ -670,6 +758,9 @@ class AppController extends ChangeNotifier {
       _showToast('并排对比至少需要 2 张图片');
       return;
     }
+    _taggingOpen = false;
+    _tagVocabOpen = false;
+    _importLabOpen = false;
     _dedupOpen = false;
     _similarAnchor = null;
     _compareItems = items.take(4).toList(growable: false);
@@ -1098,6 +1189,9 @@ class AppController extends ChangeNotifier {
   }
 
   void enterOrganizeMode() {
+    _taggingOpen = false;
+    _tagVocabOpen = false;
+    _importLabOpen = false;
     _organizeMode = true;
     _paletteOpen = false;
     _settingsOpen = false;

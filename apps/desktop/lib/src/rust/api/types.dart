@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Result of a mutating library action.
 class ActionResultDto {
@@ -582,6 +582,300 @@ class IgnoreRulesDto {
           globs == other.globs;
 }
 
+/// 导入灯箱的零拷贝状态快照。
+class ImportLabStatusDto {
+  final bool scanning;
+  final String phase;
+  final BigInt discovered;
+  final BigInt processed;
+  final BigInt total;
+  final double throughput;
+  final BigInt? etaSecs;
+  final String sourceName;
+  final int sourceIndex;
+  final int sourceTotal;
+  final String statusText;
+  final bool hasSummary;
+  final int imported;
+  final int updated;
+  final int skipped;
+  final int removed;
+  final int failed;
+  final double elapsedSecs;
+  final bool cancelled;
+
+  const ImportLabStatusDto({
+    required this.scanning,
+    required this.phase,
+    required this.discovered,
+    required this.processed,
+    required this.total,
+    required this.throughput,
+    this.etaSecs,
+    required this.sourceName,
+    required this.sourceIndex,
+    required this.sourceTotal,
+    required this.statusText,
+    required this.hasSummary,
+    required this.imported,
+    required this.updated,
+    required this.skipped,
+    required this.removed,
+    required this.failed,
+    required this.elapsedSecs,
+    required this.cancelled,
+  });
+
+  static Future<ImportLabStatusDto> default_() =>
+      RustLib.instance.api.crateApiTypesImportLabStatusDtoDefault();
+
+  @override
+  int get hashCode =>
+      scanning.hashCode ^
+      phase.hashCode ^
+      discovered.hashCode ^
+      processed.hashCode ^
+      total.hashCode ^
+      throughput.hashCode ^
+      etaSecs.hashCode ^
+      sourceName.hashCode ^
+      sourceIndex.hashCode ^
+      sourceTotal.hashCode ^
+      statusText.hashCode ^
+      hasSummary.hashCode ^
+      imported.hashCode ^
+      updated.hashCode ^
+      skipped.hashCode ^
+      removed.hashCode ^
+      failed.hashCode ^
+      elapsedSecs.hashCode ^
+      cancelled.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ImportLabStatusDto &&
+          runtimeType == other.runtimeType &&
+          scanning == other.scanning &&
+          phase == other.phase &&
+          discovered == other.discovered &&
+          processed == other.processed &&
+          total == other.total &&
+          throughput == other.throughput &&
+          etaSecs == other.etaSecs &&
+          sourceName == other.sourceName &&
+          sourceIndex == other.sourceIndex &&
+          sourceTotal == other.sourceTotal &&
+          statusText == other.statusText &&
+          hasSummary == other.hasSummary &&
+          imported == other.imported &&
+          updated == other.updated &&
+          skipped == other.skipped &&
+          removed == other.removed &&
+          failed == other.failed &&
+          elapsedSecs == other.elapsedSecs &&
+          cancelled == other.cancelled;
+}
+
+/// box 管理面连接配置；绝不包含 token 明文。
+class IngestConfigDto {
+  final String endpoint;
+  final bool hasToken;
+
+  const IngestConfigDto({required this.endpoint, required this.hasToken});
+
+  static Future<IngestConfigDto> default_() =>
+      RustLib.instance.api.crateApiTypesIngestConfigDtoDefault();
+
+  @override
+  int get hashCode => endpoint.hashCode ^ hasToken.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is IngestConfigDto &&
+          runtimeType == other.runtimeType &&
+          endpoint == other.endpoint &&
+          hasToken == other.hasToken;
+}
+
+/// box 端待补标条目。
+class IngestReviewItemDto {
+  final String id;
+  final String? reason;
+  final int width;
+  final int height;
+  final PlatformInt64 updatedAt;
+  final String source;
+  final String title;
+  final String? authorName;
+  final double? score;
+  final List<String> tags;
+
+  const IngestReviewItemDto({
+    required this.id,
+    this.reason,
+    required this.width,
+    required this.height,
+    required this.updatedAt,
+    required this.source,
+    required this.title,
+    this.authorName,
+    this.score,
+    required this.tags,
+  });
+
+  static Future<IngestReviewItemDto> default_() =>
+      RustLib.instance.api.crateApiTypesIngestReviewItemDtoDefault();
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      reason.hashCode ^
+      width.hashCode ^
+      height.hashCode ^
+      updatedAt.hashCode ^
+      source.hashCode ^
+      title.hashCode ^
+      authorName.hashCode ^
+      score.hashCode ^
+      tags.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is IngestReviewItemDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          reason == other.reason &&
+          width == other.width &&
+          height == other.height &&
+          updatedAt == other.updatedAt &&
+          source == other.source &&
+          title == other.title &&
+          authorName == other.authorName &&
+          score == other.score &&
+          tags == other.tags;
+}
+
+/// box 管理面快照；不含 token。
+class IngestSnapshotDto {
+  final bool enabled;
+  final bool configured;
+  final String? endpoint;
+  final PlatformInt64 pending;
+  final List<IngestReviewItemDto> pendingItems;
+  final BigInt taggerRequestsTotal;
+  final BigInt modelErrorsTotal;
+  final BigInt modelErrorStreak;
+  final PlatformInt64 taggerUnavailableReviews;
+  final PlatformInt64 reviewTotal;
+  final List<IngestSourceDto> sources;
+
+  const IngestSnapshotDto({
+    required this.enabled,
+    required this.configured,
+    this.endpoint,
+    required this.pending,
+    required this.pendingItems,
+    required this.taggerRequestsTotal,
+    required this.modelErrorsTotal,
+    required this.modelErrorStreak,
+    required this.taggerUnavailableReviews,
+    required this.reviewTotal,
+    required this.sources,
+  });
+
+  static Future<IngestSnapshotDto> default_() =>
+      RustLib.instance.api.crateApiTypesIngestSnapshotDtoDefault();
+
+  @override
+  int get hashCode =>
+      enabled.hashCode ^
+      configured.hashCode ^
+      endpoint.hashCode ^
+      pending.hashCode ^
+      pendingItems.hashCode ^
+      taggerRequestsTotal.hashCode ^
+      modelErrorsTotal.hashCode ^
+      modelErrorStreak.hashCode ^
+      taggerUnavailableReviews.hashCode ^
+      reviewTotal.hashCode ^
+      sources.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is IngestSnapshotDto &&
+          runtimeType == other.runtimeType &&
+          enabled == other.enabled &&
+          configured == other.configured &&
+          endpoint == other.endpoint &&
+          pending == other.pending &&
+          pendingItems == other.pendingItems &&
+          taggerRequestsTotal == other.taggerRequestsTotal &&
+          modelErrorsTotal == other.modelErrorsTotal &&
+          modelErrorStreak == other.modelErrorStreak &&
+          taggerUnavailableReviews == other.taggerUnavailableReviews &&
+          reviewTotal == other.reviewTotal &&
+          sources == other.sources;
+}
+
+/// box 私网来源摘要；`targets` 是只读展示文本。
+class IngestSourceDto {
+  final String id;
+  final String kind;
+  final bool enabled;
+  final bool active;
+  final PlatformInt64 items;
+  final int bookmarkUsers;
+  final PlatformInt64? lastSyncAt;
+  final String? lastError;
+  final List<String> targets;
+
+  const IngestSourceDto({
+    required this.id,
+    required this.kind,
+    required this.enabled,
+    required this.active,
+    required this.items,
+    required this.bookmarkUsers,
+    this.lastSyncAt,
+    this.lastError,
+    required this.targets,
+  });
+
+  static Future<IngestSourceDto> default_() =>
+      RustLib.instance.api.crateApiTypesIngestSourceDtoDefault();
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      kind.hashCode ^
+      enabled.hashCode ^
+      active.hashCode ^
+      items.hashCode ^
+      bookmarkUsers.hashCode ^
+      lastSyncAt.hashCode ^
+      lastError.hashCode ^
+      targets.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is IngestSourceDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          kind == other.kind &&
+          enabled == other.enabled &&
+          active == other.active &&
+          items == other.items &&
+          bookmarkUsers == other.bookmarkUsers &&
+          lastSyncAt == other.lastSyncAt &&
+          lastError == other.lastError &&
+          targets == other.targets;
+}
+
 /// Library-wide counters and undo affordance used by the Flutter shell.
 class LibrarySummaryDto {
   final int totalItems;
@@ -643,6 +937,45 @@ class LibrarySummaryDto {
           scanning == other.scanning &&
           statusText == other.statusText &&
           revision == other.revision;
+}
+
+/// 本机打标服务的探测结果；`status` 来自托管阶段或 `/health` 探测。
+class LocalTaggerHealthDto {
+  final bool running;
+  final String status;
+  final String device;
+  final int classCount;
+  final String detail;
+
+  const LocalTaggerHealthDto({
+    required this.running,
+    required this.status,
+    required this.device,
+    required this.classCount,
+    required this.detail,
+  });
+
+  static Future<LocalTaggerHealthDto> default_() =>
+      RustLib.instance.api.crateApiTypesLocalTaggerHealthDtoDefault();
+
+  @override
+  int get hashCode =>
+      running.hashCode ^
+      status.hashCode ^
+      device.hashCode ^
+      classCount.hashCode ^
+      detail.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LocalTaggerHealthDto &&
+          runtimeType == other.runtimeType &&
+          running == other.running &&
+          status == other.status &&
+          device == other.device &&
+          classCount == other.classCount &&
+          detail == other.detail;
 }
 
 /// 已暂存、等待重启应用的恢复请求。
@@ -1342,6 +1675,45 @@ class StatusBarSnapshotDto {
           revision == other.revision;
 }
 
+/// 单条低置信度候选；`state` 为 `pending` / `accepted` / `ignored`。
+class TagCandidateDto {
+  final String tag;
+  final String category;
+  final double score;
+  final double threshold;
+  final String state;
+
+  const TagCandidateDto({
+    required this.tag,
+    required this.category,
+    required this.score,
+    required this.threshold,
+    required this.state,
+  });
+
+  static Future<TagCandidateDto> default_() =>
+      RustLib.instance.api.crateApiTypesTagCandidateDtoDefault();
+
+  @override
+  int get hashCode =>
+      tag.hashCode ^
+      category.hashCode ^
+      score.hashCode ^
+      threshold.hashCode ^
+      state.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TagCandidateDto &&
+          runtimeType == other.runtimeType &&
+          tag == other.tag &&
+          category == other.category &&
+          score == other.score &&
+          threshold == other.threshold &&
+          state == other.state;
+}
+
 /// Sidebar tag facet with a representative cover image.
 class TagFacetDto {
   final String name;
@@ -1411,6 +1783,242 @@ class TagItemDto {
           category == other.category &&
           score == other.score &&
           manual == other.manual;
+}
+
+/// 一条打标失败任务；用于设置页与诊断面板。
+class TagJobErrorDto {
+  final PlatformInt64 jobId;
+  final String path;
+  final int attempts;
+  final String? lastError;
+  final PlatformInt64 priority;
+
+  const TagJobErrorDto({
+    required this.jobId,
+    required this.path,
+    required this.attempts,
+    this.lastError,
+    required this.priority,
+  });
+
+  static Future<TagJobErrorDto> default_() =>
+      RustLib.instance.api.crateApiTypesTagJobErrorDtoDefault();
+
+  @override
+  int get hashCode =>
+      jobId.hashCode ^
+      path.hashCode ^
+      attempts.hashCode ^
+      lastError.hashCode ^
+      priority.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TagJobErrorDto &&
+          runtimeType == other.runtimeType &&
+          jobId == other.jobId &&
+          path == other.path &&
+          attempts == other.attempts &&
+          lastError == other.lastError &&
+          priority == other.priority;
+}
+
+/// 本地打标队列快照；计数与核心 `TagQueueStatus` 一一对应。
+class TagQueueStatusDto {
+  final bool paused;
+  final bool cancelling;
+  final int pending;
+  final int running;
+  final int error;
+  final int done;
+  final int total;
+  final int completed;
+  final int failed;
+  final double elapsedSecs;
+  final double throughputPerSec;
+  final BigInt? etaSecs;
+  final String? lastError;
+  final String? lastErrorPath;
+  final String? device;
+  final bool? gpuAvailable;
+  final String? message;
+
+  const TagQueueStatusDto({
+    required this.paused,
+    required this.cancelling,
+    required this.pending,
+    required this.running,
+    required this.error,
+    required this.done,
+    required this.total,
+    required this.completed,
+    required this.failed,
+    required this.elapsedSecs,
+    required this.throughputPerSec,
+    this.etaSecs,
+    this.lastError,
+    this.lastErrorPath,
+    this.device,
+    this.gpuAvailable,
+    this.message,
+  });
+
+  static Future<TagQueueStatusDto> default_() =>
+      RustLib.instance.api.crateApiTypesTagQueueStatusDtoDefault();
+
+  @override
+  int get hashCode =>
+      paused.hashCode ^
+      cancelling.hashCode ^
+      pending.hashCode ^
+      running.hashCode ^
+      error.hashCode ^
+      done.hashCode ^
+      total.hashCode ^
+      completed.hashCode ^
+      failed.hashCode ^
+      elapsedSecs.hashCode ^
+      throughputPerSec.hashCode ^
+      etaSecs.hashCode ^
+      lastError.hashCode ^
+      lastErrorPath.hashCode ^
+      device.hashCode ^
+      gpuAvailable.hashCode ^
+      message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TagQueueStatusDto &&
+          runtimeType == other.runtimeType &&
+          paused == other.paused &&
+          cancelling == other.cancelling &&
+          pending == other.pending &&
+          running == other.running &&
+          error == other.error &&
+          done == other.done &&
+          total == other.total &&
+          completed == other.completed &&
+          failed == other.failed &&
+          elapsedSecs == other.elapsedSecs &&
+          throughputPerSec == other.throughputPerSec &&
+          etaSecs == other.etaSecs &&
+          lastError == other.lastError &&
+          lastErrorPath == other.lastErrorPath &&
+          device == other.device &&
+          gpuAvailable == other.gpuAvailable &&
+          message == other.message;
+}
+
+/// 按资产分组的待审候选。
+class TagReviewAssetDto {
+  final String path;
+  final String title;
+  final List<TagCandidateDto> candidates;
+
+  const TagReviewAssetDto({
+    required this.path,
+    required this.title,
+    required this.candidates,
+  });
+
+  static Future<TagReviewAssetDto> default_() =>
+      RustLib.instance.api.crateApiTypesTagReviewAssetDtoDefault();
+
+  @override
+  int get hashCode => path.hashCode ^ title.hashCode ^ candidates.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TagReviewAssetDto &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          title == other.title &&
+          candidates == other.candidates;
+}
+
+/// `categories` 中的 `name` 是类别名；`overrides` 中的 `name` 是标签名。
+class TagThresholdOverrideDto {
+  final String name;
+  final double threshold;
+
+  const TagThresholdOverrideDto({required this.name, required this.threshold});
+
+  static Future<TagThresholdOverrideDto> default_() =>
+      RustLib.instance.api.crateApiTypesTagThresholdOverrideDtoDefault();
+
+  @override
+  int get hashCode => name.hashCode ^ threshold.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TagThresholdOverrideDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          threshold == other.threshold;
+}
+
+class TagThresholdsDto {
+  final List<TagThresholdOverrideDto> categories;
+  final List<TagThresholdOverrideDto> overrides;
+
+  const TagThresholdsDto({required this.categories, required this.overrides});
+
+  static Future<TagThresholdsDto> default_() =>
+      RustLib.instance.api.crateApiTypesTagThresholdsDtoDefault();
+
+  @override
+  int get hashCode => categories.hashCode ^ overrides.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TagThresholdsDto &&
+          runtimeType == other.runtimeType &&
+          categories == other.categories &&
+          overrides == other.overrides;
+}
+
+/// 完整标签词表；`blocked` 只影响显示，不删除标签数据。
+class TagVocabularyItemDto {
+  final String name;
+  final String category;
+  final int count;
+  final int manualCount;
+  final bool blocked;
+
+  const TagVocabularyItemDto({
+    required this.name,
+    required this.category,
+    required this.count,
+    required this.manualCount,
+    required this.blocked,
+  });
+
+  static Future<TagVocabularyItemDto> default_() =>
+      RustLib.instance.api.crateApiTypesTagVocabularyItemDtoDefault();
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      category.hashCode ^
+      count.hashCode ^
+      manualCount.hashCode ^
+      blocked.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TagVocabularyItemDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          category == other.category &&
+          count == other.count &&
+          manualCount == other.manualCount &&
+          blocked == other.blocked;
 }
 
 /// A wall item flattened for Flutter; paths are UTF-8 strings on purpose.

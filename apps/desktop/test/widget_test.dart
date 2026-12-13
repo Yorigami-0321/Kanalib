@@ -1760,6 +1760,198 @@ class FakeLibraryBackend implements LibraryBackend {
         if (item.path == path) item,
   ];
 
+  @override
+  Future<TagQueueStatusDto> getTagQueueStatus() async => TagQueueStatusDto(
+    paused: false,
+    cancelling: false,
+    pending: 0,
+    running: 0,
+    error: 0,
+    done: 0,
+    total: 0,
+    completed: 0,
+    failed: 0,
+    elapsedSecs: 0,
+    throughputPerSec: 0,
+    etaSecs: null,
+    lastError: null,
+    lastErrorPath: null,
+    device: null,
+    gpuAvailable: null,
+    message: null,
+  );
+
+  @override
+  Future<void> pauseTagQueue() async {}
+
+  @override
+  Future<void> resumeTagQueue() async {}
+
+  @override
+  Future<void> cancelTagQueue() async {}
+
+  @override
+  Future<BigInt> retagPaths({required List<String> paths}) async =>
+      BigInt.from(paths.length);
+
+  @override
+  Future<BigInt> prioritizeTagJobs({required List<String> paths}) async =>
+      BigInt.from(paths.length);
+
+  @override
+  Future<List<TagJobErrorDto>> getTagJobErrors({required int limit}) async =>
+      const <TagJobErrorDto>[];
+
+  @override
+  Future<bool> getAllowCpuTagging() async => true;
+
+  @override
+  Future<void> setAllowCpuTagging({required bool allow}) async {}
+
+  @override
+  Future<TagThresholdsDto> getTagThresholds() async => const TagThresholdsDto(
+    categories: <TagThresholdOverrideDto>[],
+    overrides: <TagThresholdOverrideDto>[],
+  );
+
+  @override
+  Future<void> setCategoryThreshold({
+    required String category,
+    required double threshold,
+  }) async {}
+
+  @override
+  Future<void> setTagThreshold({
+    required String tag,
+    double? threshold,
+  }) async {}
+
+  @override
+  Future<BigInt> recomputeTagThresholds({required List<String> paths}) async =>
+      BigInt.from(paths.length);
+
+  @override
+  Future<List<TagReviewAssetDto>> getPendingTagReviews({
+    required int limit,
+  }) async => const <TagReviewAssetDto>[];
+
+  @override
+  Future<void> reviewTagCandidate({
+    required String path,
+    required String tag,
+    required String state,
+  }) async {}
+
+  @override
+  Future<void> reviewAssetCandidates({
+    required String path,
+    required String state,
+  }) async {}
+
+  @override
+  Future<IngestConfigDto> getIngestConfig() async =>
+      const IngestConfigDto(endpoint: '', hasToken: false);
+
+  @override
+  Future<void> setIngestConnection({
+    required String endpoint,
+    String? token,
+  }) async {}
+
+  @override
+  Future<void> clearIngestToken() async {}
+
+  @override
+  Future<IngestSnapshotDto> fetchIngestSnapshot() async => IngestSnapshotDto(
+    enabled: false,
+    configured: false,
+    endpoint: null,
+    pending: 0,
+    pendingItems: const <IngestReviewItemDto>[],
+    taggerRequestsTotal: BigInt.zero,
+    modelErrorsTotal: BigInt.zero,
+    modelErrorStreak: BigInt.zero,
+    taggerUnavailableReviews: 0,
+    reviewTotal: 0,
+    sources: const <IngestSourceDto>[],
+  );
+
+  @override
+  Future<List<IngestReviewItemDto>> fetchIngestReviews() async =>
+      const <IngestReviewItemDto>[];
+
+  @override
+  Future<void> setIngestQueue({required bool enabled}) async {}
+
+  @override
+  Future<BigInt> requeueIngestReviews({required List<String> ids}) async =>
+      BigInt.from(ids.length);
+
+  @override
+  Future<LocalTaggerHealthDto> probeLocalTagger() async =>
+      const LocalTaggerHealthDto(
+        running: false,
+        status: 'stopped',
+        device: 'cpu',
+        classCount: 0,
+        detail: '未启动',
+      );
+
+  @override
+  Future<bool> startTaggerSupervisor() async => true;
+
+  @override
+  Future<void> stopTaggerSupervisor() async {}
+
+  @override
+  Future<ImportLabStatusDto> getImportLabStatus() async => ImportLabStatusDto(
+    scanning: false,
+    phase: 'idle',
+    discovered: BigInt.zero,
+    processed: BigInt.zero,
+    total: BigInt.zero,
+    throughput: 0,
+    etaSecs: null,
+    sourceName: '',
+    sourceIndex: 0,
+    sourceTotal: 0,
+    statusText: '空闲',
+    hasSummary: false,
+    imported: 0,
+    updated: 0,
+    skipped: 0,
+    removed: 0,
+    failed: 0,
+    elapsedSecs: 0,
+    cancelled: false,
+  );
+
+  @override
+  Future<List<WallItemDto>> getRecentImports({required int limit}) async =>
+      const <WallItemDto>[];
+
+  @override
+  Future<List<TagVocabularyItemDto>> listTagVocabulary() async =>
+      const <TagVocabularyItemDto>[];
+
+  @override
+  Future<void> setTagBlocked({
+    required String name,
+    required bool blocked,
+  }) async {}
+
+  @override
+  Future<BigInt> renameTag({
+    required String oldName,
+    required String newName,
+  }) async => BigInt.zero;
+
+  @override
+  Future<BigInt> mergeTags({
+    required String source,
+    required String target,
+  }) async => BigInt.zero;
+
   CollectionDto _collectionDto(int id) {
     final members = _collectionPaths[id] ?? const <String>{};
     final ordered = members.toList()..sort();
