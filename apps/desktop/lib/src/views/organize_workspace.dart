@@ -640,90 +640,98 @@ class _BatchBar extends StatelessWidget {
           offset: Offset(0, 16),
         ),
       ],
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            _BatchButton(
-              key: const ValueKey<String>('organize-batch-favorite'),
-              icon: Icons.favorite_border_rounded,
-              label: '收藏',
-              onTap: busy
+      child: Wrap(
+        spacing: 2,
+        runSpacing: 2,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          _BatchButton(
+            key: const ValueKey<String>('organize-batch-favorite'),
+            icon: Icons.favorite_border_rounded,
+            label: '收藏',
+            onTap: busy
+                ? null
+                : () => unawaited(controller.batchFavorite(favorite: true)),
+          ),
+          _BatchButton(
+            key: const ValueKey<String>('organize-batch-unfavorite'),
+            icon: Icons.favorite_rounded,
+            label: '取消收藏',
+            onTap: busy
+                ? null
+                : () => unawaited(controller.batchFavorite(favorite: false)),
+          ),
+          const _BatchDivider(),
+          const Padding(
+            padding: EdgeInsets.only(right: 4),
+            child: Text('星级', style: TextStyle(color: _muted, fontSize: 11)),
+          ),
+          for (var star = 1; star <= 5; star += 1)
+            IconButton(
+              key: ValueKey<String>('organize-batch-star-$star'),
+              tooltip: '$star 星',
+              onPressed: busy
                   ? null
-                  : () => unawaited(controller.batchFavorite(favorite: true)),
-            ),
-            _BatchButton(
-              key: const ValueKey<String>('organize-batch-unfavorite'),
-              icon: Icons.favorite_rounded,
-              label: '取消收藏',
-              onTap: busy
-                  ? null
-                  : () => unawaited(controller.batchFavorite(favorite: false)),
-            ),
-            const _BatchDivider(),
-            const Padding(
-              padding: EdgeInsets.only(right: 4),
-              child: Text('星级', style: TextStyle(color: _muted, fontSize: 11)),
-            ),
-            for (var star = 1; star <= 5; star += 1)
-              IconButton(
-                key: ValueKey<String>('organize-batch-star-$star'),
-                tooltip: '$star 星',
-                onPressed: busy
-                    ? null
-                    : () => unawaited(controller.batchStar(star)),
-                visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints.tightFor(
-                  width: 28,
-                  height: 28,
-                ),
-                padding: EdgeInsets.zero,
-                icon: const Icon(
-                  Icons.star_rounded,
-                  size: 17,
-                  color: KanalibColors.star,
-                ),
+                  : () => unawaited(controller.batchStar(star)),
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+              padding: EdgeInsets.zero,
+              icon: const Icon(
+                Icons.star_rounded,
+                size: 17,
+                color: KanalibColors.star,
               ),
-            const _BatchDivider(),
-            _BatchButton(
-              key: const ValueKey<String>('organize-batch-tag'),
-              icon: Icons.sell_outlined,
-              label: '批量打标',
-              onTap: busy ? null : onBatchTag,
             ),
-            _BatchButton(
-              key: const ValueKey<String>('organize-batch-album'),
-              icon: Icons.photo_album_outlined,
-              label: '加入相册',
-              onTap: busy ? null : onAddToCollection,
-            ),
-            _BatchButton(
-              key: const ValueKey<String>('organize-export-csv'),
-              icon: Icons.table_view_outlined,
-              label: '导出 CSV',
-              onTap: busy
-                  ? null
-                  : () => unawaited(controller.exportSelectedAssets('csv')),
-            ),
-            _BatchButton(
-              key: const ValueKey<String>('organize-export-json'),
-              icon: Icons.data_object_rounded,
-              label: '导出 JSON',
-              onTap: busy
-                  ? null
-                  : () => unawaited(controller.exportSelectedAssets('json')),
-            ),
-            const _BatchDivider(),
-            _BatchButton(
-              key: const ValueKey<String>('organize-batch-trash'),
-              icon: Icons.delete_outline_rounded,
-              label: '移入回收站',
-              danger: true,
-              onTap: busy ? null : onTrash,
-            ),
-          ],
-        ),
+          const _BatchDivider(),
+          _BatchButton(
+            key: const ValueKey<String>('organize-batch-tag'),
+            icon: Icons.sell_outlined,
+            label: '批量打标',
+            onTap: busy ? null : onBatchTag,
+          ),
+          _BatchButton(
+            key: const ValueKey<String>('organize-batch-album'),
+            icon: Icons.photo_album_outlined,
+            label: '加入相册',
+            onTap: busy ? null : onAddToCollection,
+          ),
+          _BatchButton(
+            key: const ValueKey<String>('organize-export-csv'),
+            icon: Icons.table_view_outlined,
+            label: '导出 CSV',
+            onTap: busy
+                ? null
+                : () => unawaited(controller.exportSelectedAssets('csv')),
+          ),
+          _BatchButton(
+            key: const ValueKey<String>('organize-export-json'),
+            icon: Icons.data_object_rounded,
+            label: '导出 JSON',
+            onTap: busy
+                ? null
+                : () => unawaited(controller.exportSelectedAssets('json')),
+          ),
+          const _BatchDivider(),
+          _BatchButton(
+            key: const ValueKey<String>('organize-batch-trash'),
+            icon: Icons.delete_outline_rounded,
+            label: '移入回收站',
+            danger: true,
+            onTap: busy ? null : onTrash,
+          ),
+          _BatchButton(
+            key: const ValueKey<String>('organize-batch-compare'),
+            icon: Icons.compare_arrows_rounded,
+            label: '并排对比',
+            onTap:
+                busy ||
+                    controller.organizeSelection.length < 2 ||
+                    controller.organizeSelection.length > 4
+                ? null
+                : () =>
+                      controller.openCompare(controller.organizeSelectedItems),
+          ),
+        ],
       ),
     );
   }

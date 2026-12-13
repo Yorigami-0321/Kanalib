@@ -290,6 +290,12 @@ class FakeLibraryBackend implements LibraryBackend {
   final List<SavedSearchDto> savedSearches = <SavedSearchDto>[];
   final Map<int, String> collectionNames = <int, String>{};
   final Map<int, Set<String>> collectionPaths = <int, Set<String>>{};
+  List<DedupGroupDto> dedupGroups = <DedupGroupDto>[];
+  List<SimilarMatchDto> similarMatches = <SimilarMatchDto>[];
+  int similarThreshold = 12;
+  bool similarScanning = false;
+  int similarScanStarts = 0;
+  final List<int> previewThresholds = <int>[];
   int _nextSourceId = 10;
   int _nextSavedId = 1;
   int _nextCollectionId = 1;
@@ -1150,6 +1156,243 @@ class FakeLibraryBackend implements LibraryBackend {
   @override
   Future<bool> ffmpegAvailable() async => true;
 
+  @override
+  Future<DedupSummaryDto> getDedupSummary({required String kind}) async {
+    final groups = dedupGroups.where((group) => group.kind == kind).toList();
+    var pending = 0;
+    var ignored = 0;
+    var done = 0;
+    var preselected = 0;
+    var items = 0;
+    var reclaimable = BigInt.zero;
+    for (final group in groups) {
+      items += group.items.length;
+      switch (group.status) {
+        case 'pending':
+          pending++;
+          reclaimable += group.reclaimableBytes;
+          if (group.keeperPath != null) preselected++;
+          break;
+        case 'ignored':
+          ignored++;
+          break;
+        case 'done':
+          done++;
+          break;
+      }
+    }
+    return DedupSummaryDto(
+      kind: kind,
+      groupCount: BigInt.from(groups.length),
+      itemCount: BigInt.from(items),
+      pendingCount: BigInt.from(pending),
+      ignoredCount: BigInt.from(ignored),
+      doneCount: BigInt.from(done),
+      preselectedCount: BigInt.from(preselected),
+      reclaimableBytes: reclaimable,
+      similarThreshold: similarThreshold,
+      similarScanning: similarScanning,
+      similarProgressText: similarScanning ? '正在计算相似组…' : '',
+    );
+  }
+
+  @override
+  Future<List<DedupGroupDto>> listDedupGroups({
+    required String kind,
+    required String query,
+    required String statusFilter,
+    required String sort,
+  }) async {
+    log.add('listDedupGroups:$kind:$statusFilter:$query');
+    final term = query.trim().toLowerCase();
+    var groups = dedupGroups.where((group) {
+      if (group.kind != kind) return false;
+      if (statusFilter != 'all' && group.status != statusFilter) return false;
+      if (term.isEmpty) return true;
+      if (group.groupKey.toLowerCase().contains(term)) return true;
+      return group.items.any(
+        (entry) =>
+            entry.item.title.toLowerCase().contains(term) ||
+            entry.item.path.toLowerCase().contains(term),
+      );
+    }).toList();
+    if (sort == '-size' || sort == 'size') {
+      groups = [...groups]
+        ..sort(
+          (left, right) =>
+              left.reclaimableBytes.compareTo(right.reclaimableBytes),
+        );
+      if (sort == '-size') groups = groups.reversed.toList();
+    }
+    return groups;
+  }
+
+  @override
+  Future<void> setDedupKeeper({
+    required String kind,
+    required String groupKey,
+    required String keeperPath,
+  }) async {
+    log.add('setDedupKeeper:$groupKey:$keeperPath');
+    final index = dedupGroups.indexWhere((group) => group.groupKey == groupKey);
+    if (index < 0) throw StateError('group not found');
+    final group = dedupGroups[index];
+    dedupGroups[index] = _copyDedupGroup(
+      group,
+      keeperPath: keeperPath,
+      items: group.items
+          .map(
+            (entry) =>
+                _copyDedupItem(entry, isKeeper: entry.item.path == keeperPath),
+          )
+          .toList(),
+    );
+  }
+
+  @override
+  Future<BigInt> preselectDedup({required String kind}) async {
+    log.add('preselectDedup:$kind');
+    var count = 0;
+    for (var index = 0; index < dedupGroups.length; index++) {
+      final group = dedupGroups[index];
+      if (group.kind != kind || group.status != 'pending') continue;
+      count++;
+      if (group.items.isEmpty) continue;
+      final keeperPath = group.keeperPath ?? group.items.first.item.path;
+      dedupGroups[index] = _copyDedupGroup(
+        group,
+        keeperPath: keeperPath,
+        items: group.items
+            .map(
+              (entry) => _copyDedupItem(
+                entry,
+                isKeeper: entry.item.path == keeperPath,
+              ),
+            )
+            .toList(),
+      );
+    }
+    return BigInt.from(count);
+  }
+
+  @override
+  Future<void> markDedupGroup({
+    required String kind,
+    required String groupKey,
+    required String status,
+  }) async {
+    log.add('markDedupGroup:$groupKey:$status');
+    final index = dedupGroups.indexWhere((group) => group.groupKey == groupKey);
+    if (index < 0) throw StateError('group not found');
+    dedupGroups[index] = _copyDedupGroup(dedupGroups[index], status: status);
+  }
+
+  @override
+  Future<BigInt> trashDedupGroup({
+    required String kind,
+    required String groupKey,
+  }) async {
+    log.add('trashDedupGroup:$groupKey');
+    final index = dedupGroups.indexWhere((group) => group.groupKey == groupKey);
+    if (index < 0) return BigInt.zero;
+    final group = dedupGroups[index];
+    final removed = group.items
+        .where((entry) => !entry.isKeeper && !entry.isProtected)
+        .map((entry) => entry.item.path)
+        .toList();
+    _items.removeWhere((item) => removed.contains(item.path));
+    final remaining = group.items
+        .where((entry) => !removed.contains(entry.item.path))
+        .toList();
+    if (remaining.isEmpty) {
+      dedupGroups.removeAt(index);
+    } else {
+      dedupGroups[index] = _copyDedupGroup(
+        group,
+        status: 'done',
+        items: remaining,
+        keeperPath: remaining.first.item.path,
+      );
+    }
+    _bump();
+    return BigInt.from(removed.length);
+  }
+
+  @override
+  Future<BigInt> trashPreselectedDedup({required String kind}) async {
+    log.add('trashPreselectedDedup:$kind');
+    var moved = 0;
+    final pending = dedupGroups
+        .where((group) => group.kind == kind && group.status == 'pending')
+        .toList();
+    for (final group in pending) {
+      final removed = await trashDedupGroup(
+        kind: kind,
+        groupKey: group.groupKey,
+      );
+      moved += removed.toInt();
+    }
+    return BigInt.from(moved);
+  }
+
+  @override
+  Future<void> startSimilarScan() async {
+    log.add('startSimilarScan');
+    similarScanStarts++;
+  }
+
+  @override
+  Future<SimilarThresholdPreviewDto> previewSimilarThreshold({
+    required int threshold,
+  }) async {
+    previewThresholds.add(threshold);
+    final groups = dedupGroups
+        .where((group) => group.kind == 'similar' && group.status == 'pending')
+        .toList();
+    final items = groups.fold<int>(0, (sum, group) => sum + group.items.length);
+    final bytes = groups.fold<BigInt>(
+      BigInt.zero,
+      (sum, group) => sum + group.reclaimableBytes,
+    );
+    return SimilarThresholdPreviewDto(
+      threshold: threshold,
+      groupCount: BigInt.from(groups.length),
+      itemCount: BigInt.from(items),
+      reclaimableBytes: bytes,
+    );
+  }
+
+  @override
+  Future<void> setSimilarThreshold({required int threshold}) async {
+    log.add('setSimilarThreshold:$threshold');
+    similarThreshold = threshold;
+  }
+
+  @override
+  Future<List<SimilarMatchDto>> findSimilar({
+    required String anchorPath,
+    required int threshold,
+    required int limit,
+  }) async {
+    log.add('findSimilar:$anchorPath:$threshold');
+    return similarMatches
+        .where((match) => match.distance <= threshold)
+        .take(limit)
+        .toList();
+  }
+
+  @override
+  Future<List<WallItemDto>> getItemsDetail({
+    required List<String> paths,
+  }) async {
+    log.add('getItemsDetail');
+    return <WallItemDto>[
+      for (final path in paths)
+        for (final item in _items)
+          if (item.path == path) item,
+    ];
+  }
+
   CollectionDto _collectionDto(int id) {
     final members = collectionPaths[id] ?? const <String>{};
     final ordered = members.toList()..sort();
@@ -1308,6 +1551,31 @@ WallItemDto _copyItem(
     metadataJson: item.metadataJson,
     phash: item.phash,
     libraryRoot: item.libraryRoot,
+  );
+}
+
+DedupGroupDto _copyDedupGroup(
+  DedupGroupDto group, {
+  String? status,
+  String? keeperPath,
+  List<DedupItemDto>? items,
+}) {
+  return DedupGroupDto(
+    groupKey: group.groupKey,
+    kind: group.kind,
+    status: status ?? group.status,
+    keeperPath: keeperPath ?? group.keeperPath,
+    reclaimableBytes: group.reclaimableBytes,
+    items: items ?? group.items,
+  );
+}
+
+DedupItemDto _copyDedupItem(DedupItemDto entry, {bool? isKeeper}) {
+  return DedupItemDto(
+    item: entry.item,
+    isKeeper: isKeeper ?? entry.isKeeper,
+    isProtected: entry.isProtected,
+    distance: entry.distance,
   );
 }
 

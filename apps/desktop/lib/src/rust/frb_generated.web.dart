@@ -9,6 +9,7 @@
 import 'api/actions.dart';
 import 'api/backup.dart';
 import 'api/collections.dart';
+import 'api/dedup.dart';
 import 'api/library.dart';
 import 'api/saved_searches.dart';
 import 'api/settings.dart';
@@ -97,6 +98,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DataPathsDto dco_decode_data_paths_dto(dynamic raw);
 
   @protected
+  DedupGroupDto dco_decode_dedup_group_dto(dynamic raw);
+
+  @protected
+  DedupItemDto dco_decode_dedup_item_dto(dynamic raw);
+
+  @protected
+  DedupSummaryDto dco_decode_dedup_summary_dto(dynamic raw);
+
+  @protected
   double dco_decode_f_32(dynamic raw);
 
   @protected
@@ -124,6 +134,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CollectionDto> dco_decode_list_collection_dto(dynamic raw);
 
   @protected
+  List<DedupGroupDto> dco_decode_list_dedup_group_dto(dynamic raw);
+
+  @protected
+  List<DedupItemDto> dco_decode_list_dedup_item_dto(dynamic raw);
+
+  @protected
   List<IgnoreGlobDto> dco_decode_list_ignore_glob_dto(dynamic raw);
 
   @protected
@@ -137,6 +153,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<SavedSearchDto> dco_decode_list_saved_search_dto(dynamic raw);
+
+  @protected
+  List<SimilarMatchDto> dco_decode_list_similar_match_dto(dynamic raw);
 
   @protected
   List<SourceInfoDto> dco_decode_list_source_info_dto(dynamic raw);
@@ -204,6 +223,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ScanStatusDto dco_decode_scan_status_dto(dynamic raw);
+
+  @protected
+  SimilarMatchDto dco_decode_similar_match_dto(dynamic raw);
+
+  @protected
+  SimilarThresholdPreviewDto dco_decode_similar_threshold_preview_dto(
+    dynamic raw,
+  );
 
   @protected
   SourceInfoDto dco_decode_source_info_dto(dynamic raw);
@@ -325,6 +352,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DataPathsDto sse_decode_data_paths_dto(SseDeserializer deserializer);
 
   @protected
+  DedupGroupDto sse_decode_dedup_group_dto(SseDeserializer deserializer);
+
+  @protected
+  DedupItemDto sse_decode_dedup_item_dto(SseDeserializer deserializer);
+
+  @protected
+  DedupSummaryDto sse_decode_dedup_summary_dto(SseDeserializer deserializer);
+
+  @protected
   double sse_decode_f_32(SseDeserializer deserializer);
 
   @protected
@@ -360,6 +396,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<DedupGroupDto> sse_decode_list_dedup_group_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<DedupItemDto> sse_decode_list_dedup_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<IgnoreGlobDto> sse_decode_list_ignore_glob_dto(
     SseDeserializer deserializer,
   );
@@ -377,6 +423,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<SavedSearchDto> sse_decode_list_saved_search_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SimilarMatchDto> sse_decode_list_similar_match_dto(
     SseDeserializer deserializer,
   );
 
@@ -460,6 +511,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ScanStatusDto sse_decode_scan_status_dto(SseDeserializer deserializer);
+
+  @protected
+  SimilarMatchDto sse_decode_similar_match_dto(SseDeserializer deserializer);
+
+  @protected
+  SimilarThresholdPreviewDto sse_decode_similar_threshold_preview_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   SourceInfoDto sse_decode_source_info_dto(SseDeserializer deserializer);
@@ -616,6 +675,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_data_paths_dto(DataPathsDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_dedup_group_dto(DedupGroupDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_dedup_item_dto(DedupItemDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_dedup_summary_dto(
+    DedupSummaryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_f_32(double self, SseSerializer serializer);
 
   @protected
@@ -658,6 +729,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_dedup_group_dto(
+    List<DedupGroupDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_dedup_item_dto(
+    List<DedupItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_ignore_glob_dto(
     List<IgnoreGlobDto> self,
     SseSerializer serializer,
@@ -684,6 +767,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_saved_search_dto(
     List<SavedSearchDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_similar_match_dto(
+    List<SimilarMatchDto> self,
     SseSerializer serializer,
   );
 
@@ -797,6 +886,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_scan_status_dto(ScanStatusDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_similar_match_dto(
+    SimilarMatchDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_similar_threshold_preview_dto(
+    SimilarThresholdPreviewDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_source_info_dto(SourceInfoDto self, SseSerializer serializer);

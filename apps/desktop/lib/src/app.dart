@@ -13,11 +13,14 @@ import 'state/library_backend.dart';
 import 'theme/kanalib_theme.dart';
 import 'views/bucket_gallery.dart';
 import 'views/command_palette.dart';
+import 'views/compare_view.dart';
+import 'views/dedup_workspace.dart';
 import 'views/detail_view.dart';
 import 'views/inspector_panel.dart';
 import 'views/organize_workspace.dart';
 import 'views/settings_modal.dart';
 import 'views/sidebar.dart';
+import 'views/similar_view.dart';
 import 'views/status_pill.dart';
 import 'views/tag_gallery.dart';
 import 'wall/camera_controller.dart';
@@ -233,7 +236,13 @@ class _DesktopShellState extends State<DesktopShell>
     final control =
         HardwareKeyboard.instance.isControlPressed ||
         HardwareKeyboard.instance.isMetaPressed;
+    final shift = HardwareKeyboard.instance.isShiftPressed;
     final editing = _hasEditableFocus;
+
+    if (control && shift && key == LogicalKeyboardKey.keyD && !editing) {
+      if (event is KeyDownEvent) _controller.toggleDedup();
+      return true;
+    }
 
     if (control && key == LogicalKeyboardKey.keyK && !editing) {
       if (event is KeyDownEvent) _controller.togglePalette();
@@ -280,6 +289,15 @@ class _DesktopShellState extends State<DesktopShell>
       return false;
     }
 
+    if (_controller.compareOpen) {
+      if (key == LogicalKeyboardKey.escape) {
+        if (event is KeyDownEvent) _handleEscape();
+        return true;
+      }
+      // Let the focused CompareView handle +/-/0 and other local keys.
+      return false;
+    }
+
     if (control &&
         key == LogicalKeyboardKey.keyA &&
         !editing &&
@@ -293,12 +311,19 @@ class _DesktopShellState extends State<DesktopShell>
       return true;
     }
 
-    if (editing || event is! KeyDownEvent) return false;
+    if (event is! KeyDownEvent) return false;
 
     if (key == LogicalKeyboardKey.escape) {
+      // Workspace overlays own Esc even when their search field has focus;
+      // plain text fields keep the key so they can clear/cancel on their own.
+      final workspaceOpen =
+          _controller.dedupOpen || _controller.similarOpen;
+      if (editing && !workspaceOpen) return false;
       _handleEscape();
       return true;
     }
+
+    if (editing) return false;
 
     if (key == LogicalKeyboardKey.bracketLeft) {
       _controller.setSidebarCollapsed(true);
@@ -431,6 +456,18 @@ class _DesktopShellState extends State<DesktopShell>
     }
     if (_controller.settingsOpen) {
       _controller.closeSettings();
+      return;
+    }
+    if (_controller.compareOpen) {
+      _controller.closeCompare();
+      return;
+    }
+    if (_controller.similarOpen) {
+      _controller.closeSimilar();
+      return;
+    }
+    if (_controller.dedupOpen) {
+      _controller.closeDedup();
       return;
     }
     if (_controller.organizeMode) {
@@ -622,6 +659,29 @@ class _DesktopShellState extends State<DesktopShell>
             ),
           ),
         _buildInspector(),
+        if (_controller.dedupOpen)
+          Positioned.fill(
+            child: DedupWorkspace(
+              controller: _controller,
+              enableWindowChrome: widget.enableWindowChrome,
+            ),
+          ),
+        if (_controller.similarAnchor != null)
+          Positioned.fill(
+            child: SimilarView(
+              controller: _controller,
+              anchor: _controller.similarAnchor!,
+              enableWindowChrome: widget.enableWindowChrome,
+            ),
+          ),
+        if (_controller.compareItems.isNotEmpty)
+          Positioned.fill(
+            child: CompareView(
+              items: _controller.compareItems,
+              enableWindowChrome: widget.enableWindowChrome,
+              onClose: _controller.closeCompare,
+            ),
+          ),
         CommandPalette(
           controller: _controller,
           onZoomReset: _camera.zoomReset,

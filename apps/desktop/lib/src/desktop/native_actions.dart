@@ -307,6 +307,7 @@ Menu buildItemMenu(
         title: '打开详情',
         callback: onOpenDetail ?? () => controller.openDetailItem(item),
       ),
+      MenuAction(title: '查找相似图', callback: () => controller.openSimilar(item)),
       MenuAction(
         title: '用默认程序打开',
         attributes: disabled,

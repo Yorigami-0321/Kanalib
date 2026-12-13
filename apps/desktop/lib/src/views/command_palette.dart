@@ -463,6 +463,14 @@ class _CommandPaletteState extends State<CommandPalette> {
         onSelect: controller.toggleOrganizeMode,
       ),
       _PaletteEntry(
+        label: '去重中心 (Ctrl+Shift+D)',
+        meta: '精确重复、相似图片、保留项与批量回收站',
+        icon: Icons.filter_none_rounded,
+        badge: 'D',
+        section: '快捷操作',
+        onSelect: controller.openDedup,
+      ),
+      _PaletteEntry(
         label: '打开设置与图库管理（Ctrl+,）',
         meta: '来源、扫描过滤、规则、备份与诊断',
         icon: Icons.settings_outlined,

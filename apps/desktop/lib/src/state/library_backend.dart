@@ -4,6 +4,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
 import '../rust/api/actions.dart' as rust_actions;
 import '../rust/api/backup.dart' as rust_backup;
 import '../rust/api/collections.dart' as rust_collections;
+import '../rust/api/dedup.dart' as rust_dedup;
 import '../rust/api/library.dart' as rust_library;
 import '../rust/api/saved_searches.dart' as rust_saved_searches;
 import '../rust/api/settings.dart' as rust_settings;
@@ -255,6 +256,52 @@ abstract class LibraryBackend {
   });
 
   Future<bool> ffmpegAvailable();
+
+  Future<DedupSummaryDto> getDedupSummary({required String kind});
+
+  Future<List<DedupGroupDto>> listDedupGroups({
+    required String kind,
+    required String query,
+    required String statusFilter,
+    required String sort,
+  });
+
+  Future<void> setDedupKeeper({
+    required String kind,
+    required String groupKey,
+    required String keeperPath,
+  });
+
+  Future<BigInt> preselectDedup({required String kind});
+
+  Future<void> markDedupGroup({
+    required String kind,
+    required String groupKey,
+    required String status,
+  });
+
+  Future<BigInt> trashDedupGroup({
+    required String kind,
+    required String groupKey,
+  });
+
+  Future<BigInt> trashPreselectedDedup({required String kind});
+
+  Future<void> startSimilarScan();
+
+  Future<SimilarThresholdPreviewDto> previewSimilarThreshold({
+    required int threshold,
+  });
+
+  Future<void> setSimilarThreshold({required int threshold});
+
+  Future<List<SimilarMatchDto>> findSimilar({
+    required String anchorPath,
+    required int threshold,
+    required int limit,
+  });
+
+  Future<List<WallItemDto>> getItemsDetail({required List<String> paths});
 }
 
 /// Production backend: direct delegation to the generated Rust bindings.
@@ -646,4 +693,81 @@ class FrbLibraryBackend implements LibraryBackend {
 
   @override
   Future<bool> ffmpegAvailable() => rust_actions.ffmpegAvailable();
+
+  @override
+  Future<DedupSummaryDto> getDedupSummary({required String kind}) =>
+      rust_dedup.getDedupSummary(kind: kind);
+
+  @override
+  Future<List<DedupGroupDto>> listDedupGroups({
+    required String kind,
+    required String query,
+    required String statusFilter,
+    required String sort,
+  }) => rust_dedup.listDedupGroups(
+    kind: kind,
+    query: query,
+    statusFilter: statusFilter,
+    sort: sort,
+  );
+
+  @override
+  Future<void> setDedupKeeper({
+    required String kind,
+    required String groupKey,
+    required String keeperPath,
+  }) => rust_dedup.setDedupKeeper(
+    kind: kind,
+    groupKey: groupKey,
+    keeperPath: keeperPath,
+  );
+
+  @override
+  Future<BigInt> preselectDedup({required String kind}) =>
+      rust_dedup.preselectDedup(kind: kind);
+
+  @override
+  Future<void> markDedupGroup({
+    required String kind,
+    required String groupKey,
+    required String status,
+  }) =>
+      rust_dedup.markDedupGroup(kind: kind, groupKey: groupKey, status: status);
+
+  @override
+  Future<BigInt> trashDedupGroup({
+    required String kind,
+    required String groupKey,
+  }) => rust_dedup.trashDedupGroup(kind: kind, groupKey: groupKey);
+
+  @override
+  Future<BigInt> trashPreselectedDedup({required String kind}) =>
+      rust_dedup.trashPreselectedDedup(kind: kind);
+
+  @override
+  Future<void> startSimilarScan() => rust_dedup.startSimilarScan();
+
+  @override
+  Future<SimilarThresholdPreviewDto> previewSimilarThreshold({
+    required int threshold,
+  }) => rust_dedup.previewSimilarThreshold(threshold: threshold);
+
+  @override
+  Future<void> setSimilarThreshold({required int threshold}) =>
+      rust_dedup.setSimilarThreshold(threshold: threshold);
+
+  @override
+  Future<List<SimilarMatchDto>> findSimilar({
+    required String anchorPath,
+    required int threshold,
+    required int limit,
+  }) => rust_dedup.findSimilar(
+    anchorPath: anchorPath,
+    threshold: threshold,
+    limit: limit,
+  );
+
+  @override
+  Future<List<WallItemDto>> getItemsDetail({required List<String> paths}) =>
+      rust_dedup.getItemsDetail(paths: paths);
 }

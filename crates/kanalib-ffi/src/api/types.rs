@@ -393,3 +393,61 @@ pub struct DataPathsDto {
     pub log_path: String,
     pub backup_dir: String,
 }
+
+/// 去重视图摘要；`reclaimable_bytes` 只统计未审组，与界面批量操作口径一致。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DedupSummaryDto {
+    /// `exact` 或 `similar`。
+    pub kind: String,
+    pub group_count: u64,
+    pub item_count: u64,
+    pub pending_count: u64,
+    pub ignored_count: u64,
+    pub done_count: u64,
+    /// 未审组中保留项等于推荐项的组数；核心总是给出 keeper，因此预选后等于未审组数。
+    pub preselected_count: u64,
+    pub reclaimable_bytes: u64,
+    pub similar_threshold: u32,
+    pub similar_scanning: bool,
+    /// 相似扫描进行中的状态文本；未扫描或扫描结束后为空。
+    pub similar_progress_text: String,
+}
+
+/// 去重组内的一张资产。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DedupItemDto {
+    pub item: WallItemDto,
+    pub is_keeper: bool,
+    /// 用户保护项或只读来源命中；此类副本永远不能被移入回收站。
+    pub is_protected: bool,
+    /// 与保留项的 64 位 pHash 汉明距离；精确组恒为 0。
+    pub distance: u32,
+}
+
+/// 一个精确重复组或相似组。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DedupGroupDto {
+    pub group_key: String,
+    pub kind: String,
+    /// `pending` / `ignored` / `related` / `done`。
+    pub status: String,
+    pub keeper_path: Option<String>,
+    pub reclaimable_bytes: u64,
+    pub items: Vec<DedupItemDto>,
+}
+
+/// 候选相似阈值的预估结果；字段与核心预览语义一致，额外给出可释放字节。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SimilarThresholdPreviewDto {
+    pub threshold: u32,
+    pub group_count: u64,
+    pub item_count: u64,
+    pub reclaimable_bytes: u64,
+}
+
+/// 单张锚点的相似命中。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SimilarMatchDto {
+    pub item: WallItemDto,
+    pub distance: u32,
+}

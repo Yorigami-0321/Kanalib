@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Result of a mutating library action.
 class ActionResultDto {
@@ -378,6 +378,158 @@ class DataPathsDto {
           thumbCacheDir == other.thumbCacheDir &&
           logPath == other.logPath &&
           backupDir == other.backupDir;
+}
+
+/// 一个精确重复组或相似组。
+class DedupGroupDto {
+  final String groupKey;
+  final String kind;
+
+  /// `pending` / `ignored` / `related` / `done`。
+  final String status;
+  final String? keeperPath;
+  final BigInt reclaimableBytes;
+  final List<DedupItemDto> items;
+
+  const DedupGroupDto({
+    required this.groupKey,
+    required this.kind,
+    required this.status,
+    this.keeperPath,
+    required this.reclaimableBytes,
+    required this.items,
+  });
+
+  static Future<DedupGroupDto> default_() =>
+      RustLib.instance.api.crateApiTypesDedupGroupDtoDefault();
+
+  @override
+  int get hashCode =>
+      groupKey.hashCode ^
+      kind.hashCode ^
+      status.hashCode ^
+      keeperPath.hashCode ^
+      reclaimableBytes.hashCode ^
+      items.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DedupGroupDto &&
+          runtimeType == other.runtimeType &&
+          groupKey == other.groupKey &&
+          kind == other.kind &&
+          status == other.status &&
+          keeperPath == other.keeperPath &&
+          reclaimableBytes == other.reclaimableBytes &&
+          items == other.items;
+}
+
+/// 去重组内的一张资产。
+class DedupItemDto {
+  final WallItemDto item;
+  final bool isKeeper;
+
+  /// 用户保护项或只读来源命中；此类副本永远不能被移入回收站。
+  final bool isProtected;
+
+  /// 与保留项的 64 位 pHash 汉明距离；精确组恒为 0。
+  final int distance;
+
+  const DedupItemDto({
+    required this.item,
+    required this.isKeeper,
+    required this.isProtected,
+    required this.distance,
+  });
+
+  static Future<DedupItemDto> default_() =>
+      RustLib.instance.api.crateApiTypesDedupItemDtoDefault();
+
+  @override
+  int get hashCode =>
+      item.hashCode ^
+      isKeeper.hashCode ^
+      isProtected.hashCode ^
+      distance.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DedupItemDto &&
+          runtimeType == other.runtimeType &&
+          item == other.item &&
+          isKeeper == other.isKeeper &&
+          isProtected == other.isProtected &&
+          distance == other.distance;
+}
+
+/// 去重视图摘要；`reclaimable_bytes` 只统计未审组，与界面批量操作口径一致。
+class DedupSummaryDto {
+  /// `exact` 或 `similar`。
+  final String kind;
+  final BigInt groupCount;
+  final BigInt itemCount;
+  final BigInt pendingCount;
+  final BigInt ignoredCount;
+  final BigInt doneCount;
+
+  /// 未审组中保留项等于推荐项的组数；核心总是给出 keeper，因此预选后等于未审组数。
+  final BigInt preselectedCount;
+  final BigInt reclaimableBytes;
+  final int similarThreshold;
+  final bool similarScanning;
+
+  /// 相似扫描进行中的状态文本；未扫描或扫描结束后为空。
+  final String similarProgressText;
+
+  const DedupSummaryDto({
+    required this.kind,
+    required this.groupCount,
+    required this.itemCount,
+    required this.pendingCount,
+    required this.ignoredCount,
+    required this.doneCount,
+    required this.preselectedCount,
+    required this.reclaimableBytes,
+    required this.similarThreshold,
+    required this.similarScanning,
+    required this.similarProgressText,
+  });
+
+  static Future<DedupSummaryDto> default_() =>
+      RustLib.instance.api.crateApiTypesDedupSummaryDtoDefault();
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      groupCount.hashCode ^
+      itemCount.hashCode ^
+      pendingCount.hashCode ^
+      ignoredCount.hashCode ^
+      doneCount.hashCode ^
+      preselectedCount.hashCode ^
+      reclaimableBytes.hashCode ^
+      similarThreshold.hashCode ^
+      similarScanning.hashCode ^
+      similarProgressText.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DedupSummaryDto &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          groupCount == other.groupCount &&
+          itemCount == other.itemCount &&
+          pendingCount == other.pendingCount &&
+          ignoredCount == other.ignoredCount &&
+          doneCount == other.doneCount &&
+          preselectedCount == other.preselectedCount &&
+          reclaimableBytes == other.reclaimableBytes &&
+          similarThreshold == other.similarThreshold &&
+          similarScanning == other.similarScanning &&
+          similarProgressText == other.similarProgressText;
 }
 
 /// 某个来源的忽略 glob 列表。
@@ -879,6 +1031,63 @@ class ScanStatusDto {
           total == other.total &&
           statusText == other.statusText &&
           revision == other.revision;
+}
+
+/// 单张锚点的相似命中。
+class SimilarMatchDto {
+  final WallItemDto item;
+  final int distance;
+
+  const SimilarMatchDto({required this.item, required this.distance});
+
+  static Future<SimilarMatchDto> default_() =>
+      RustLib.instance.api.crateApiTypesSimilarMatchDtoDefault();
+
+  @override
+  int get hashCode => item.hashCode ^ distance.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SimilarMatchDto &&
+          runtimeType == other.runtimeType &&
+          item == other.item &&
+          distance == other.distance;
+}
+
+/// 候选相似阈值的预估结果；字段与核心预览语义一致，额外给出可释放字节。
+class SimilarThresholdPreviewDto {
+  final int threshold;
+  final BigInt groupCount;
+  final BigInt itemCount;
+  final BigInt reclaimableBytes;
+
+  const SimilarThresholdPreviewDto({
+    required this.threshold,
+    required this.groupCount,
+    required this.itemCount,
+    required this.reclaimableBytes,
+  });
+
+  static Future<SimilarThresholdPreviewDto> default_() =>
+      RustLib.instance.api.crateApiTypesSimilarThresholdPreviewDtoDefault();
+
+  @override
+  int get hashCode =>
+      threshold.hashCode ^
+      groupCount.hashCode ^
+      itemCount.hashCode ^
+      reclaimableBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SimilarThresholdPreviewDto &&
+          runtimeType == other.runtimeType &&
+          threshold == other.threshold &&
+          groupCount == other.groupCount &&
+          itemCount == other.itemCount &&
+          reclaimableBytes == other.reclaimableBytes;
 }
 
 /// 来源信息；绝不包含 API key 或密码，只暴露是否已保存凭据。

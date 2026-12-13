@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 use kanalib_core::db::Db;
 use kanalib_core::media::ContentHashes;
@@ -16,6 +17,11 @@ use super::collections::{
     add_assets_to_collection, create_collection, delete_collection, export_collection_paths,
     get_asset_collections, list_collections, remove_assets_from_collection, rename_collection,
 };
+use super::dedup::{
+    find_similar, get_dedup_summary, get_items_detail, list_dedup_groups, mark_dedup_group,
+    preselect_dedup, preview_similar_threshold, set_dedup_keeper, set_similar_threshold,
+    start_similar_scan, trash_dedup_group, trash_preselected_dedup,
+};
 use super::library::{
     get_item_detail, get_library_summary, get_scan_status, get_status_bar_snapshot,
     init_library_with_data_root, query_wall, reload_rules, runtime, shutdown_library,
@@ -24,7 +30,9 @@ use super::saved_searches::{
     delete_saved_search, list_saved_searches, rename_saved_search, reorder_saved_searches,
     save_saved_search, set_saved_search_pinned, update_saved_search,
 };
-use super::settings::{get_cache_stats, get_ignore_rules, list_protected_paths};
+use super::settings::{
+    add_protected_entry, get_cache_stats, get_ignore_rules, list_protected_paths,
+};
 use super::sources::{list_sources, set_source_alias};
 use super::types::{LibrarySummaryDto, SavedSearchViewDto, WallPageDto, WallQueryDto};
 
@@ -191,10 +199,19 @@ fn seed_library(root: &Path, images: &Path) -> anyhow::Result<()> {
             .join(format!("{index}-512-t256.jpg"));
         std::fs::write(&thumb, b"thumb")?;
         std::fs::write(&tile, b"tile")?;
+        let exact_duplicate = matches!(seed.name, "alpha.jpg" | "beta.jpg");
         let hashes = ContentHashes {
-            sha1: format!("sha1-{index}"),
+            sha1: if exact_duplicate {
+                "sha1-exact".to_string()
+            } else {
+                format!("sha1-{index}")
+            },
             blake3: format!("blake3-{index}"),
-            phash: 0x0123_4567_89ab_cdef_u64 ^ index,
+            phash: if exact_duplicate {
+                0x0123_4567_89ab_cdef_u64
+            } else {
+                0x0123_4567_89ab_cdef_u64 ^ index
+            },
             decode_ok: true,
             decode_error: None,
         };
@@ -1030,4 +1047,290 @@ fn export_assets_writes_csv_and_json_in_requested_order() {
 #[test]
 fn ffmpeg_available_matches_core_probe() {
     assert_eq!(ffmpeg_available(), kanalib_core::ffmpeg::available());
+}
+
+fn wait_for_similar_scan() -> super::types::DedupSummaryDto {
+    for _ in 0..250 {
+        let summary = get_dedup_summary("similar".to_string()).expect("similar summary");
+        if !summary.similar_scanning {
+            return summary;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("similar scan did not finish in time");
+}
+
+#[test]
+fn dedup_summary_and_groups_cover_exact_and_similar() {
+    let fixture = test_library("dedup-summary");
+
+    let exact = get_dedup_summary("exact".to_string()).expect("exact summary");
+    assert_eq!(exact.kind, "exact");
+    assert_eq!(exact.group_count, 1);
+    assert_eq!(exact.item_count, 2);
+    assert_eq!(exact.pending_count, 1);
+    assert_eq!(exact.ignored_count, 0);
+    assert_eq!(exact.done_count, 0);
+    assert_eq!(exact.preselected_count, 1);
+    assert_eq!(exact.reclaimable_bytes, 1001);
+
+    let groups = list_dedup_groups(
+        "exact".to_string(),
+        String::new(),
+        "all".to_string(),
+        "default".to_string(),
+    )
+    .expect("exact groups");
+    assert_eq!(groups.len(), 1);
+    let group = &groups[0];
+    assert_eq!(group.group_key, "sha1-exact");
+    assert_eq!(group.kind, "exact");
+    assert_eq!(group.status, "pending");
+    assert_eq!(group.items.len(), 2);
+    assert_eq!(group.items.iter().filter(|item| item.is_keeper).count(), 1);
+    assert!(group.items.iter().all(|item| item.distance == 0));
+    assert!(group.items.iter().all(|item| !item.is_protected));
+    assert_eq!(
+        group.keeper_path.as_deref(),
+        Some(fixture.image("alpha.jpg").as_str())
+    );
+
+    start_similar_scan().expect("start similar scan");
+    let similar = wait_for_similar_scan();
+    assert_eq!(similar.kind, "similar");
+    assert_eq!(similar.group_count, 1);
+    assert_eq!(similar.item_count, 6);
+    assert_eq!(similar.pending_count, 1);
+    assert_eq!(similar.similar_threshold, 10);
+    assert!(similar.similar_progress_text.is_empty());
+
+    let similar_groups = list_dedup_groups(
+        "similar".to_string(),
+        String::new(),
+        "all".to_string(),
+        "-reclaim".to_string(),
+    )
+    .expect("similar groups");
+    assert_eq!(similar_groups.len(), 1);
+    assert_eq!(similar_groups[0].items.len(), 6);
+    assert!(similar_groups[0].group_key.starts_with("sim:"));
+    assert_eq!(
+        similar_groups[0]
+            .items
+            .iter()
+            .filter(|item| item.is_keeper)
+            .count(),
+        1
+    );
+    assert!(similar_groups[0].items.iter().any(|item| item.distance > 0));
+}
+
+#[test]
+fn dedup_mutations_update_keeper_status_and_preselection() {
+    let _fixture = test_library("dedup-mutations");
+    let groups = list_dedup_groups(
+        "exact".to_string(),
+        "name:alpha".to_string(),
+        "pending".to_string(),
+        "name".to_string(),
+    )
+    .expect("exact groups");
+    assert_eq!(groups.len(), 1);
+    let key = groups[0].group_key.clone();
+    let keeper = groups[0]
+        .items
+        .iter()
+        .find(|item| item.is_keeper)
+        .expect("suggested keeper")
+        .item
+        .path
+        .clone();
+    let replacement = groups[0]
+        .items
+        .iter()
+        .find(|item| !item.is_keeper)
+        .expect("duplicate copy")
+        .item
+        .path
+        .clone();
+    assert_ne!(keeper, replacement);
+
+    set_dedup_keeper("exact".to_string(), key.clone(), replacement.clone()).expect("set keeper");
+    let groups = list_dedup_groups(
+        "exact".to_string(),
+        String::new(),
+        "all".to_string(),
+        "name".to_string(),
+    )
+    .expect("groups after keeper");
+    assert_eq!(groups[0].keeper_path.as_deref(), Some(replacement.as_str()));
+    assert!(
+        groups[0]
+            .items
+            .iter()
+            .any(|item| item.item.path == replacement && item.is_keeper)
+    );
+    assert_eq!(
+        get_dedup_summary("exact".to_string())
+            .expect("summary after keeper")
+            .preselected_count,
+        0
+    );
+
+    mark_dedup_group("exact".to_string(), key.clone(), "ignored".to_string())
+        .expect("mark ignored");
+    let ignored = list_dedup_groups(
+        "exact".to_string(),
+        String::new(),
+        "ignored".to_string(),
+        "default".to_string(),
+    )
+    .expect("ignored groups");
+    assert_eq!(ignored.len(), 1);
+    assert_eq!(ignored[0].status, "ignored");
+    let summary = get_dedup_summary("exact".to_string()).expect("ignored summary");
+    assert_eq!(summary.pending_count, 0);
+    assert_eq!(summary.ignored_count, 1);
+    assert_eq!(summary.reclaimable_bytes, 0);
+
+    mark_dedup_group("exact".to_string(), key.clone(), "pending".to_string())
+        .expect("reopen group");
+    assert_eq!(preselect_dedup("exact".to_string()).expect("preselect"), 1);
+    let summary = get_dedup_summary("exact".to_string()).expect("preselected summary");
+    assert_eq!(summary.pending_count, 1);
+    assert_eq!(summary.preselected_count, 1);
+
+    mark_dedup_group("exact".to_string(), key, "done".to_string()).expect("mark done");
+    assert_eq!(
+        preselect_dedup("exact".to_string()).expect("preselect done"),
+        0
+    );
+    let summary = get_dedup_summary("exact".to_string()).expect("done summary");
+    assert_eq!(summary.done_count, 1);
+    assert_eq!(summary.pending_count, 0);
+}
+
+#[test]
+fn similar_preview_threshold_find_and_threshold_updates() {
+    let fixture = test_library("dedup-similar-api");
+    let alpha = fixture.image("alpha.jpg");
+
+    let preview = preview_similar_threshold(10).expect("preview similar");
+    assert_eq!(preview.threshold, 10);
+    assert_eq!(preview.group_count, 1);
+    assert_eq!(preview.item_count, 6);
+    assert!(preview.reclaimable_bytes > 0);
+
+    let strict = preview_similar_threshold(0).expect("strict preview");
+    assert_eq!(strict.threshold, 0);
+    assert_eq!(strict.group_count, 0);
+    assert_eq!(strict.item_count, 0);
+    assert_eq!(strict.reclaimable_bytes, 0);
+
+    set_similar_threshold(6).expect("set threshold");
+    assert_eq!(
+        get_dedup_summary("similar".to_string())
+            .expect("threshold summary")
+            .similar_threshold,
+        6
+    );
+    set_similar_threshold(99).expect("clamped threshold");
+    assert_eq!(
+        get_dedup_summary("similar".to_string())
+            .expect("clamped summary")
+            .similar_threshold,
+        32
+    );
+
+    let hits = find_similar(alpha.clone(), 0, 10).expect("find similar");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].item.path, fixture.image("beta.jpg"));
+    assert_eq!(hits[0].distance, 0);
+    assert_eq!(
+        find_similar(alpha.clone(), 0, 1)
+            .expect("limited hits")
+            .len(),
+        1
+    );
+    assert!(find_similar(fixture.image("missing.jpg"), 0, 10).is_err());
+}
+
+#[test]
+fn get_items_detail_returns_requested_order_and_skips_missing() {
+    let fixture = test_library("dedup-batch-detail");
+    let zeta = fixture.image("zeta.jpg");
+    let alpha = fixture.image("alpha.jpg");
+    let items = get_items_detail(vec![
+        zeta.clone(),
+        fixture.image("missing.jpg"),
+        alpha.clone(),
+        zeta.clone(),
+    ])
+    .expect("batch detail");
+    assert_eq!(
+        items
+            .iter()
+            .map(|item| item.path.clone())
+            .collect::<Vec<_>>(),
+        vec![zeta, alpha]
+    );
+    assert!(
+        get_items_detail(Vec::new())
+            .expect("empty detail")
+            .is_empty()
+    );
+}
+
+#[test]
+fn protected_paths_block_single_and_batch_trash() {
+    let fixture = test_library("dedup-protected-trash");
+    let alpha = fixture.image("alpha.jpg");
+    let beta = fixture.image("beta.jpg");
+    let preview = add_protected_entry("*beta.jpg".to_string()).expect("protect beta");
+    assert_eq!(preview.matched, 1);
+
+    let groups = list_dedup_groups(
+        "exact".to_string(),
+        String::new(),
+        "all".to_string(),
+        "default".to_string(),
+    )
+    .expect("protected groups");
+    assert_eq!(groups.len(), 1);
+    let group = &groups[0];
+    let key = group.group_key.clone();
+    assert_eq!(group.keeper_path.as_deref(), Some(beta.as_str()));
+    assert!(
+        group
+            .items
+            .iter()
+            .any(|item| item.item.path == beta && item.is_protected && item.is_keeper)
+    );
+
+    set_dedup_keeper("exact".to_string(), key.clone(), alpha.clone())
+        .expect("force unprotected keeper");
+    let groups = list_dedup_groups(
+        "exact".to_string(),
+        String::new(),
+        "all".to_string(),
+        "default".to_string(),
+    )
+    .expect("groups after keeper");
+    assert_eq!(groups[0].keeper_path.as_deref(), Some(alpha.as_str()));
+    assert!(
+        groups[0]
+            .items
+            .iter()
+            .any(|item| item.item.path == beta && item.is_protected && !item.is_keeper)
+    );
+
+    let error = trash_dedup_group("exact".to_string(), key).expect_err("protected trash");
+    assert!(format!("{error:#}").contains("受保护"), "{error:#}");
+    assert!(Path::new(&alpha).exists());
+    assert!(Path::new(&beta).exists());
+
+    let moved = trash_preselected_dedup("exact".to_string()).expect("batch protected skip");
+    assert_eq!(moved, 0);
+    assert!(Path::new(&alpha).exists());
+    assert!(Path::new(&beta).exists());
 }

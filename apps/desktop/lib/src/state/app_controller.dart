@@ -124,6 +124,9 @@ class AppController extends ChangeNotifier {
   bool _paletteOpen = false;
   bool _settingsOpen = false;
   int _settingsInitialTab = 0;
+  bool _dedupOpen = false;
+  WallItemDto? _similarAnchor;
+  List<WallItemDto> _compareItems = const <WallItemDto>[];
   String _filterKind = 'all';
   String? _sourceRoot;
   final List<String> _searchHistory = <String>[];
@@ -166,6 +169,12 @@ class AppController extends ChangeNotifier {
   bool get paletteOpen => _paletteOpen;
   bool get settingsOpen => _settingsOpen;
   int get settingsInitialTab => _settingsInitialTab;
+  bool get dedupOpen => _dedupOpen;
+  WallItemDto? get similarAnchor => _similarAnchor;
+  bool get similarOpen => _similarAnchor != null;
+  List<WallItemDto> get compareItems =>
+      List<WallItemDto>.unmodifiable(_compareItems);
+  bool get compareOpen => _compareItems.isNotEmpty;
   String get filterKind => _filterKind;
   String? get sourceRoot => _sourceRoot;
   UnmodifiableListView<String> get searchHistory =>
@@ -613,6 +622,95 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  /// Opens the dedup workspace and dismisses every other workspace surface.
+  void openDedup() {
+    _dedupOpen = true;
+    _similarAnchor = null;
+    _compareItems = const <WallItemDto>[];
+    _paletteOpen = false;
+    _settingsOpen = false;
+    _inspectorOpen = false;
+    _notify();
+  }
+
+  void closeDedup() {
+    if (!_dedupOpen) return;
+    _dedupOpen = false;
+    _notify();
+  }
+
+  void toggleDedup() {
+    if (_dedupOpen) {
+      closeDedup();
+    } else {
+      openDedup();
+    }
+  }
+
+  /// Opens the anchor-based similar-image workspace.
+  void openSimilar(WallItemDto item) {
+    _dedupOpen = false;
+    _compareItems = const <WallItemDto>[];
+    _similarAnchor = item;
+    _paletteOpen = false;
+    _settingsOpen = false;
+    _inspectorOpen = false;
+    _notify();
+  }
+
+  void closeSimilar() {
+    if (_similarAnchor == null) return;
+    _similarAnchor = null;
+    _notify();
+  }
+
+  /// Opens up to four items in the synchronized comparison workspace.
+  void openCompare(List<WallItemDto> items) {
+    if (items.length < 2) {
+      _showToast('并排对比至少需要 2 张图片');
+      return;
+    }
+    _dedupOpen = false;
+    _similarAnchor = null;
+    _compareItems = items.take(4).toList(growable: false);
+    _paletteOpen = false;
+    _settingsOpen = false;
+    _inspectorOpen = false;
+    _notify();
+  }
+
+  /// Resolves current item details for [paths], then opens comparison.
+  Future<void> openComparePaths(List<String> paths) async {
+    final unique = <String>[];
+    for (final path in paths) {
+      if (path.trim().isNotEmpty && !unique.contains(path)) unique.add(path);
+    }
+    if (unique.length < 2) {
+      _showToast('并排对比至少需要 2 张图片');
+      return;
+    }
+    try {
+      final items = await backend.getItemsDetail(
+        paths: unique.take(4).toList(),
+      );
+      if (_disposed) return;
+      if (items.length < 2) {
+        _showToast('找不到足够的图片用于并排对比');
+        return;
+      }
+      openCompare(items);
+    } catch (error) {
+      _errorMessage = '$error';
+      _showToast('加载对比图片失败：$error');
+    }
+  }
+
+  void closeCompare() {
+    if (_compareItems.isEmpty) return;
+    _compareItems = const <WallItemDto>[];
+    _notify();
+  }
+
   Future<void> recordSearchHistory(String value) async {
     final query = value.trim();
     if (query.isEmpty) return;
@@ -1003,6 +1101,9 @@ class AppController extends ChangeNotifier {
     _organizeMode = true;
     _paletteOpen = false;
     _settingsOpen = false;
+    _dedupOpen = false;
+    _similarAnchor = null;
+    _compareItems = const <WallItemDto>[];
     _inspectorOpen = false;
     _selectedPath = null;
     _detailItem = null;

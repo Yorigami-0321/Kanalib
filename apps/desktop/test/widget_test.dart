@@ -1676,6 +1676,90 @@ class FakeLibraryBackend implements LibraryBackend {
   @override
   Future<bool> ffmpegAvailable() async => true;
 
+  @override
+  Future<DedupSummaryDto> getDedupSummary({required String kind}) async {
+    return DedupSummaryDto(
+      kind: kind,
+      groupCount: BigInt.zero,
+      itemCount: BigInt.zero,
+      pendingCount: BigInt.zero,
+      ignoredCount: BigInt.zero,
+      doneCount: BigInt.zero,
+      preselectedCount: BigInt.zero,
+      reclaimableBytes: BigInt.zero,
+      similarThreshold: 12,
+      similarScanning: false,
+      similarProgressText: '',
+    );
+  }
+
+  @override
+  Future<List<DedupGroupDto>> listDedupGroups({
+    required String kind,
+    required String query,
+    required String statusFilter,
+    required String sort,
+  }) async => const <DedupGroupDto>[];
+
+  @override
+  Future<void> setDedupKeeper({
+    required String kind,
+    required String groupKey,
+    required String keeperPath,
+  }) async {}
+
+  @override
+  Future<BigInt> preselectDedup({required String kind}) async => BigInt.zero;
+
+  @override
+  Future<void> markDedupGroup({
+    required String kind,
+    required String groupKey,
+    required String status,
+  }) async {}
+
+  @override
+  Future<BigInt> trashDedupGroup({
+    required String kind,
+    required String groupKey,
+  }) async => BigInt.zero;
+
+  @override
+  Future<BigInt> trashPreselectedDedup({required String kind}) async =>
+      BigInt.zero;
+
+  @override
+  Future<void> startSimilarScan() async {}
+
+  @override
+  Future<SimilarThresholdPreviewDto> previewSimilarThreshold({
+    required int threshold,
+  }) async => SimilarThresholdPreviewDto(
+    threshold: threshold,
+    groupCount: BigInt.zero,
+    itemCount: BigInt.zero,
+    reclaimableBytes: BigInt.zero,
+  );
+
+  @override
+  Future<void> setSimilarThreshold({required int threshold}) async {}
+
+  @override
+  Future<List<SimilarMatchDto>> findSimilar({
+    required String anchorPath,
+    required int threshold,
+    required int limit,
+  }) async => const <SimilarMatchDto>[];
+
+  @override
+  Future<List<WallItemDto>> getItemsDetail({
+    required List<String> paths,
+  }) async => <WallItemDto>[
+    for (final path in paths)
+      for (final item in _items)
+        if (item.path == path) item,
+  ];
+
   CollectionDto _collectionDto(int id) {
     final members = _collectionPaths[id] ?? const <String>{};
     final ordered = members.toList()..sort();

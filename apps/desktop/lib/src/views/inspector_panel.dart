@@ -1337,6 +1337,23 @@ class _EditPanelState extends State<_EditPanel> {
               ),
             ],
           ),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              key: const ValueKey<String>('inspector-find-similar'),
+              onPressed: () => widget.controller.openSimilar(widget.item),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _ink,
+                side: BorderSide(color: _ink.withValues(alpha: 0.18)),
+                minimumSize: const Size(0, 30),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                textStyle: const TextStyle(fontSize: 11),
+              ),
+              icon: const Icon(Icons.image_search_rounded, size: 14),
+              label: const Text('查找相似图'),
+            ),
+          ),
           const SizedBox(height: 14),
           TextField(
             key: const ValueKey<String>('inspector-tag-field'),

@@ -265,7 +265,7 @@ fn thumb_512(asset: &Asset) -> Option<String> {
     asset.thumb.as_ref().map(|path| path_string(path))
 }
 
-fn asset_to_dto(asset: &Asset) -> WallItemDto {
+pub(crate) fn asset_to_dto(asset: &Asset) -> WallItemDto {
     let mut tags = Vec::with_capacity(asset.tags.len() + asset.manual_tags.len());
     tags.extend(asset.tags.iter().map(|tag| TagItemDto {
         name: tag.tag.clone(),
