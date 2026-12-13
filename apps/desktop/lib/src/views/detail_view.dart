@@ -1078,15 +1078,21 @@ class _AmbientBackdrop extends StatelessWidget {
           const ColoredBox(color: KanalibColors.canvas),
     );
     return IgnorePointer(
-      child: ImageFiltered(
-        imageFilter: ui.ImageFilter.blur(sigmaX: 48, sigmaY: 48),
-        child: Transform.scale(
-          scale: 1.08,
-          child: Opacity(
-            opacity: 0.34,
-            child: mono
-                ? ColorFiltered(colorFilter: _monoFilter, child: image)
-                : image,
+      child: ClipRect(
+        child: ImageFiltered(
+          imageFilter: ui.ImageFilter.blur(
+            sigmaX: 48,
+            sigmaY: 48,
+            tileMode: ui.TileMode.clamp,
+          ),
+          child: Transform.scale(
+            scale: 1.15,
+            child: Opacity(
+              opacity: 0.34,
+              child: mono
+                  ? ColorFiltered(colorFilter: _monoFilter, child: image)
+                  : image,
+            ),
           ),
         ),
       ),

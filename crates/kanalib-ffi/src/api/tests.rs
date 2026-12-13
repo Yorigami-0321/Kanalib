@@ -11,8 +11,8 @@ use super::actions::{
     add_tag, get_setting, remove_tag, set_favorite, set_setting, set_star, undo_last,
 };
 use super::library::{
-    get_item_detail, get_library_summary, init_library_with_data_root, query_wall, reload_rules,
-    runtime, shutdown_library,
+    get_item_detail, get_library_summary, get_scan_status, init_library_with_data_root, query_wall,
+    reload_rules, runtime, shutdown_library,
 };
 use super::types::{LibrarySummaryDto, WallPageDto, WallQueryDto};
 
@@ -580,4 +580,73 @@ fn set_setting_does_not_bump_revision() {
         after, baseline,
         "settings persistence must not trigger a wall reload"
     );
+}
+
+#[test]
+fn scan_status_reads_progress_without_asset_snapshot() {
+    let fixture = test_library("scan-status");
+    let _ = &fixture;
+
+    let summary = get_library_summary().expect("summary");
+    let status = get_scan_status().expect("scan status");
+    assert_eq!(status.revision, summary.revision);
+    assert_eq!(status.status_text, summary.status_text);
+    assert_eq!(status.scanning, summary.scanning);
+    assert!(!status.phase.is_empty());
+
+    let cached = get_scan_status().expect("scan status again");
+    assert_eq!(status, cached);
+}
+
+#[test]
+fn summary_cache_refreshes_on_revision_and_rules_generation() {
+    let fixture = test_library("summary-cache");
+    let first = get_library_summary().expect("summary");
+    let second = get_library_summary().expect("cached summary");
+    assert_eq!(first, second);
+
+    let alpha = fixture.image("alpha.jpg");
+    set_favorite(vec![alpha], true).expect("favorite alpha");
+    let updated = get_library_summary().expect("updated summary");
+    assert_eq!(updated.favorite_count, first.favorite_count + 1);
+    assert!(updated.revision > first.revision);
+
+    let rules_path = fixture.root.join("rules.toml");
+    std::fs::write(
+        &rules_path,
+        "[rules]\nversion = \"summary-cache\"\n\n[rules.blacklist]\ntags = [\"secret\"]\n",
+    )
+    .expect("write rules");
+    let reloaded =
+        reload_rules(Some(rules_path.to_string_lossy().to_string())).expect("reload rules");
+    assert_eq!(reloaded.total_items, 5);
+    let after_reload = get_library_summary().expect("summary after rules reload");
+    assert_eq!(after_reload, reloaded);
+}
+
+#[test]
+fn paginated_query_matches_full_result_exactly() {
+    let fixture = test_library("paged-equality");
+    let _ = &fixture;
+
+    let full = query_wall(base_query()).expect("full page");
+    assert_eq!(query_wall(base_query()).expect("repeat full page"), full);
+
+    for page_size in [1_u32, 2, 4, 7] {
+        let mut combined = Vec::new();
+        let mut offset = 0_u32;
+        loop {
+            let mut query = base_query();
+            query.offset = offset;
+            query.limit = page_size;
+            let page = query_wall(query).expect("paged query");
+            assert_eq!(page.total, full.total);
+            combined.extend(page.items);
+            if !page.has_more {
+                break;
+            }
+            offset = offset.saturating_add(page_size);
+        }
+        assert_eq!(combined, full.items, "page size {page_size}");
+    }
 }

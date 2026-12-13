@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -137,6 +138,44 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
   List<WallItemDto>? _cellItems;
   String _cellSpecKey = '';
 
+  final LinkedHashMap<String, _MetaEntry> _metaCache =
+      LinkedHashMap<String, _MetaEntry>();
+  final LinkedHashMap<String, TextPainter> _painterCache =
+      LinkedHashMap<String, TextPainter>();
+  Map<String, int>? _metaTagCounts;
+  static const int _maxMetaCache = 4096;
+  static const int _maxPainterCache = 512;
+
+  final Paint _backgroundPaint = Paint();
+  final Paint _cardPaint = Paint();
+  final Paint _hairlinePaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1;
+  final Paint _selectionPaint = Paint()..style = PaintingStyle.stroke;
+  final Paint _chipBackgroundPaint = Paint();
+  final Paint _captionShadePaint = Paint();
+  final Paint _coverPaint = Paint()..filterQuality = FilterQuality.medium;
+  final Paint _focusScrimPaint = Paint();
+  final Paint _focusShadowPaint = Paint()
+    ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 26);
+  final Paint _peekShadowPaint = Paint();
+  final Paint _peekFillPaint = Paint();
+  final Paint _hairlineStrongPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1;
+  final Paint _pillFillPaint = Paint();
+
+  static final RegExp _underscores = RegExp(r'_+');
+  static final RegExp _whitespace = RegExp(r'\s+');
+  static final RegExp _pathSeparators = RegExp(r'[\\/]');
+  static const List<String> _tagPriority = <String>[
+    'character',
+    'copyright',
+    'artist',
+    'general',
+    'manual',
+  ];
+
   int _lastLoadLength = -1;
   DateTime? _lastLoadAt;
   bool _ownsTicker = false;
@@ -200,8 +239,17 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
       _attachTickerIfNeeded();
       widget.controller.addListener(_onCameraChanged);
     }
-    if (!identical(oldWidget.items, widget.items) ||
-        oldWidget.items.length != widget.items.length) {
+    final itemsChanged =
+        !identical(oldWidget.items, widget.items) ||
+        oldWidget.items.length != widget.items.length;
+    final tagCountsChanged =
+        !identical(oldWidget.tagCounts, widget.tagCounts) &&
+        !_sameTagCounts(oldWidget.tagCounts, widget.tagCounts);
+    if (itemsChanged || tagCountsChanged) {
+      _metaCache.clear();
+      _metaTagCounts = widget.tagCounts;
+    }
+    if (itemsChanged) {
       _cellCache.clear();
       _cellSpecKey = '';
       _cellItems = null;
@@ -236,6 +284,11 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     _focusController.dispose();
     _hover.dispose();
     _focusNode.dispose();
+    for (final painter in _painterCache.values) {
+      painter.dispose();
+    }
+    _painterCache.clear();
+    _metaCache.clear();
     super.dispose();
   }
 
@@ -957,8 +1010,12 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
   }
 
   void _paintWall(Canvas canvas, Size size) {
+    _syncMemoCaches();
     final model = _modelFor(size);
-    canvas.drawRect(Offset.zero & size, Paint()..color = KanalibColors.canvas);
+    canvas.drawRect(
+      Offset.zero & size,
+      _backgroundPaint..color = KanalibColors.canvas,
+    );
     if (widget.items.isEmpty) {
       return;
     }
@@ -1000,7 +1057,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
         Rect.fromLTWH(rect.x, rect.y, rect.w, rect.h),
         radius,
       );
-      canvas.drawRRect(rrect, Paint()..color = KanalibColors.elevated);
+      canvas.drawRRect(rrect, _cardPaint..color = KanalibColors.elevated);
 
       final tier = quantizeTier(zoom);
       final image = widget.imagePool.getBestAvailable(item, tier);
@@ -1013,10 +1070,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
 
       canvas.drawRRect(
         rrect.deflate(0.5),
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1
-          ..color = KanalibColors.hairline.withValues(alpha: 0.55),
+        _hairlinePaint..color = KanalibColors.hairline.withValues(alpha: 0.55),
       );
 
       final isSelected = selectedPath != null && selectedPath == item.path;
@@ -1024,8 +1078,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
       if (isSelected || isHovered) {
         canvas.drawRRect(
           rrect.deflate(1),
-          Paint()
-            ..style = PaintingStyle.stroke
+          _selectionPaint
             ..strokeWidth = isSelected ? 2 : 1.4
             ..color = isSelected
                 ? KanalibColors.accent
@@ -1063,7 +1116,8 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
       ..addRRect(hole);
     canvas.drawPath(
       path,
-      Paint()..color = Colors.black.withValues(alpha: focused.dimOpacity),
+      _focusScrimPaint
+        ..color = Colors.black.withValues(alpha: focused.dimOpacity),
     );
   }
 
@@ -1079,11 +1133,9 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     );
     canvas.drawRRect(
       rrect.shift(const Offset(0, 16)),
-      Paint()
-        ..color = Colors.black.withValues(alpha: 0.62)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 26),
+      _focusShadowPaint..color = Colors.black.withValues(alpha: 0.62),
     );
-    canvas.drawRRect(rrect, Paint()..color = KanalibColors.elevated);
+    canvas.drawRRect(rrect, _cardPaint..color = KanalibColors.elevated);
     canvas.save();
     canvas.clipRRect(rrect);
     final tier = quantizeTier(widget.controller.zoom * focused.scale);
@@ -1095,15 +1147,13 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
 
     canvas.drawRRect(
       rrect.deflate(0.8),
-      Paint()
-        ..style = PaintingStyle.stroke
+      _selectionPaint
         ..strokeWidth = 1.8
         ..color = KanalibColors.accent.withValues(alpha: 0.9),
     );
     canvas.drawRRect(
       rrect.inflate(3),
-      Paint()
-        ..style = PaintingStyle.stroke
+      _hairlineStrongPaint
         ..strokeWidth = 1
         ..color = KanalibColors.accent.withValues(alpha: 0.22),
     );
@@ -1120,36 +1170,82 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     final sh = math.min(ih, rect.h / scale);
     final src = Rect.fromLTWH((iw - sw) / 2, (ih - sh) / 2, sw, sh);
     final dst = Rect.fromLTWH(rect.x, rect.y, rect.w, rect.h);
-    final paint = Paint()..filterQuality = FilterQuality.medium;
-    if (widget.mono) paint.colorFilter = _monoFilter;
-    canvas.drawImageRect(image, src, dst, paint);
+    _coverPaint.colorFilter = widget.mono ? _monoFilter : null;
+    canvas.drawImageRect(image, src, dst, _coverPaint);
   }
 
   void _paintCardInfo(Canvas canvas, TileRect rect, WallItemDto item) {
-    if (rect.w >= 110) _paintPrimaryChip(canvas, rect, item);
-    if (rect.h >= 90) _paintCardCaption(canvas, rect, item);
+    final meta = _metaFor(item);
+    if (rect.w >= 110) _paintPrimaryChip(canvas, rect, meta);
+    if (rect.h >= 90) _paintCardCaption(canvas, rect, meta);
   }
 
-  void _paintPrimaryChip(Canvas canvas, TileRect rect, WallItemDto item) {
-    final inset = math.min(9.0, math.max(6.0, rect.w * 0.03));
-    final tag = _primaryTag(item);
-    var label = '';
-    if (tag != null) {
-      label = _chipTag(tag.name);
-      final count = widget.tagCounts[tag.name];
-      if (count != null && count > 0) label = '$label · $count';
-    } else {
-      final rating = item.rating.trim();
-      label = KanalibColors.ratingLabel(rating);
+  void _syncMemoCaches() {
+    final counts = widget.tagCounts;
+    if (identical(_metaTagCounts, counts)) return;
+    final previous = _metaTagCounts;
+    if (previous == null || !_sameTagCounts(previous, counts)) {
+      _metaCache.clear();
     }
+    _metaTagCounts = counts;
+  }
+
+  bool _sameTagCounts(Map<String, int> left, Map<String, int> right) {
+    if (left.length != right.length) return false;
+    for (final entry in left.entries) {
+      if (right[entry.key] != entry.value) return false;
+    }
+    return true;
+  }
+
+  _CardMeta _metaFor(WallItemDto item) {
+    final cached = _metaCache.remove(item.path);
+    if (cached != null && cached.matches(item)) {
+      _metaCache[item.path] = cached;
+      return cached.meta;
+    }
+    final meta = _CardMeta(
+      chipLabel: _buildChipLabel(item),
+      title: _displayTitle(item),
+      favorite: item.favorite,
+      star: item.star,
+    );
+    _metaCache[item.path] = _MetaEntry(
+      title: item.title,
+      rating: item.rating,
+      tagCount: item.tags.length,
+      favorite: item.favorite,
+      star: item.star,
+      meta: meta,
+    );
+    while (_metaCache.length > _maxMetaCache) {
+      _metaCache.remove(_metaCache.keys.first);
+    }
+    return meta;
+  }
+
+  String _buildChipLabel(WallItemDto item) {
+    final tag = _primaryTag(item);
+    if (tag == null) {
+      return KanalibColors.ratingLabel(item.rating.trim());
+    }
+    final label = _chipTag(tag.name);
+    final count = widget.tagCounts[tag.name];
+    return count != null && count > 0 ? '$label · $count' : label;
+  }
+
+  void _paintPrimaryChip(Canvas canvas, TileRect rect, _CardMeta meta) {
+    final inset = math.min(9.0, math.max(6.0, rect.w * 0.03));
+    final label = meta.chipLabel;
     if (label.isEmpty) return;
 
     final maxTextWidth = math.max(8.0, rect.w - inset * 2 - 12);
+    final fontSize = rect.w < 160 ? 8.0 : (rect.w < 260 ? 8.8 : 9.4);
     final painter = _textPainter(
       label,
       TextStyle(
         color: const Color(0xFFF4F4F7),
-        fontSize: rect.w < 160 ? 8.0 : (rect.w < 260 ? 8.8 : 9.4),
+        fontSize: fontSize,
         fontWeight: FontWeight.w800,
         letterSpacing: 0.45,
         shadows: const <Shadow>[
@@ -1157,6 +1253,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
         ],
       ),
       maxWidth: maxTextWidth,
+      styleKey: 'chip-$fontSize',
     );
     final width = math.min(maxTextWidth + 12, painter.width + 12);
     final height = painter.height + 6;
@@ -1164,11 +1261,14 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
       Rect.fromLTWH(rect.x + inset, rect.y + inset, width, height),
       const Radius.circular(4),
     );
-    canvas.drawRRect(rrect, Paint()..color = const Color(0xAA101014));
+    canvas.drawRRect(
+      rrect,
+      _chipBackgroundPaint..color = const Color(0xAA101014),
+    );
     painter.paint(canvas, Offset(rect.x + inset + 6, rect.y + inset + 3));
   }
 
-  void _paintCardCaption(Canvas canvas, TileRect rect, WallItemDto item) {
+  void _paintCardCaption(Canvas canvas, TileRect rect, _CardMeta meta) {
     final shadeHeight = math.min(44.0, math.max(30.0, rect.h * 0.46));
     final shade = Rect.fromLTWH(
       rect.x,
@@ -1178,7 +1278,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     );
     canvas.drawRect(
       shade,
-      Paint()
+      _captionShadePaint
         ..shader = ui.Gradient.linear(
           Offset(rect.x, shade.top),
           Offset(rect.x, shade.bottom),
@@ -1186,10 +1286,10 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
         ),
     );
 
-    final indicator = _indicatorPainter(item);
+    final indicator = _indicatorPainter(meta);
     final indicatorWidth = indicator?.width ?? 0;
     final title = _textPainter(
-      _displayTitle(item),
+      meta.title,
       const TextStyle(
         color: Color(0xFFF7F7FA),
         fontSize: 11.5,
@@ -1200,6 +1300,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
         12.0,
         rect.w - 20 - (indicatorWidth > 0 ? indicatorWidth + 10 : 0),
       ),
+      styleKey: 'card-title',
     );
     final baseline = rect.bottom - 10 - title.height;
     title.paint(canvas, Offset(rect.x + 10, baseline));
@@ -1214,9 +1315,10 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     }
   }
 
-  TextPainter? _indicatorPainter(WallItemDto item) {
+  TextPainter? _indicatorPainter(_CardMeta meta) {
+    if (!meta.hasIndicator) return null;
     final spans = <InlineSpan>[];
-    if (item.favorite) {
+    if (meta.favorite) {
       spans.add(
         const TextSpan(
           text: '♥',
@@ -1224,18 +1326,18 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
         ),
       );
     }
-    if (item.star > 0) {
+    if (meta.star > 0) {
       if (spans.isNotEmpty) spans.add(const TextSpan(text: '  '));
       spans.add(
         TextSpan(
-          text: '★${item.star}',
+          text: '★${meta.star}',
           style: const TextStyle(color: KanalibColors.star),
         ),
       );
     }
-    if (spans.isEmpty) return null;
-    return TextPainter(
-      text: TextSpan(
+    return _cachedTextPainter(
+      cacheKey: 'indicator|${meta.favorite ? 1 : 0}|${meta.star}',
+      span: TextSpan(
         style: const TextStyle(
           fontSize: 10.5,
           fontWeight: FontWeight.w700,
@@ -1243,24 +1345,15 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
         ),
         children: spans,
       ),
-      textDirection: TextDirection.ltr,
-      maxLines: 1,
-    )..layout();
+    );
   }
 
   TagItemDto? _primaryTag(WallItemDto item) {
-    const priority = <String>[
-      'character',
-      'copyright',
-      'artist',
-      'general',
-      'manual',
-    ];
     TagItemDto? best;
-    var bestRank = priority.length;
+    var bestRank = _tagPriority.length;
     var bestScore = double.negativeInfinity;
     for (final tag in item.tags) {
-      final rank = priority.indexOf(tag.category);
+      final rank = _tagPriority.indexOf(tag.category);
       if (rank < 0) continue;
       if (rank < bestRank || (rank == bestRank && tag.score > bestScore)) {
         best = tag;
@@ -1282,8 +1375,8 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
 
   String _chipTag(String name) {
     final value = name
-        .replaceAll(RegExp(r'_+'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
+        .replaceAll(_underscores, ' ')
+        .replaceAll(_whitespace, ' ')
         .trim();
     return (value.isEmpty ? name : value).toUpperCase();
   }
@@ -1291,15 +1384,13 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
   String _displayTitle(WallItemDto item) {
     final title = item.title.trim();
     if (title.isNotEmpty) return title;
-    final parts = item.path.split(RegExp(r'[\\/]'));
+    final parts = item.path.split(_pathSeparators);
     return parts.isEmpty ? item.path : parts.last;
   }
 
   void _paintQuickPeek(Canvas canvas, Size size, _HoverInfo hover) {
     final item = hover.tile.item;
-    final title = item.title.isEmpty
-        ? item.path.split(RegExp(r'[\\/]')).last
-        : item.title;
+    final title = _displayTitle(item);
     final chips = <String>[
       '${item.width}×${item.height}',
       if (item.rating.isNotEmpty) KanalibColors.ratingLabel(item.rating),
@@ -1314,11 +1405,13 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
         fontWeight: FontWeight.w600,
       ),
       maxWidth: 280,
+      styleKey: 'peek-title',
     );
     final metaPainter = _textPainter(
       chips.join('   '),
       const TextStyle(color: KanalibColors.muted, fontSize: 10.5),
       maxWidth: 280,
+      styleKey: 'peek-meta',
     );
     final width = math.min(
       size.width - 24,
@@ -1338,13 +1431,12 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     );
     canvas.drawRRect(
       rrect.shift(const Offset(0, 4)),
-      Paint()..color = const Color(0x66000000),
+      _peekShadowPaint..color = const Color(0x66000000),
     );
-    canvas.drawRRect(rrect, Paint()..color = const Color(0xF016161A));
+    canvas.drawRRect(rrect, _peekFillPaint..color = const Color(0xF016161A));
     canvas.drawRRect(
       rrect.deflate(0.5),
-      Paint()
-        ..style = PaintingStyle.stroke
+      _hairlineStrongPaint
         ..color = KanalibColors.hairlineStrong
         ..strokeWidth = 1,
     );
@@ -1368,13 +1460,12 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     );
     canvas.drawRRect(
       rrect,
-      Paint()
+      _pillFillPaint
         ..color = const Color(0xCC0C0C0E).withValues(alpha: 0.82 * opacity),
     );
     canvas.drawRRect(
       rrect.deflate(0.5),
-      Paint()
-        ..style = PaintingStyle.stroke
+      _hairlineStrongPaint
         ..strokeWidth = 1
         ..color = KanalibColors.hairlineStrong.withValues(alpha: opacity),
     );
@@ -1389,6 +1480,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
       ),
       maxWidth: width,
       align: TextAlign.center,
+      styleKey: 'zoom-pill',
     );
     painter.paint(
       canvas,
@@ -1404,16 +1496,87 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     TextStyle style, {
     double maxWidth = double.infinity,
     TextAlign align = TextAlign.left,
+    String styleKey = '',
+  }) => _cachedTextPainter(
+    cacheKey: '${styleKey.isEmpty ? style.hashCode : styleKey}\u0000$text',
+    span: TextSpan(text: text, style: style),
+    maxWidth: maxWidth,
+    align: align,
+  );
+
+  TextPainter _cachedTextPainter({
+    required String cacheKey,
+    required TextSpan span,
+    double maxWidth = double.infinity,
+    TextAlign align = TextAlign.left,
   }) {
+    final widthBucket = _widthBucket(maxWidth);
+    final key = '$cacheKey\u0000$widthBucket\u0000${align.index}';
+    final cached = _painterCache.remove(key);
+    if (cached != null) {
+      _painterCache[key] = cached;
+      return cached;
+    }
     final painter = TextPainter(
-      text: TextSpan(text: text, style: style),
+      text: span,
       textDirection: TextDirection.ltr,
       textAlign: align,
       maxLines: 1,
       ellipsis: '…',
-    )..layout(maxWidth: maxWidth);
+    )..layout(maxWidth: widthBucket <= 0 ? double.infinity : widthBucket);
+    _painterCache[key] = painter;
+    while (_painterCache.length > _maxPainterCache) {
+      final oldest = _painterCache.keys.first;
+      _painterCache.remove(oldest)?.dispose();
+    }
     return painter;
   }
+
+  double _widthBucket(double maxWidth) {
+    if (!maxWidth.isFinite) return 0;
+    return math.max(8.0, (maxWidth / 8).floor() * 8.0);
+  }
+}
+
+class _CardMeta {
+  const _CardMeta({
+    required this.chipLabel,
+    required this.title,
+    required this.favorite,
+    required this.star,
+  });
+
+  final String chipLabel;
+  final String title;
+  final bool favorite;
+  final int star;
+
+  bool get hasIndicator => favorite || star > 0;
+}
+
+class _MetaEntry {
+  const _MetaEntry({
+    required this.title,
+    required this.rating,
+    required this.tagCount,
+    required this.favorite,
+    required this.star,
+    required this.meta,
+  });
+
+  final String title;
+  final String rating;
+  final int tagCount;
+  final bool favorite;
+  final int star;
+  final _CardMeta meta;
+
+  bool matches(WallItemDto item) =>
+      title == item.title &&
+      rating == item.rating &&
+      tagCount == item.tags.length &&
+      favorite == item.favorite &&
+      star == item.star;
 }
 
 class _WallPainter extends CustomPainter {

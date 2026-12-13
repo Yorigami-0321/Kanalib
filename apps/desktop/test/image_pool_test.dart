@@ -72,6 +72,90 @@ void main() {
       });
     },
   );
+
+  testWidgets('resolvePath caches the first existing candidate per tier', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final dir = await Directory.systemTemp.createTemp(
+        'kanalib-pool-path-cache',
+      );
+      addTearDown(() => dir.delete(recursive: true));
+      final thumb = '${dir.path}${Platform.pathSeparator}thumb-256.png';
+      final item = await _writePngItem(dir, 'original.png', thumb256: thumb);
+      final pool = WallImagePool();
+      addTearDown(pool.dispose);
+
+      expect(pool.resolvePath(item, 't256'), item.path);
+
+      await File(thumb).writeAsBytes(await _pngBytes());
+      expect(
+        pool.resolvePath(item, 't256'),
+        item.path,
+        reason: 'cached resolution must not hit the filesystem again',
+      );
+
+      pool.clear();
+      expect(pool.resolvePath(item, 't256'), thumb);
+    });
+  });
+
+  testWidgets('decode queue is bounded and evicts the oldest requests', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final dir = await Directory.systemTemp.createTemp('kanalib-pool-queue');
+      addTearDown(() => dir.delete(recursive: true));
+      final items = <WallItemDto>[
+        for (var index = 0; index < 8; index += 1)
+          _item(dir, 'queued-$index.png'),
+      ];
+      final pool = WallImagePool(maxConcurrentDecodes: 0, maxQueuedDecodes: 4);
+
+      final futures = <Future<ui.Image?>>[
+        for (final item in items) pool.load(item, 't256'),
+      ];
+      final completed = List<bool>.filled(items.length, false);
+      for (var index = 0; index < futures.length; index += 1) {
+        futures[index].then((_) => completed[index] = true);
+      }
+
+      expect(pool.queuedDecodeCount, 4);
+      expect(pool.debugQueuedPaths.last, items.last.path);
+      for (var index = 0; index < 4; index += 1) {
+        expect(await futures[index], isNull);
+      }
+      await Future<void>.delayed(Duration.zero);
+      for (var index = 4; index < 8; index += 1) {
+        expect(completed[index], isFalse);
+      }
+
+      pool.dispose();
+      for (var index = 4; index < 8; index += 1) {
+        expect(await futures[index], isNull);
+      }
+    });
+  });
+}
+
+WallItemDto _item(Directory dir, String name) {
+  final path = '${dir.path}${Platform.pathSeparator}$name';
+  return WallItemDto(
+    id: path,
+    path: path,
+    title: name,
+    width: 4,
+    height: 4,
+    group: '',
+    rating: '',
+    star: 0,
+    favorite: false,
+    bytes: BigInt.zero,
+    mtime: BigInt.zero,
+    tags: const <TagItemDto>[],
+    metadataJson: '{}',
+    libraryRoot: dir.path,
+  );
 }
 
 Future<WallItemDto> _writePngItem(

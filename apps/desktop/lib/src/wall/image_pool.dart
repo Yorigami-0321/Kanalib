@@ -13,10 +13,12 @@ class WallImagePool extends ChangeNotifier {
   WallImagePool({
     this.maxBytes = 384 * 1024 * 1024,
     this.maxConcurrentDecodes = 6,
+    this.maxQueuedDecodes = 48,
   });
 
   final int maxBytes;
   final int maxConcurrentDecodes;
+  final int maxQueuedDecodes;
 
   final LinkedHashMap<_ImageKey, _PoolEntry> _cache =
       LinkedHashMap<_ImageKey, _PoolEntry>();
@@ -24,6 +26,7 @@ class WallImagePool extends ChangeNotifier {
       <_ImageKey, Completer<ui.Image?>>{};
   final List<_DecodeTask> _queue = <_DecodeTask>[];
   final Set<_ImageKey> _failed = <_ImageKey>{};
+  final Map<String, String> _pathCache = <String, String>{};
 
   int _bytes = 0;
   int _active = 0;
@@ -31,9 +34,24 @@ class WallImagePool extends ChangeNotifier {
 
   int get cacheBytes => _bytes;
   int get cacheCount => _cache.length;
+  int get queuedDecodeCount => _queue.length;
+
+  @visibleForTesting
+  List<String> get debugQueuedPaths =>
+      _queue.map((task) => task.item.path).toList(growable: false);
 
   /// Best local file for the requested tier.
   String resolvePath(WallItemDto item, String tier) {
+    final cacheKey = _pathKey(item, tier);
+    final cached = _pathCache[cacheKey];
+    if (cached != null) return cached;
+
+    final resolved = _resolveUncached(item, tier);
+    _pathCache[cacheKey] = resolved;
+    return resolved;
+  }
+
+  String _resolveUncached(WallItemDto item, String tier) {
     switch (tier) {
       case 't256':
         return firstExistingImagePath(<String?>[
@@ -55,6 +73,10 @@ class WallImagePool extends ChangeNotifier {
         ]);
     }
   }
+
+  String _pathKey(WallItemDto item, String tier) =>
+      '${item.path}\u0000${item.thumb256 ?? ''}\u0000${item.thumb512 ?? ''}'
+      '\u0000$tier';
 
   int targetMaxDim(String tier) {
     switch (tier) {
@@ -103,7 +125,7 @@ class WallImagePool extends ChangeNotifier {
 
     final completer = Completer<ui.Image?>();
     _inflight[key] = completer;
-    _queue.add(_DecodeTask(key, item));
+    _enqueue(_DecodeTask(key, item, tier));
     _pump();
     return completer.future;
   }
@@ -116,6 +138,7 @@ class WallImagePool extends ChangeNotifier {
     }
     _cache.clear();
     _failed.clear();
+    _pathCache.clear();
     _bytes = 0;
     if (!_disposed) notifyListeners();
   }
@@ -143,9 +166,20 @@ class WallImagePool extends ChangeNotifier {
   void _pump() {
     if (_disposed) return;
     while (_active < maxConcurrentDecodes && _queue.isNotEmpty) {
-      final task = _queue.removeAt(0);
+      final task = _queue.removeLast();
       _active += 1;
       unawaited(_run(task));
+    }
+  }
+
+  void _enqueue(_DecodeTask task) {
+    _queue.add(task);
+    while (_queue.length > maxQueuedDecodes) {
+      final evicted = _queue.removeAt(0);
+      final completer = _inflight.remove(evicted.key);
+      if (completer != null && !completer.isCompleted) {
+        completer.complete(null);
+      }
     }
   }
 
@@ -158,6 +192,7 @@ class WallImagePool extends ChangeNotifier {
       }
       image = await _decode(key, task.item);
     } catch (_) {
+      _pathCache.remove(_pathKey(task.item, task.tier));
       final original = task.item.path;
       if (original.isNotEmpty &&
           original != key.filePath &&
@@ -266,6 +301,7 @@ class WallImagePool extends ChangeNotifier {
       }
     }
     _queue.clear();
+    _pathCache.clear();
     for (final entry in _cache.values) {
       entry.image.dispose();
     }
@@ -300,8 +336,9 @@ class _PoolEntry {
 }
 
 class _DecodeTask {
-  const _DecodeTask(this.key, this.item);
+  const _DecodeTask(this.key, this.item, this.tier);
 
   final _ImageKey key;
   final WallItemDto item;
+  final String tier;
 }

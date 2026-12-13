@@ -24,6 +24,14 @@ pub(crate) struct Runtime {
     revision: AtomicU64,
     last_fingerprint: AtomicU64,
     rules_generation: AtomicU64,
+    summary_cache: Mutex<Option<CachedSummary>>,
+}
+
+#[derive(Clone)]
+struct CachedSummary {
+    revision: u64,
+    rules_generation: u64,
+    summary: LibrarySummaryDto,
 }
 
 static RUNTIME: Mutex<Option<Arc<Runtime>>> = Mutex::new(None);
@@ -51,6 +59,47 @@ impl Runtime {
 
     pub(crate) fn bump_revision(&self) {
         self.revision.fetch_add(1, AtomicOrdering::SeqCst);
+    }
+
+    fn cached_summary(
+        &self,
+        revision: u64,
+        rules_generation: u64,
+    ) -> Result<Option<LibrarySummaryDto>> {
+        let guard = self
+            .summary_cache
+            .lock()
+            .map_err(|_| anyhow!("summary cache lock poisoned"))?;
+        Ok(guard
+            .as_ref()
+            .filter(|cached| {
+                cached.revision == revision && cached.rules_generation == rules_generation
+            })
+            .map(|cached| cached.summary.clone()))
+    }
+
+    fn store_summary(
+        &self,
+        revision: u64,
+        rules_generation: u64,
+        summary: &LibrarySummaryDto,
+    ) -> Result<()> {
+        let mut guard = self
+            .summary_cache
+            .lock()
+            .map_err(|_| anyhow!("summary cache lock poisoned"))?;
+        *guard = Some(CachedSummary {
+            revision,
+            rules_generation,
+            summary: summary.clone(),
+        });
+        Ok(())
+    }
+
+    fn clear_caches(&self) {
+        if let Ok(mut guard) = self.summary_cache.lock() {
+            *guard = None;
+        }
     }
 
     pub(crate) fn observe_revision(
@@ -110,20 +159,6 @@ fn revision_fingerprint(
     hash
 }
 
-struct LibrarySnapshot {
-    assets: Vec<Asset>,
-    roots: Vec<String>,
-    can_undo: bool,
-    undo_label: Option<String>,
-    scanning: bool,
-    status_text: String,
-    shared_revision: u64,
-    scan_phase: ScanPhase,
-    scan_done: usize,
-    scan_total: usize,
-    scan_summary_files: Option<u64>,
-}
-
 pub(crate) struct StatusSnapshot {
     pub(crate) can_undo: bool,
     pub(crate) undo_label: Option<String>,
@@ -132,48 +167,22 @@ pub(crate) struct StatusSnapshot {
     pub(crate) asset_count: usize,
     pub(crate) scanning: bool,
     pub(crate) scan_done: usize,
-}
-
-fn snapshot(state: &AppState) -> Result<LibrarySnapshot> {
-    let shared = state
-        .shared
-        .lock()
-        .map_err(|_| anyhow!("library state lock poisoned"))?;
-    let assets = shared
-        .assets
-        .read()
-        .map_err(|_| anyhow!("asset list lock poisoned"))?
-        .clone();
-    let base = LibrarySnapshot {
-        assets,
-        roots: shared
-            .roots
-            .iter()
-            .map(|root| root.to_string_lossy().to_string())
-            .collect(),
-        can_undo: false,
-        undo_label: None,
-        scanning: shared.scanning,
-        status_text: shared.status.text().to_string(),
-        shared_revision: shared.revision,
-        scan_phase: shared.scan_progress.phase,
-        scan_done: shared.scan_progress.done,
-        scan_total: shared.scan_progress.total,
-        scan_summary_files: shared
-            .scan_summary
-            .as_ref()
-            .map(|summary| u64::try_from(summary.files).unwrap_or(u64::MAX)),
-    };
-    drop(shared);
-    Ok(LibrarySnapshot {
-        can_undo: state.can_undo(),
-        undo_label: state.peek_undo_label(),
-        ..base
-    })
+    pub(crate) scan_phase: ScanPhase,
+    pub(crate) scan_total: usize,
+    pub(crate) scan_summary_files: Option<u64>,
 }
 
 fn status_snapshot(state: &AppState) -> Result<StatusSnapshot> {
-    let (shared_revision, asset_count, scanning, scan_done, status_text) = {
+    let (
+        shared_revision,
+        asset_count,
+        scanning,
+        status_text,
+        scan_phase,
+        scan_done,
+        scan_total,
+        scan_summary_files,
+    ) = {
         let shared = state
             .shared
             .lock()
@@ -187,8 +196,14 @@ fn status_snapshot(state: &AppState) -> Result<StatusSnapshot> {
             shared.revision,
             asset_count,
             shared.scanning,
-            shared.scan_progress.done,
             shared.status.text().to_string(),
+            shared.scan_progress.phase,
+            shared.scan_progress.done,
+            shared.scan_progress.total,
+            shared
+                .scan_summary
+                .as_ref()
+                .map(|summary| u64::try_from(summary.files).unwrap_or(u64::MAX)),
         )
     };
     Ok(StatusSnapshot {
@@ -199,6 +214,9 @@ fn status_snapshot(state: &AppState) -> Result<StatusSnapshot> {
         asset_count,
         scanning,
         scan_done,
+        scan_phase,
+        scan_total,
+        scan_summary_files,
     })
 }
 
@@ -229,16 +247,6 @@ fn blocked_by_rules(config: &RuleConfig, asset: &Asset) -> bool {
         height: asset.height,
     };
     screen_web(config, &subject).decision == Decision::Block
-}
-
-fn visible_assets(assets: Vec<Asset>, rules: Option<&RuleConfig>) -> Vec<Asset> {
-    match rules {
-        Some(config) => assets
-            .into_iter()
-            .filter(|asset| !blocked_by_rules(config, asset))
-            .collect(),
-        None => assets,
-    }
 }
 
 fn path_string(path: &Path) -> String {
@@ -356,22 +364,22 @@ fn compare_keys(left: &SortKey, right: &SortKey) -> Ordering {
     }
 }
 
-fn sort_assets(assets: &mut Vec<Asset>, query: &WallQueryDto) {
+fn sort_indices(indices: &mut Vec<usize>, assets: &[Asset], query: &WallQueryDto) {
     let mode = sort_mode(&query.sort);
-    let mut entries = std::mem::take(assets)
+    let mut entries = std::mem::take(indices)
         .into_iter()
-        .map(|asset| (sort_key(&asset, mode, query.seed), asset))
+        .map(|index| (sort_key(&assets[index], mode, query.seed), index))
         .collect::<Vec<_>>();
-    entries.sort_by(|(left_key, left_asset), (right_key, right_asset)| {
-        let ordering =
-            compare_keys(left_key, right_key).then_with(|| left_asset.path.cmp(&right_asset.path));
+    entries.sort_by(|(left_key, left_index), (right_key, right_index)| {
+        let ordering = compare_keys(left_key, right_key)
+            .then_with(|| assets[*left_index].path.cmp(&assets[*right_index].path));
         if query.ascending {
             ordering
         } else {
             ordering.reverse()
         }
     });
-    assets.extend(entries.into_iter().map(|(_, asset)| asset));
+    indices.extend(entries.into_iter().map(|(_, index)| index));
 }
 
 fn add_bucket(map: &mut HashMap<String, BucketAccumulator>, key: String, asset: &Asset) {
@@ -438,58 +446,96 @@ fn tag_facets(map: HashMap<(String, String), TagAccumulator>) -> Vec<TagFacetDto
     facets
 }
 
-fn summary_for(rt: &Runtime, snapshot: LibrarySnapshot) -> Result<LibrarySummaryDto> {
-    let LibrarySnapshot {
-        assets,
-        roots,
-        can_undo,
-        undo_label,
-        scanning,
-        status_text,
-        shared_revision,
-        scan_done,
-        ..
-    } = snapshot;
-    let asset_count = assets.len();
-    let rules = rt.rule_config()?;
-    let visible = visible_assets(assets, rules.as_deref());
-
-    let mut favorite_count = 0_u32;
-    let mut ratings = HashMap::new();
-    let mut groups = HashMap::new();
-    let mut tags = HashMap::new();
-    for asset in &visible {
-        if asset.favorite {
-            favorite_count = favorite_count.saturating_add(1);
-        }
-        if !asset.rating.is_empty() {
-            add_bucket(&mut ratings, asset.rating.to_uppercase(), asset);
-        }
-        if !asset.group.is_empty() {
-            add_bucket(&mut groups, asset.group.clone(), asset);
-        }
-        let mut seen = HashSet::new();
-        for tag in asset.all_tags() {
-            if !seen.insert((tag.tag.clone(), tag.category.clone())) {
-                continue;
-            }
-            add_tag(&mut tags, &tag.tag, &tag.category, asset);
-        }
+fn summary_for(rt: &Runtime) -> Result<LibrarySummaryDto> {
+    let status = status_snapshot(&rt.state)?;
+    let rules_generation = rt.rules_generation.load(AtomicOrdering::SeqCst);
+    let observed = rt.observe_revision(
+        status.shared_revision,
+        status.asset_count,
+        status.scanning,
+        status.scan_done,
+    );
+    if let Some(cached) = rt.cached_summary(observed, rules_generation)? {
+        return Ok(cached);
     }
 
-    Ok(LibrarySummaryDto {
-        total_items: u32::try_from(visible.len()).unwrap_or(u32::MAX),
-        favorite_count,
-        roots,
-        rating_counts: bucket_facets(ratings),
-        group_facets: bucket_facets(groups),
-        tag_facets: tag_facets(tags),
-        can_undo,
-        undo_label,
-        scanning,
-        status_text,
-        revision: rt.observe_revision(shared_revision, asset_count, scanning, scan_done),
-    })
+    let rules = rt.rule_config()?;
+    let (summary, revision) = {
+        let shared = rt
+            .state
+            .shared
+            .lock()
+            .map_err(|_| anyhow!("library state lock poisoned"))?;
+        let assets = shared
+            .assets
+            .read()
+            .map_err(|_| anyhow!("asset list lock poisoned"))?;
+        let revision = rt.observe_revision(
+            shared.revision,
+            assets.len(),
+            shared.scanning,
+            shared.scan_progress.done,
+        );
+        let roots = shared
+            .roots
+            .iter()
+            .map(|root| root.to_string_lossy().to_string())
+            .collect::<Vec<_>>();
+        let scanning = shared.scanning;
+        let status_text = shared.status.text().to_string();
+
+        let mut total_items = 0_u32;
+        let mut favorite_count = 0_u32;
+        let mut ratings = HashMap::new();
+        let mut groups = HashMap::new();
+        let mut tags = HashMap::new();
+        for asset in assets.iter() {
+            if rules
+                .as_deref()
+                .is_some_and(|config| blocked_by_rules(config, asset))
+            {
+                continue;
+            }
+            total_items = total_items.saturating_add(1);
+            if asset.favorite {
+                favorite_count = favorite_count.saturating_add(1);
+            }
+            if !asset.rating.is_empty() {
+                add_bucket(&mut ratings, asset.rating.to_uppercase(), asset);
+            }
+            if !asset.group.is_empty() {
+                add_bucket(&mut groups, asset.group.clone(), asset);
+            }
+            let mut seen = HashSet::new();
+            for tag in asset.all_tags() {
+                if !seen.insert((tag.tag.clone(), tag.category.clone())) {
+                    continue;
+                }
+                add_tag(&mut tags, &tag.tag, &tag.category, asset);
+            }
+        }
+
+        (
+            LibrarySummaryDto {
+                total_items,
+                favorite_count,
+                roots,
+                rating_counts: bucket_facets(ratings),
+                group_facets: bucket_facets(groups),
+                tag_facets: tag_facets(tags),
+                can_undo: status.can_undo,
+                undo_label: status.undo_label,
+                scanning,
+                status_text,
+                revision,
+            },
+            revision,
+        )
+    };
+    if rt.rules_generation.load(AtomicOrdering::SeqCst) == rules_generation {
+        rt.store_summary(revision, rules_generation, &summary)?;
+    }
+    Ok(summary)
 }
 
 fn phase_key(phase: ScanPhase) -> &'static str {
@@ -505,30 +551,23 @@ fn phase_key(phase: ScanPhase) -> &'static str {
     }
 }
 
-fn scan_status_for(rt: &Runtime, snapshot: LibrarySnapshot) -> ScanStatusDto {
-    let LibrarySnapshot {
-        assets,
-        scanning,
-        status_text,
-        shared_revision,
-        scan_phase,
-        scan_done,
-        scan_total,
-        scan_summary_files,
-        ..
-    } = snapshot;
-    let asset_count = assets.len();
-    let total = u64::try_from(scan_total).unwrap_or(u64::MAX);
-    let processed = u64::try_from(scan_done).unwrap_or(u64::MAX);
-    let discovered = scan_summary_files.unwrap_or(total).max(total);
+fn scan_status_for(rt: &Runtime, status: &StatusSnapshot) -> ScanStatusDto {
+    let total = u64::try_from(status.scan_total).unwrap_or(u64::MAX);
+    let processed = u64::try_from(status.scan_done).unwrap_or(u64::MAX);
+    let discovered = status.scan_summary_files.unwrap_or(total).max(total);
     ScanStatusDto {
-        scanning,
-        phase: phase_key(scan_phase).to_string(),
+        scanning: status.scanning,
+        phase: phase_key(status.scan_phase).to_string(),
         discovered,
         processed,
         total,
-        status_text,
-        revision: rt.observe_revision(shared_revision, asset_count, scanning, scan_done),
+        status_text: status.status_text.clone(),
+        revision: rt.observe_revision(
+            status.shared_revision,
+            status.asset_count,
+            status.scanning,
+            status.scan_done,
+        ),
     }
 }
 
@@ -553,8 +592,7 @@ fn init_library_impl(
     if let Some(rt) = slot.as_ref()
         && !force
     {
-        let snapshot = snapshot(&rt.state)?;
-        return summary_for(rt, snapshot);
+        return summary_for(rt);
     }
     if let Some(old) = slot.take() {
         old.state.stop();
@@ -586,14 +624,14 @@ fn init_library_impl(
         revision: AtomicU64::new(1),
         last_fingerprint: AtomicU64::new(0),
         rules_generation: AtomicU64::new(0),
+        summary_cache: Mutex::new(None),
     });
     log::info!(
         "kanalib-ffi library initialized at {}",
         rt.state.data_dir().display()
     );
-    let snapshot = snapshot(&rt.state)?;
     *slot = Some(rt.clone());
-    summary_for(&rt, snapshot)
+    summary_for(&rt)
 }
 
 pub fn init_library(
@@ -614,64 +652,86 @@ pub(crate) fn init_library_with_data_root(
 
 pub fn get_library_summary() -> Result<LibrarySummaryDto> {
     let rt = runtime()?;
-    let snapshot = snapshot(&rt.state)?;
-    summary_for(&rt, snapshot)
+    summary_for(&rt)
+}
+
+fn matches_query(asset: &Asset, query: &WallQueryDto, parsed: Option<&SearchQuery>) -> bool {
+    if query.favorite_only && !asset.favorite {
+        return false;
+    }
+    if let Some(rating) = query.rating.as_deref()
+        && !asset.rating.eq_ignore_ascii_case(rating)
+    {
+        return false;
+    }
+    if let Some(group) = query.group.as_deref()
+        && !asset.group.eq_ignore_ascii_case(group)
+    {
+        return false;
+    }
+    if let Some(tag) = query.tag.as_deref()
+        && !asset
+            .all_tags()
+            .any(|hit| hit.tag.eq_ignore_ascii_case(tag))
+    {
+        return false;
+    }
+    if let Some(parsed) = parsed
+        && !parsed.matches(asset, None, None)
+    {
+        return false;
+    }
+    true
 }
 
 pub fn query_wall(query: WallQueryDto) -> Result<WallPageDto> {
     let rt = runtime()?;
-    let snapshot = snapshot(&rt.state)?;
-    let LibrarySnapshot {
-        assets,
-        shared_revision,
-        scanning,
-        scan_done,
-        ..
-    } = snapshot;
-    let asset_count = assets.len();
     let parsed = query.q.as_deref().map(SearchQuery::parse);
     let rules = rt.rule_config()?;
-    let mut visible = visible_assets(assets, rules.as_deref());
-    visible.retain(|asset| {
-        if query.favorite_only && !asset.favorite {
-            return false;
-        }
-        if let Some(rating) = query.rating.as_deref()
-            && !asset.rating.eq_ignore_ascii_case(rating)
+    let shared = rt
+        .state
+        .shared
+        .lock()
+        .map_err(|_| anyhow!("library state lock poisoned"))?;
+    let assets = shared
+        .assets
+        .read()
+        .map_err(|_| anyhow!("asset list lock poisoned"))?;
+    let revision = rt.observe_revision(
+        shared.revision,
+        assets.len(),
+        shared.scanning,
+        shared.scan_progress.done,
+    );
+
+    let mut visible = Vec::new();
+    for (index, asset) in assets.iter().enumerate() {
+        if rules
+            .as_deref()
+            .is_some_and(|config| blocked_by_rules(config, asset))
         {
-            return false;
+            continue;
         }
-        if let Some(group) = query.group.as_deref()
-            && !asset.group.eq_ignore_ascii_case(group)
-        {
-            return false;
+        if !matches_query(asset, &query, parsed.as_ref()) {
+            continue;
         }
-        if let Some(tag) = query.tag.as_deref()
-            && !asset
-                .all_tags()
-                .any(|hit| hit.tag.eq_ignore_ascii_case(tag))
-        {
-            return false;
-        }
-        if let Some(parsed) = &parsed
-            && !parsed.matches(asset, None, None)
-        {
-            return false;
-        }
-        true
-    });
+        visible.push(index);
+    }
     let total = visible.len();
-    sort_assets(&mut visible, &query);
+    sort_indices(&mut visible, &assets, &query);
     let offset = query.offset as usize;
     let limit = query.limit as usize;
     let start = offset.min(total);
     let end = start.saturating_add(limit).min(total);
-    let items = visible[start..end].iter().map(asset_to_dto).collect();
+    let items = visible[start..end]
+        .iter()
+        .map(|index| asset_to_dto(&assets[*index]))
+        .collect();
     Ok(WallPageDto {
         items,
         total: u32::try_from(total).unwrap_or(u32::MAX),
         has_more: end < total,
-        revision: rt.observe_revision(shared_revision, asset_count, scanning, scan_done),
+        revision,
     })
 }
 
@@ -695,8 +755,8 @@ pub fn get_item_detail(path: String) -> Result<Option<WallItemDto>> {
 
 pub fn get_scan_status() -> Result<ScanStatusDto> {
     let rt = runtime()?;
-    let snapshot = snapshot(&rt.state)?;
-    Ok(scan_status_for(&rt, snapshot))
+    let status = status_snapshot(&rt.state)?;
+    Ok(scan_status_for(&rt, &status))
 }
 
 pub fn reload_rules(rules_file: Option<String>) -> Result<LibrarySummaryDto> {
@@ -712,8 +772,8 @@ pub fn reload_rules(rules_file: Option<String>) -> Result<LibrarySummaryDto> {
     rt.rules_generation.fetch_add(1, AtomicOrdering::SeqCst);
     log::info!("kanalib-ffi rules reloaded");
     rt.bump_revision();
-    let snapshot = snapshot(&rt.state)?;
-    summary_for(&rt, snapshot)
+    rt.clear_caches();
+    summary_for(&rt)
 }
 
 pub fn shutdown_library() -> Result<()> {
