@@ -10,11 +10,18 @@ use kanalib_core::model::TagHit;
 use super::actions::{
     add_tag, get_setting, remove_tag, set_favorite, set_setting, set_star, undo_last,
 };
+use super::backup::{get_data_paths, get_diagnostics_report};
 use super::library::{
-    get_item_detail, get_library_summary, get_scan_status, init_library_with_data_root, query_wall,
-    reload_rules, runtime, shutdown_library,
+    get_item_detail, get_library_summary, get_scan_status, get_status_bar_snapshot,
+    init_library_with_data_root, query_wall, reload_rules, runtime, shutdown_library,
 };
-use super::types::{LibrarySummaryDto, WallPageDto, WallQueryDto};
+use super::saved_searches::{
+    delete_saved_search, list_saved_searches, rename_saved_search, reorder_saved_searches,
+    save_saved_search, set_saved_search_pinned, update_saved_search,
+};
+use super::settings::{get_cache_stats, get_ignore_rules, list_protected_paths};
+use super::sources::{list_sources, set_source_alias};
+use super::types::{LibrarySummaryDto, SavedSearchViewDto, WallPageDto, WallQueryDto};
 
 static TEST_SERIAL: Mutex<()> = Mutex::new(());
 
@@ -649,4 +656,175 @@ fn paginated_query_matches_full_result_exactly() {
         }
         assert_eq!(combined, full.items, "page size {page_size}");
     }
+}
+
+#[test]
+fn status_bar_snapshot_reads_shared_counts() {
+    let _fixture = test_library("status-bar");
+
+    let status = get_status_bar_snapshot().expect("status bar snapshot");
+    assert_eq!(status.total, 6);
+    assert_eq!(status.tagged + status.untagged, status.total);
+    assert_eq!(status.failed, 0);
+    assert_eq!(status.damaged, 0);
+    assert!(!status.scanning);
+    assert!(!status.phase.is_empty());
+    assert_eq!(status.undo_depth, 0);
+    assert!(status.undo_label.is_none());
+    assert!(status.last_error.is_none());
+    assert!(status.pending_restore_hint.is_none());
+    assert!(status.revision > 0);
+}
+
+#[test]
+fn query_wall_uses_fts_text_and_filter_kind() {
+    let fixture = test_library("fts-filter");
+    let _ = &fixture;
+
+    let mut query = base_query();
+    query.q = Some("sunset".to_string());
+    assert_eq!(
+        names(&query_wall(query).unwrap()),
+        vec!["alpha.jpg", "beta.jpg", "epsilon.jpg"]
+    );
+
+    let mut query = base_query();
+    query.q = Some("sunset -blue".to_string());
+    assert_eq!(
+        names(&query_wall(query).unwrap()),
+        vec!["beta.jpg", "epsilon.jpg"]
+    );
+
+    let rt = runtime().expect("runtime");
+    {
+        let shared = rt.state.shared.lock().expect("shared");
+        let mut assets = shared.assets.write().expect("assets");
+        let zeta = assets
+            .iter_mut()
+            .find(|asset| asset.title() == "zeta.jpg")
+            .expect("zeta asset");
+        zeta.tagged = false;
+    }
+
+    let mut query = base_query();
+    query.filter_kind = Some("untagged".to_string());
+    assert_eq!(names(&query_wall(query).unwrap()), vec!["zeta.jpg"]);
+
+    let mut query = base_query();
+    query.filter_kind = Some("damaged".to_string());
+    assert!(query_wall(query).unwrap().items.is_empty());
+}
+
+#[test]
+fn query_wall_resolves_tag_aliases() {
+    let _fixture = test_library("tag-aliases");
+    let rt = runtime().expect("runtime");
+    let merged = rt
+        .state
+        .merge_tags("blue", "azure")
+        .expect("merge blue into azure");
+    assert!(merged > 0, "fixture should contain blue tags");
+    rt.bump_revision();
+
+    let mut query = base_query();
+    query.tag = Some("blue".to_string());
+    assert_eq!(
+        names(&query_wall(query).unwrap()),
+        vec!["alpha.jpg", "delta.jpg"]
+    );
+
+    let mut query = base_query();
+    query.q = Some("tag:blue".to_string());
+    assert_eq!(
+        names(&query_wall(query).unwrap()),
+        vec!["alpha.jpg", "delta.jpg"]
+    );
+
+    let mut query = base_query();
+    query.q = Some("blue".to_string());
+    assert_eq!(
+        names(&query_wall(query).unwrap()),
+        vec!["alpha.jpg", "delta.jpg"]
+    );
+}
+
+#[test]
+fn saved_search_crud_roundtrip() {
+    let _fixture = test_library("saved-searches");
+    assert!(list_saved_searches().expect("empty list").is_empty());
+
+    let saved = save_saved_search(
+        "Favorites".to_string(),
+        "favorites".to_string(),
+        None,
+        String::new(),
+        None,
+    )
+    .expect("save saved search");
+    assert_eq!(saved.name, "Favorites");
+    assert_eq!(saved.filter_kind, "favorites");
+    assert_eq!(list_saved_searches().expect("list").len(), 1);
+
+    let view = SavedSearchViewDto {
+        sort_key: "time".to_string(),
+        sort_ascending: false,
+        view_mode: "grid".to_string(),
+        pane_mode: "single".to_string(),
+        show_sidebar: false,
+        show_extensions: true,
+    };
+    let updated = update_saved_search(
+        saved.id,
+        "tag".to_string(),
+        Some("sunset".to_string()),
+        "tag:sunset".to_string(),
+        Some(view.clone()),
+    )
+    .expect("update saved search");
+    assert_eq!(updated.filter_kind, "tag");
+    assert_eq!(updated.filter_value.as_deref(), Some("sunset"));
+    assert_eq!(updated.view, view);
+
+    let renamed = rename_saved_search(saved.id, "Top sunset".to_string()).expect("rename");
+    assert_eq!(renamed.name, "Top sunset");
+    let pinned = set_saved_search_pinned(saved.id, true).expect("pin");
+    assert!(pinned.pinned);
+    reorder_saved_searches(vec![saved.id]).expect("reorder");
+    delete_saved_search(saved.id).expect("delete");
+    assert!(list_saved_searches().expect("list after delete").is_empty());
+}
+
+#[test]
+fn sources_cache_ignore_protected_paths_and_diagnostics_are_exposed() {
+    let fixture = test_library("settings-ffi");
+    let root = fixture.images.to_string_lossy().to_string();
+
+    let sources = list_sources().expect("sources");
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].kind, "local");
+    assert_eq!(sources[0].id, None);
+    assert!(!sources[0].has_api_key);
+    assert!(!sources[0].read_only);
+
+    set_source_alias(root, "My Library".to_string()).expect("set alias");
+    let sources = list_sources().expect("sources after alias");
+    assert_eq!(sources[0].alias.as_deref(), Some("My Library"));
+
+    let cache = get_cache_stats().expect("cache stats");
+    assert!(cache.files > 0);
+
+    let rules = get_ignore_rules().expect("ignore rules");
+    assert!(rules.paths.is_empty());
+    assert!(rules.sha1.is_empty());
+    assert!(rules.globs.is_empty());
+    assert!(list_protected_paths().expect("protected paths").is_empty());
+
+    let paths = get_data_paths().expect("data paths");
+    let data_dir = fixture.root.join(".kanalib");
+    assert_eq!(PathBuf::from(&paths.data_dir), data_dir);
+    assert_eq!(PathBuf::from(&paths.db_path), data_dir.join("kanalib.db"));
+
+    let report = get_diagnostics_report().expect("diagnostics report");
+    assert!(report.contains("Kanalib"));
+    assert!(report.contains("数据目录"));
 }

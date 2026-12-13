@@ -80,6 +80,15 @@ pub struct WallQueryDto {
     pub seed: i64,
     pub offset: u32,
     pub limit: u32,
+    /// `all` / `untagged` / `failed` / `damaged`；空值与 `all` 等价。
+    #[serde(default)]
+    pub filter_kind: Option<String>,
+    /// 只显示该本地来源根目录下的资产。
+    #[serde(default)]
+    pub source_root: Option<String>,
+    /// 只显示该手动相册中的资产。
+    #[serde(default)]
+    pub collection_id: Option<i64>,
 }
 
 /// One page of wall items plus enough metadata for infinite scrolling.
@@ -111,4 +120,265 @@ pub struct ActionResultDto {
     pub undo_label: Option<String>,
     pub message: String,
     pub revision: u64,
+}
+
+/// 轻量状态栏快照；直接从 `Shared` 计数与扫描进度读取，不克隆资产列表。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StatusBarSnapshotDto {
+    pub total: u32,
+    pub tagged: u32,
+    pub untagged: u32,
+    pub failed: u32,
+    pub damaged: u32,
+    pub scanning: bool,
+    pub phase: String,
+    pub discovered: u64,
+    pub processed: u64,
+    pub scan_total: u64,
+    pub status_text: String,
+    pub undo_depth: u32,
+    pub undo_label: Option<String>,
+    pub last_error: Option<String>,
+    pub pending_restore_hint: Option<String>,
+    pub revision: u64,
+}
+
+/// 智能集合保存的视图状态。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SavedSearchViewDto {
+    pub sort_key: String,
+    pub sort_ascending: bool,
+    pub view_mode: String,
+    pub pane_mode: String,
+    pub show_sidebar: bool,
+    pub show_extensions: bool,
+}
+
+/// 智能集合；`filter_kind` + `filter_value` 是 `Filter` 的可移植展开形式。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SavedSearchDto {
+    pub id: i64,
+    pub name: String,
+    pub filter_kind: String,
+    pub filter_value: Option<String>,
+    pub query: String,
+    pub view: SavedSearchViewDto,
+    pub pinned: bool,
+    pub position: i64,
+    pub updated_at: i64,
+}
+
+/// 来源信息；绝不包含 API key 或密码，只暴露是否已保存凭据。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SourceInfoDto {
+    pub id: Option<i64>,
+    pub kind: String,
+    pub name: String,
+    /// 用户设置的来源显示别名；未设置时为 None。
+    pub alias: Option<String>,
+    /// 本地来源为绝对根目录；远端来源为 base URL。
+    pub locator: String,
+    pub read_only: bool,
+    pub has_api_key: bool,
+    pub last_sync_at: Option<u64>,
+    pub sync_cursor: Option<String>,
+}
+
+/// 来源连接测试结果；错误消息已由 core 脱敏。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SourceStatusDto {
+    pub kind: String,
+    pub locator: String,
+    pub online: bool,
+    pub asset_count: u32,
+    pub last_sync_at: Option<u64>,
+    pub last_error: Option<String>,
+}
+
+/// 一次远端同步的计数报告；不包含凭据。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SourceSyncReportDto {
+    pub source_id: i64,
+    pub discovered: u32,
+    pub imported: u32,
+    pub updated: u32,
+    pub skipped: u32,
+    pub failed: u32,
+    pub thumbnails_downloaded: u32,
+    pub thumbnails_reused: u32,
+    pub cursor: Option<String>,
+    pub last_sync_at: Option<u64>,
+    pub cancelled: bool,
+    pub warnings: Vec<String>,
+}
+
+/// 来源扫描排除规则。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ScanFilterDto {
+    pub exclude_globs: Vec<String>,
+    pub include_hidden: bool,
+    pub min_bytes: Option<u64>,
+    pub max_bytes: Option<u64>,
+}
+
+impl Default for ScanFilterDto {
+    fn default() -> Self {
+        Self {
+            exclude_globs: Vec::new(),
+            include_hidden: true,
+            min_bytes: None,
+            max_bytes: None,
+        }
+    }
+}
+
+/// 规则预览：会被排除的图片计数与样例。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ScanFilterPreviewDto {
+    pub matched: u32,
+    pub excluded: u32,
+    pub sample_excluded: Vec<String>,
+}
+
+/// 保存规则并处理已入库命中资产的结果。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ScanFilterApplyDto {
+    pub root: String,
+    pub indexed: u32,
+    pub kept: u32,
+    pub excluded: u32,
+    pub removed: u32,
+    pub sample_excluded: Vec<String>,
+}
+
+/// 某个来源的忽略 glob 列表。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct IgnoreGlobDto {
+    pub root: String,
+    pub patterns: Vec<String>,
+}
+
+/// 持久忽略列表（路径 / 内容哈希 / 来源 glob）。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct IgnoreRulesDto {
+    pub paths: Vec<String>,
+    pub sha1: Vec<String>,
+    pub globs: Vec<IgnoreGlobDto>,
+}
+
+/// 一条保护路径或 glob。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProtectedPathDto {
+    pub path: String,
+    pub is_glob: bool,
+    pub exists: bool,
+}
+
+/// 保护项命中预览。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProtectedPreviewDto {
+    pub matched: u32,
+    pub total: u32,
+}
+
+/// 缩略图缓存统计。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CacheStatsDto {
+    pub files: u32,
+    pub bytes: u64,
+    pub orphan_files: u32,
+    pub orphan_bytes: u64,
+}
+
+/// 清理孤儿缩略图的结果。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CacheCleanupDto {
+    pub removed: u32,
+    pub bytes: u64,
+}
+
+/// 自动备份计划。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BackupPlanDto {
+    pub enabled: bool,
+    /// `daily` 或 `weekly`。
+    pub frequency: String,
+    pub keep_files: u32,
+    pub keep_days: Option<u32>,
+}
+
+impl Default for BackupPlanDto {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            frequency: "daily".to_string(),
+            keep_files: 7,
+            keep_days: None,
+        }
+    }
+}
+
+/// 已暂存、等待重启应用的恢复请求。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PendingRestoreDto {
+    pub candidate: String,
+    pub safety_backup: Option<String>,
+    pub staged: String,
+    pub created_at: Option<u64>,
+    pub user_version: i64,
+}
+
+/// 备份运行时状态。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct BackupStatusDto {
+    pub plan: BackupPlanDto,
+    pub running: bool,
+    pub last_at: Option<u64>,
+    pub last_path: Option<String>,
+    pub last_error: Option<String>,
+    pub skipped_reason: Option<String>,
+    pub skipped_at: Option<u64>,
+    pub next_due: Option<u64>,
+    pub pending_restore: Option<PendingRestoreDto>,
+}
+
+/// 备份库中的表行数。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct BackupTableCountDto {
+    pub table: String,
+    pub rows: i64,
+}
+
+/// 一次立即备份的结果。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct BackupReportDto {
+    pub source: String,
+    pub destination: String,
+    pub bytes: u64,
+    pub elapsed_ms: u64,
+    pub tables: Vec<BackupTableCountDto>,
+    pub integrity_ok: bool,
+    pub warnings: Vec<String>,
+}
+
+/// 恢复准备结果；`requires_restart` 为 true 时重启后生效。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RestoreReportDto {
+    pub candidate: String,
+    pub safety_backup: Option<String>,
+    pub staged: String,
+    pub tables: Vec<BackupTableCountDto>,
+    pub user_version: i64,
+    pub warnings: Vec<String>,
+    pub requires_restart: bool,
+}
+
+/// 应用数据目录与关键文件路径。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DataPathsDto {
+    pub data_dir: String,
+    pub db_path: String,
+    pub thumb_cache_dir: String,
+    pub log_path: String,
+    pub backup_dir: String,
 }

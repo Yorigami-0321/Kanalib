@@ -9,9 +9,9 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `action_result`, `add_bucket`, `add_tag`, `asset_to_dto`, `blocked_by_rules`, `bucket_facets`, `bump_revision`, `compare_keys`, `init_library_impl`, `load_rules`, `lock_runtime_slot`, `observe_revision`, `path_string`, `phase_key`, `rule_config`, `runtime`, `scan_status_for`, `seeded_hash`, `snapshot`, `sort_assets`, `sort_key`, `sort_mode`, `status_snapshot`, `summary_for`, `tag_facets`, `thumb_256`, `thumb_512`, `visible_assets`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `LibrarySnapshot`, `Runtime`, `SortKey`, `SortMode`, `StatusSnapshot`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`
+// These functions are ignored because they are not marked as `pub`: `action_result`, `add_bucket`, `add_tag`, `asset_to_dto`, `blocked_by_rules`, `bucket_facets`, `bump_revision`, `cached_summary`, `clear_caches`, `compare_keys`, `filter_kind_matches`, `init_library_impl`, `load_rules`, `lock_runtime_slot`, `matches_query`, `observe_revision`, `path_string`, `phase_key`, `revision_fingerprint`, `rule_config`, `runtime`, `scan_status_for`, `seeded_hash`, `sort_indices`, `sort_key`, `sort_mode`, `status_snapshot`, `store_summary`, `summary_for`, `tag_facets`, `thumb_256`, `thumb_512`, `wants_duplicates`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `CachedSummary`, `QueryFilters`, `Runtime`, `SortKey`, `SortMode`, `StatusSnapshot`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`
 
 Future<LibrarySummaryDto> initLibrary({String? folder, String? rulesFile}) =>
     RustLib.instance.api.crateApiLibraryInitLibrary(
@@ -24,6 +24,10 @@ Future<LibrarySummaryDto> getLibrarySummary() =>
 
 Future<WallPageDto> queryWall({required WallQueryDto query}) =>
     RustLib.instance.api.crateApiLibraryQueryWall(query: query);
+
+/// 状态栏轻量快照：只读取计数、扫描进度与撤销栈，不克隆 `Vec<Asset>`。
+Future<StatusBarSnapshotDto> getStatusBarSnapshot() =>
+    RustLib.instance.api.crateApiLibraryGetStatusBarSnapshot();
 
 Future<WallItemDto?> getItemDetail({required String path}) =>
     RustLib.instance.api.crateApiLibraryGetItemDetail(path: path);

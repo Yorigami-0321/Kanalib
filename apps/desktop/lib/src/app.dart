@@ -15,7 +15,9 @@ import 'views/bucket_gallery.dart';
 import 'views/command_palette.dart';
 import 'views/detail_view.dart';
 import 'views/inspector_panel.dart';
+import 'views/settings_modal.dart';
 import 'views/sidebar.dart';
+import 'views/status_pill.dart';
 import 'views/tag_gallery.dart';
 import 'wall/camera_controller.dart';
 import 'wall/image_pool.dart';
@@ -226,6 +228,14 @@ class _DesktopShellState extends State<DesktopShell>
       return true;
     }
 
+    if (control &&
+        key == LogicalKeyboardKey.comma &&
+        !editing &&
+        !_controller.paletteOpen) {
+      if (event is KeyDownEvent) _controller.toggleSettings();
+      return true;
+    }
+
     if (_controller.paletteOpen) {
       if (key == LogicalKeyboardKey.escape) {
         if (event is KeyDownEvent) _handleEscape();
@@ -380,6 +390,10 @@ class _DesktopShellState extends State<DesktopShell>
   void _handleEscape() {
     if (_controller.paletteOpen) {
       _controller.closePalette();
+      return;
+    }
+    if (_controller.settingsOpen) {
+      _controller.closeSettings();
       return;
     }
     if (_controller.route.kind == AppRouteKind.detail &&
@@ -553,6 +567,7 @@ class _DesktopShellState extends State<DesktopShell>
               onTogglePlay: _toggleSlideshow,
               onToggleMatte: _controller.toggleMatte,
               onToggleImmersive: _controller.toggleImmersive,
+              onOpenSettings: _controller.openSettings,
             ),
           ),
         _buildInspector(),
@@ -562,6 +577,15 @@ class _DesktopShellState extends State<DesktopShell>
           onJumpRandom: () =>
               _camera.jumpRandom(DateTime.now().millisecondsSinceEpoch),
         ),
+        SettingsModal(controller: _controller),
+        if (_statusPillVisible)
+          Positioned(
+            right: _controller.inspectorOpen && !immersiveDetail
+                ? kInspectorWidth + 18
+                : 16,
+            bottom: 16,
+            child: StatusPill(controller: _controller),
+          ),
         if (widget.enableWindowChrome) ...<Widget>[
           const Positioned(
             top: 0,
@@ -711,7 +735,7 @@ class _DesktopShellState extends State<DesktopShell>
     if (message == null || message.isEmpty) return const SizedBox.shrink();
     return Positioned(
       right: _controller.inspectorOpen ? kInspectorWidth + 18 : 18,
-      bottom: 18,
+      bottom: _statusPillVisible ? 72 : 18,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 430),
         child: FrostedSurface(
@@ -765,6 +789,14 @@ class _DesktopShellState extends State<DesktopShell>
         ),
       ),
     );
+  }
+
+  bool get _statusPillVisible {
+    final snapshot = _controller.statusSnapshot;
+    if (snapshot == null) return false;
+    return snapshot.scanning ||
+        (snapshot.lastError?.trim().isNotEmpty ?? false) ||
+        (snapshot.pendingRestoreHint?.trim().isNotEmpty ?? false);
   }
 }
 

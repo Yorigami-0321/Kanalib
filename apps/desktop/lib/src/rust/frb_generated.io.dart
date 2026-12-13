@@ -4,7 +4,11 @@
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
 import 'api/actions.dart';
+import 'api/backup.dart';
 import 'api/library.dart';
+import 'api/saved_searches.dart';
+import 'api/settings.dart';
+import 'api/sources.dart';
 import 'api/types.dart';
 
 import 'dart:async';
@@ -33,7 +37,37 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ActionResultDto dco_decode_action_result_dto(dynamic raw);
 
   @protected
+  BackupPlanDto dco_decode_backup_plan_dto(dynamic raw);
+
+  @protected
+  BackupReportDto dco_decode_backup_report_dto(dynamic raw);
+
+  @protected
+  BackupStatusDto dco_decode_backup_status_dto(dynamic raw);
+
+  @protected
+  BackupTableCountDto dco_decode_backup_table_count_dto(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
+
+  @protected
+  BackupPlanDto dco_decode_box_autoadd_backup_plan_dto(dynamic raw);
+
+  @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  PendingRestoreDto dco_decode_box_autoadd_pending_restore_dto(dynamic raw);
+
+  @protected
+  SavedSearchViewDto dco_decode_box_autoadd_saved_search_view_dto(dynamic raw);
+
+  @protected
+  ScanFilterDto dco_decode_box_autoadd_scan_filter_dto(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
   BigInt dco_decode_box_autoadd_u_64(dynamic raw);
@@ -48,10 +82,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BucketFacetDto dco_decode_bucket_facet_dto(dynamic raw);
 
   @protected
+  CacheCleanupDto dco_decode_cache_cleanup_dto(dynamic raw);
+
+  @protected
+  CacheStatsDto dco_decode_cache_stats_dto(dynamic raw);
+
+  @protected
+  DataPathsDto dco_decode_data_paths_dto(dynamic raw);
+
+  @protected
   double dco_decode_f_32(dynamic raw);
 
   @protected
   PlatformInt64 dco_decode_i_64(dynamic raw);
+
+  @protected
+  IgnoreGlobDto dco_decode_ignore_glob_dto(dynamic raw);
+
+  @protected
+  IgnoreRulesDto dco_decode_ignore_rules_dto(dynamic raw);
 
   @protected
   LibrarySummaryDto dco_decode_library_summary_dto(dynamic raw);
@@ -60,10 +109,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<BackupTableCountDto> dco_decode_list_backup_table_count_dto(dynamic raw);
+
+  @protected
   List<BucketFacetDto> dco_decode_list_bucket_facet_dto(dynamic raw);
 
   @protected
+  List<IgnoreGlobDto> dco_decode_list_ignore_glob_dto(dynamic raw);
+
+  @protected
+  Int64List dco_decode_list_prim_i_64_strict(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  List<ProtectedPathDto> dco_decode_list_protected_path_dto(dynamic raw);
+
+  @protected
+  List<SavedSearchDto> dco_decode_list_saved_search_dto(dynamic raw);
+
+  @protected
+  List<SourceInfoDto> dco_decode_list_source_info_dto(dynamic raw);
 
   @protected
   List<TagFacetDto> dco_decode_list_tag_facet_dto(dynamic raw);
@@ -78,13 +145,68 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  PendingRestoreDto? dco_decode_opt_box_autoadd_pending_restore_dto(
+    dynamic raw,
+  );
+
+  @protected
+  SavedSearchViewDto? dco_decode_opt_box_autoadd_saved_search_view_dto(
+    dynamic raw,
+  );
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
   BigInt? dco_decode_opt_box_autoadd_u_64(dynamic raw);
 
   @protected
   WallItemDto? dco_decode_opt_box_autoadd_wall_item_dto(dynamic raw);
 
   @protected
+  PendingRestoreDto dco_decode_pending_restore_dto(dynamic raw);
+
+  @protected
+  ProtectedPathDto dco_decode_protected_path_dto(dynamic raw);
+
+  @protected
+  ProtectedPreviewDto dco_decode_protected_preview_dto(dynamic raw);
+
+  @protected
+  RestoreReportDto dco_decode_restore_report_dto(dynamic raw);
+
+  @protected
+  SavedSearchDto dco_decode_saved_search_dto(dynamic raw);
+
+  @protected
+  SavedSearchViewDto dco_decode_saved_search_view_dto(dynamic raw);
+
+  @protected
+  ScanFilterApplyDto dco_decode_scan_filter_apply_dto(dynamic raw);
+
+  @protected
+  ScanFilterDto dco_decode_scan_filter_dto(dynamic raw);
+
+  @protected
+  ScanFilterPreviewDto dco_decode_scan_filter_preview_dto(dynamic raw);
+
+  @protected
   ScanStatusDto dco_decode_scan_status_dto(dynamic raw);
+
+  @protected
+  SourceInfoDto dco_decode_source_info_dto(dynamic raw);
+
+  @protected
+  SourceStatusDto dco_decode_source_status_dto(dynamic raw);
+
+  @protected
+  SourceSyncReportDto dco_decode_source_sync_report_dto(dynamic raw);
+
+  @protected
+  StatusBarSnapshotDto dco_decode_status_bar_snapshot_dto(dynamic raw);
 
   @protected
   TagFacetDto dco_decode_tag_facet_dto(dynamic raw);
@@ -123,7 +245,47 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ActionResultDto sse_decode_action_result_dto(SseDeserializer deserializer);
 
   @protected
+  BackupPlanDto sse_decode_backup_plan_dto(SseDeserializer deserializer);
+
+  @protected
+  BackupReportDto sse_decode_backup_report_dto(SseDeserializer deserializer);
+
+  @protected
+  BackupStatusDto sse_decode_backup_status_dto(SseDeserializer deserializer);
+
+  @protected
+  BackupTableCountDto sse_decode_backup_table_count_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  BackupPlanDto sse_decode_box_autoadd_backup_plan_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  PendingRestoreDto sse_decode_box_autoadd_pending_restore_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SavedSearchViewDto sse_decode_box_autoadd_saved_search_view_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ScanFilterDto sse_decode_box_autoadd_scan_filter_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
   BigInt sse_decode_box_autoadd_u_64(SseDeserializer deserializer);
@@ -142,10 +304,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BucketFacetDto sse_decode_bucket_facet_dto(SseDeserializer deserializer);
 
   @protected
+  CacheCleanupDto sse_decode_cache_cleanup_dto(SseDeserializer deserializer);
+
+  @protected
+  CacheStatsDto sse_decode_cache_stats_dto(SseDeserializer deserializer);
+
+  @protected
+  DataPathsDto sse_decode_data_paths_dto(SseDeserializer deserializer);
+
+  @protected
   double sse_decode_f_32(SseDeserializer deserializer);
 
   @protected
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
+
+  @protected
+  IgnoreGlobDto sse_decode_ignore_glob_dto(SseDeserializer deserializer);
+
+  @protected
+  IgnoreRulesDto sse_decode_ignore_rules_dto(SseDeserializer deserializer);
 
   @protected
   LibrarySummaryDto sse_decode_library_summary_dto(
@@ -156,12 +333,40 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<BackupTableCountDto> sse_decode_list_backup_table_count_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<BucketFacetDto> sse_decode_list_bucket_facet_dto(
     SseDeserializer deserializer,
   );
 
   @protected
+  List<IgnoreGlobDto> sse_decode_list_ignore_glob_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Int64List sse_decode_list_prim_i_64_strict(SseDeserializer deserializer);
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<ProtectedPathDto> sse_decode_list_protected_path_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SavedSearchDto> sse_decode_list_saved_search_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SourceInfoDto> sse_decode_list_source_info_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<TagFacetDto> sse_decode_list_tag_facet_dto(SseDeserializer deserializer);
@@ -176,6 +381,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  PendingRestoreDto? sse_decode_opt_box_autoadd_pending_restore_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SavedSearchViewDto? sse_decode_opt_box_autoadd_saved_search_view_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
   BigInt? sse_decode_opt_box_autoadd_u_64(SseDeserializer deserializer);
 
   @protected
@@ -184,7 +405,60 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PendingRestoreDto sse_decode_pending_restore_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProtectedPathDto sse_decode_protected_path_dto(SseDeserializer deserializer);
+
+  @protected
+  ProtectedPreviewDto sse_decode_protected_preview_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RestoreReportDto sse_decode_restore_report_dto(SseDeserializer deserializer);
+
+  @protected
+  SavedSearchDto sse_decode_saved_search_dto(SseDeserializer deserializer);
+
+  @protected
+  SavedSearchViewDto sse_decode_saved_search_view_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ScanFilterApplyDto sse_decode_scan_filter_apply_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ScanFilterDto sse_decode_scan_filter_dto(SseDeserializer deserializer);
+
+  @protected
+  ScanFilterPreviewDto sse_decode_scan_filter_preview_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ScanStatusDto sse_decode_scan_status_dto(SseDeserializer deserializer);
+
+  @protected
+  SourceInfoDto sse_decode_source_info_dto(SseDeserializer deserializer);
+
+  @protected
+  SourceStatusDto sse_decode_source_status_dto(SseDeserializer deserializer);
+
+  @protected
+  SourceSyncReportDto sse_decode_source_sync_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  StatusBarSnapshotDto sse_decode_status_bar_snapshot_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   TagFacetDto sse_decode_tag_facet_dto(SseDeserializer deserializer);
@@ -232,7 +506,61 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_backup_plan_dto(BackupPlanDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_backup_report_dto(
+    BackupReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_backup_status_dto(
+    BackupStatusDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_backup_table_count_dto(
+    BackupTableCountDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_backup_plan_dto(
+    BackupPlanDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_i_64(
+    PlatformInt64 self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_pending_restore_dto(
+    PendingRestoreDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_saved_search_view_dto(
+    SavedSearchViewDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_scan_filter_dto(
+    ScanFilterDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_u_64(BigInt self, SseSerializer serializer);
@@ -256,10 +584,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_cache_cleanup_dto(
+    CacheCleanupDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_cache_stats_dto(CacheStatsDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_data_paths_dto(DataPathsDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_f_32(double self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ignore_glob_dto(IgnoreGlobDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ignore_rules_dto(
+    IgnoreRulesDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_library_summary_dto(
@@ -271,14 +620,50 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_backup_table_count_dto(
+    List<BackupTableCountDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_bucket_facet_dto(
     List<BucketFacetDto> self,
     SseSerializer serializer,
   );
 
   @protected
+  void sse_encode_list_ignore_glob_dto(
+    List<IgnoreGlobDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_i_64_strict(
+    Int64List self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_protected_path_dto(
+    List<ProtectedPathDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_saved_search_dto(
+    List<SavedSearchDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_source_info_dto(
+    List<SourceInfoDto> self,
     SseSerializer serializer,
   );
 
@@ -304,6 +689,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_i_64(
+    PlatformInt64? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_pending_restore_dto(
+    PendingRestoreDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_saved_search_view_dto(
+    SavedSearchViewDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_u_64(BigInt? self, SseSerializer serializer);
 
   @protected
@@ -313,7 +719,79 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_pending_restore_dto(
+    PendingRestoreDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_protected_path_dto(
+    ProtectedPathDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_protected_preview_dto(
+    ProtectedPreviewDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_restore_report_dto(
+    RestoreReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_saved_search_dto(
+    SavedSearchDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_saved_search_view_dto(
+    SavedSearchViewDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_scan_filter_apply_dto(
+    ScanFilterApplyDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_scan_filter_dto(ScanFilterDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_scan_filter_preview_dto(
+    ScanFilterPreviewDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_scan_status_dto(ScanStatusDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_source_info_dto(SourceInfoDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_source_status_dto(
+    SourceStatusDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_source_sync_report_dto(
+    SourceSyncReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_status_bar_snapshot_dto(
+    StatusBarSnapshotDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_tag_facet_dto(TagFacetDto self, SseSerializer serializer);

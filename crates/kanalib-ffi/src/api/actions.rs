@@ -149,3 +149,18 @@ pub fn set_setting(key: String, value: String) -> Result<()> {
     rt.state.set_setting(&key, &value)?;
     Ok(())
 }
+
+/// 请求停止当前扫描；扫描线程会在下一个检查点退出。
+pub fn stop_scan() -> Result<()> {
+    let rt = runtime()?;
+    rt.state.stop();
+    rt.bump_revision();
+    Ok(())
+}
+
+/// 重新排队所有失败的打标任务；返回受影响数量。
+pub fn retry_failed() -> Result<ActionResultDto> {
+    let rt = runtime()?;
+    let affected = rt.state.retry_failed()?;
+    finish(&rt, affected)
+}

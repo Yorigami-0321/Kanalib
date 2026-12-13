@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kanalib_desktop/src/rust/api/types.dart';
 import 'package:kanalib_desktop/src/state/app_controller.dart';
@@ -279,8 +281,15 @@ class FakeLibraryBackend implements LibraryBackend {
   bool scanning = false;
   bool canUndo = false;
   String? undoLabel;
+  String? statusLastError;
+  String? statusPendingRestoreHint;
   int summaryCalls = 0;
   int queryCalls = 0;
+  final List<SourceInfoDto> remoteSources = <SourceInfoDto>[];
+  final Set<String> apiKeys = <String>{};
+  final List<SavedSearchDto> savedSearches = <SavedSearchDto>[];
+  int _nextSourceId = 10;
+  int _nextSavedId = 1;
 
   WallQueryDto? get lastQuery => queries.isEmpty ? null : queries.last;
 
@@ -491,6 +500,492 @@ class FakeLibraryBackend implements LibraryBackend {
     settings[key] = value;
   }
 
+  @override
+  Future<StatusBarSnapshotDto> getStatusBarSnapshot() async {
+    final total = _items.length;
+    final tagged = _items.where((item) => item.tags.isNotEmpty).length;
+    return StatusBarSnapshotDto(
+      total: total,
+      tagged: tagged,
+      untagged: total - tagged,
+      failed: 0,
+      damaged: 0,
+      scanning: scanning,
+      phase: scanning ? 'scan' : 'idle',
+      discovered: BigInt.from(total),
+      processed: BigInt.from(total),
+      scanTotal: BigInt.from(total),
+      statusText: scanning ? '正在扫描' : '空闲',
+      undoDepth: canUndo ? 1 : 0,
+      undoLabel: undoLabel,
+      lastError: statusLastError,
+      pendingRestoreHint: statusPendingRestoreHint,
+      revision: BigInt.from(scanRevision),
+    );
+  }
+
+  @override
+  Future<void> stopScan() async {
+    log.add('stopScan');
+    scanning = false;
+    _bump();
+  }
+
+  @override
+  Future<ActionResultDto> retryFailed() async {
+    log.add('retryFailed');
+    _bump();
+    return ActionResultDto(
+      affected: 1,
+      canUndo: false,
+      message: '已重新排队失败任务',
+      revision: BigInt.from(revision),
+    );
+  }
+
+  @override
+  Future<List<SourceInfoDto>> listSources() async {
+    return <SourceInfoDto>[
+      for (final root in _roots)
+        SourceInfoDto(
+          kind: 'local',
+          name: root,
+          locator: root,
+          readOnly: false,
+          hasApiKey: false,
+        ),
+      for (final source in remoteSources)
+        _copySource(
+          source,
+          hasApiKey: apiKeys.contains('${source.id}'),
+        ),
+    ];
+  }
+
+  @override
+  Future<void> rescanRoot({required String root}) async {
+    log.add('rescanRoot');
+  }
+
+  @override
+  Future<void> setSourceAlias({
+    required String root,
+    required String alias,
+  }) async {
+    log.add('setSourceAlias');
+    settings['alias:$root'] = alias;
+  }
+
+  @override
+  Future<SourceInfoDto> addImmichSource({
+    required String name,
+    required String baseUrl,
+  }) async {
+    log.add('addImmichSource');
+    final source = SourceInfoDto(
+      id: _nextSourceId++,
+      kind: 'immich',
+      name: name,
+      locator: baseUrl,
+      readOnly: true,
+      hasApiKey: false,
+    );
+    remoteSources.add(source);
+    return source;
+  }
+
+  @override
+  Future<SourceInfoDto> addWebdavSource({
+    required String name,
+    required String baseUrl,
+  }) async {
+    log.add('addWebdavSource');
+    final source = SourceInfoDto(
+      id: _nextSourceId++,
+      kind: 'webdav',
+      name: name,
+      locator: baseUrl,
+      readOnly: true,
+      hasApiKey: false,
+    );
+    remoteSources.add(source);
+    return source;
+  }
+
+  @override
+  Future<void> removeRemoteSource({required int id}) async {
+    log.add('removeRemoteSource');
+    remoteSources.removeWhere((source) => source.id == id);
+  }
+
+  @override
+  Future<void> setSourceApiKey({
+    required int id,
+    required String apiKey,
+  }) async {
+    log.add('setSourceApiKey');
+    apiKeys.add('$id');
+  }
+
+  @override
+  Future<void> clearSourceApiKey({required int id}) async {
+    log.add('clearSourceApiKey');
+    apiKeys.remove('$id');
+  }
+
+  @override
+  Future<SourceStatusDto> testRemoteSource({required int id}) async {
+    log.add('testRemoteSource');
+    final source = remoteSources.where((entry) => entry.id == id).first;
+    return SourceStatusDto(
+      kind: source.kind,
+      locator: source.locator,
+      online: true,
+      assetCount: 0,
+    );
+  }
+
+  @override
+  Future<SourceSyncReportDto> syncRemoteSource({required int id}) async {
+    log.add('syncRemoteSource');
+    return SourceSyncReportDto(
+      sourceId: id,
+      discovered: 0,
+      imported: 0,
+      updated: 0,
+      skipped: 0,
+      failed: 0,
+      thumbnailsDownloaded: 0,
+      thumbnailsReused: 0,
+      cancelled: false,
+      warnings: const <String>[],
+    );
+  }
+
+  @override
+  Future<ScanFilterDto> getScanFilter({required String root}) async {
+    return const ScanFilterDto(excludeGlobs: <String>[], includeHidden: false);
+  }
+
+  @override
+  Future<ScanFilterPreviewDto> previewScanFilter({
+    required String root,
+    required ScanFilterDto filter,
+  }) async {
+    return const ScanFilterPreviewDto(
+      matched: 0,
+      excluded: 0,
+      sampleExcluded: <String>[],
+    );
+  }
+
+  @override
+  Future<ScanFilterApplyDto> applyScanFilter({
+    required String root,
+    required ScanFilterDto filter,
+    required bool removeExcluded,
+  }) async {
+    log.add('applyScanFilter');
+    return ScanFilterApplyDto(
+      root: root,
+      indexed: _items.length,
+      kept: _items.length,
+      excluded: 0,
+      removed: 0,
+      sampleExcluded: const <String>[],
+    );
+  }
+
+  @override
+  Future<IgnoreRulesDto> getIgnoreRules() async {
+    return const IgnoreRulesDto(
+      paths: <String>[],
+      sha1: <String>[],
+      globs: <IgnoreGlobDto>[],
+    );
+  }
+
+  @override
+  Future<bool> addIgnoredGlob({
+    required String root,
+    required String pattern,
+  }) async {
+    log.add('addIgnoredGlob');
+    return true;
+  }
+
+  @override
+  Future<int> restoreIgnoredPaths({required List<String> paths}) async {
+    return paths.length;
+  }
+
+  @override
+  Future<int> restoreIgnoredHashes({required List<String> hashes}) async {
+    return hashes.length;
+  }
+
+  @override
+  Future<bool> restoreIgnoredGlob({
+    required String root,
+    required String pattern,
+  }) async => true;
+
+  @override
+  Future<CacheStatsDto> getCacheStats() async {
+    return CacheStatsDto(
+      files: 0,
+      bytes: BigInt.zero,
+      orphanFiles: 0,
+      orphanBytes: BigInt.zero,
+    );
+  }
+
+  @override
+  Future<CacheCleanupDto> cleanupOrphanThumbs() async {
+    return CacheCleanupDto(removed: 0, bytes: BigInt.zero);
+  }
+
+  @override
+  Future<List<ProtectedPathDto>> listProtectedPaths() async {
+    return const <ProtectedPathDto>[];
+  }
+
+  @override
+  Future<ProtectedPreviewDto> previewProtectedEntry({
+    required String entry,
+  }) async {
+    return const ProtectedPreviewDto(matched: 0, total: 0);
+  }
+
+  @override
+  Future<ProtectedPreviewDto> addProtectedEntry({
+    required String entry,
+  }) async {
+    return const ProtectedPreviewDto(matched: 0, total: 0);
+  }
+
+  @override
+  Future<void> removeProtectedPath({required String path}) async {
+    log.add('removeProtectedPath');
+  }
+
+  @override
+  Future<ActionResultDto> removeFromLibraryWithHash({
+    required List<String> paths,
+  }) => removeFromLibrary(paths: paths);
+
+  @override
+  Future<BackupPlanDto> getBackupPlan() async {
+    return const BackupPlanDto(
+      enabled: true,
+      frequency: 'daily',
+      keepFiles: 5,
+    );
+  }
+
+  @override
+  Future<void> setBackupPlan({required BackupPlanDto plan}) async {
+    log.add('setBackupPlan');
+  }
+
+  @override
+  Future<BackupStatusDto> getBackupStatus() async {
+    final hint = statusPendingRestoreHint;
+    return BackupStatusDto(
+      plan: const BackupPlanDto(
+        enabled: true,
+        frequency: 'daily',
+        keepFiles: 5,
+      ),
+      running: false,
+      pendingRestore: hint == null
+          ? null
+          : PendingRestoreDto(
+              candidate: hint,
+              staged: hint,
+              userVersion: 1,
+            ),
+    );
+  }
+
+  @override
+  Future<BackupReportDto> backupNow() async {
+    log.add('backupNow');
+    return BackupReportDto(
+      source: 'test.db',
+      destination: 'test-backup.db',
+      bytes: BigInt.zero,
+      elapsedMs: BigInt.zero,
+      tables: const <BackupTableCountDto>[],
+      integrityOk: true,
+      warnings: const <String>[],
+    );
+  }
+
+  @override
+  Future<RestoreReportDto> restoreBackup({required String candidate}) async {
+    log.add('restoreBackup');
+    return RestoreReportDto(
+      candidate: candidate,
+      staged: candidate,
+      tables: const <BackupTableCountDto>[],
+      userVersion: 1,
+      warnings: const <String>[],
+      requiresRestart: true,
+    );
+  }
+
+  @override
+  Future<bool> cancelPendingRestore() async {
+    log.add('cancelPendingRestore');
+    final had = statusPendingRestoreHint != null;
+    statusPendingRestoreHint = null;
+    return had;
+  }
+
+  @override
+  Future<DataPathsDto> getDataPaths() async {
+    return const DataPathsDto(
+      dataDir: 'C:\\data',
+      dbPath: 'C:\\data\\kanalib.db',
+      thumbCacheDir: 'C:\\data\\thumbs',
+      logPath: 'C:\\data\\kanalib.log',
+      backupDir: 'C:\\data\\backups',
+    );
+  }
+
+  @override
+  Future<String> getDiagnosticsReport() async => 'diagnostics';
+
+  @override
+  Future<void> openRecycleBin() async {
+    log.add('openRecycleBin');
+  }
+
+  @override
+  Future<List<SavedSearchDto>> listSavedSearches() async {
+    return List<SavedSearchDto>.of(savedSearches);
+  }
+
+  @override
+  Future<SavedSearchDto> saveSavedSearch({
+    required String name,
+    required String filterKind,
+    String? filterValue,
+    required String query,
+    SavedSearchViewDto? view,
+  }) async {
+    log.add('saveSavedSearch');
+    final saved = SavedSearchDto(
+      id: _nextSavedId++,
+      name: name,
+      filterKind: filterKind,
+      filterValue: filterValue,
+      query: query,
+      view:
+          view ??
+          const SavedSearchViewDto(
+            sortKey: 'random',
+            sortAscending: false,
+            viewMode: 'wall',
+            paneMode: 'wall',
+            showSidebar: true,
+            showExtensions: false,
+          ),
+      pinned: false,
+      position: savedSearches.length,
+      updatedAt: 0,
+    );
+    savedSearches.add(saved);
+    _bump();
+    return saved;
+  }
+
+  @override
+  Future<SavedSearchDto> updateSavedSearch({
+    required int id,
+    required String filterKind,
+    String? filterValue,
+    required String query,
+    SavedSearchViewDto? view,
+  }) async {
+    log.add('updateSavedSearch');
+    final index = savedSearches.indexWhere((saved) => saved.id == id);
+    final current = savedSearches[index];
+    final updated = SavedSearchDto(
+      id: current.id,
+      name: current.name,
+      filterKind: filterKind,
+      filterValue: filterValue,
+      query: query,
+      view: view ?? current.view,
+      pinned: current.pinned,
+      position: current.position,
+      updatedAt: current.updatedAt + 1,
+    );
+    savedSearches[index] = updated;
+    _bump();
+    return updated;
+  }
+
+  @override
+  Future<SavedSearchDto> renameSavedSearch({
+    required int id,
+    required String name,
+  }) async {
+    log.add('renameSavedSearch');
+    final index = savedSearches.indexWhere((saved) => saved.id == id);
+    final updated = SavedSearchDto(
+      id: savedSearches[index].id,
+      name: name,
+      filterKind: savedSearches[index].filterKind,
+      filterValue: savedSearches[index].filterValue,
+      query: savedSearches[index].query,
+      view: savedSearches[index].view,
+      pinned: savedSearches[index].pinned,
+      position: savedSearches[index].position,
+      updatedAt: savedSearches[index].updatedAt + 1,
+    );
+    savedSearches[index] = updated;
+    _bump();
+    return updated;
+  }
+
+  @override
+  Future<SavedSearchDto> setSavedSearchPinned({
+    required int id,
+    required bool pinned,
+  }) async {
+    log.add('setSavedSearchPinned');
+    final index = savedSearches.indexWhere((saved) => saved.id == id);
+    final current = savedSearches[index];
+    final updated = _copySavedSearch(current, pinned: pinned);
+    savedSearches[index] = updated;
+    _bump();
+    return updated;
+  }
+
+  @override
+  Future<void> reorderSavedSearches({required Int64List orderedIds}) async {
+    log.add('reorderSavedSearches');
+    final byId = <int, SavedSearchDto>{
+      for (final saved in savedSearches) saved.id: saved,
+    };
+    savedSearches.clear();
+    for (final id in orderedIds) {
+      final saved = byId[id.toInt()];
+      if (saved != null) savedSearches.add(saved);
+    }
+    _bump();
+  }
+
+  @override
+  Future<void> deleteSavedSearch({required int id}) async {
+    log.add('deleteSavedSearch');
+    savedSearches.removeWhere((saved) => saved.id == id);
+    _bump();
+  }
+
   void appendExternal(WallItemDto item) {
     _items.add(item);
     _bump();
@@ -626,5 +1121,33 @@ WallItemDto _copyItem(
     metadataJson: item.metadataJson,
     phash: item.phash,
     libraryRoot: item.libraryRoot,
+  );
+}
+
+SourceInfoDto _copySource(SourceInfoDto source, {bool? hasApiKey}) {
+  return SourceInfoDto(
+    id: source.id,
+    kind: source.kind,
+    name: source.name,
+    alias: source.alias,
+    locator: source.locator,
+    readOnly: source.readOnly,
+    hasApiKey: hasApiKey ?? source.hasApiKey,
+    lastSyncAt: source.lastSyncAt,
+    syncCursor: source.syncCursor,
+  );
+}
+
+SavedSearchDto _copySavedSearch(SavedSearchDto saved, {bool? pinned}) {
+  return SavedSearchDto(
+    id: saved.id,
+    name: saved.name,
+    filterKind: saved.filterKind,
+    filterValue: saved.filterValue,
+    query: saved.query,
+    view: saved.view,
+    pinned: pinned ?? saved.pinned,
+    position: saved.position,
+    updatedAt: saved.updatedAt,
   );
 }

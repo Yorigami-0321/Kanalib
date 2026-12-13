@@ -14,8 +14,8 @@ use kanalib_rules::{Decision, RuleConfig, WebScreenSubject, screen_web};
 use crate::aggregate::{BucketAccumulator, TagAccumulator};
 
 use super::types::{
-    ActionResultDto, BucketFacetDto, LibrarySummaryDto, ScanStatusDto, TagFacetDto, TagItemDto,
-    WallItemDto, WallPageDto, WallQueryDto,
+    ActionResultDto, BucketFacetDto, LibrarySummaryDto, ScanStatusDto, StatusBarSnapshotDto,
+    TagFacetDto, TagItemDto, WallItemDto, WallPageDto, WallQueryDto,
 };
 
 pub(crate) struct Runtime {
@@ -655,7 +655,14 @@ pub fn get_library_summary() -> Result<LibrarySummaryDto> {
     summary_for(&rt)
 }
 
-fn matches_query(asset: &Asset, query: &WallQueryDto, parsed: Option<&SearchQuery>) -> bool {
+struct QueryFilters<'a> {
+    tag: Option<&'a str>,
+    parsed: Option<&'a SearchQuery>,
+    fts_paths: Option<&'a HashSet<PathBuf>>,
+    duplicate_paths: Option<&'a HashSet<PathBuf>>,
+}
+
+fn matches_query(asset: &Asset, query: &WallQueryDto, filters: &QueryFilters<'_>) -> bool {
     if query.favorite_only && !asset.favorite {
         return false;
     }
@@ -669,25 +676,102 @@ fn matches_query(asset: &Asset, query: &WallQueryDto, parsed: Option<&SearchQuer
     {
         return false;
     }
-    if let Some(tag) = query.tag.as_deref()
+    if let Some(tag) = filters.tag
         && !asset
             .all_tags()
             .any(|hit| hit.tag.eq_ignore_ascii_case(tag))
     {
         return false;
     }
-    if let Some(parsed) = parsed
-        && !parsed.matches(asset, None, None)
+    if let Some(parsed) = filters.parsed
+        && !parsed.matches(asset, filters.fts_paths, filters.duplicate_paths)
     {
         return false;
     }
     true
 }
 
+fn filter_kind_matches(asset: &Asset, kind: Option<&str>) -> bool {
+    match kind.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+        Some("untagged") => !asset.tagged,
+        Some("failed") => asset.error.is_some(),
+        Some("damaged") => asset.damage.is_some(),
+        _ => true,
+    }
+}
+
+/// 与 `kanalib-ui` 的 `query_wants_duplicates` 保持一致：整词、非取反。
+fn wants_duplicates(text: &str) -> bool {
+    text.split_whitespace().any(|raw| {
+        if raw.starts_with('-') {
+            return false;
+        }
+        raw.to_ascii_lowercase()
+            .strip_prefix("dup:")
+            .is_some_and(|value| value.trim() == "true")
+    })
+}
+
 pub fn query_wall(query: WallQueryDto) -> Result<WallPageDto> {
     let rt = runtime()?;
-    let parsed = query.q.as_deref().map(SearchQuery::parse);
     let rules = rt.rule_config()?;
+    let (tag_aliases, duplicate_paths) = {
+        let shared = rt
+            .state
+            .shared
+            .lock()
+            .map_err(|_| anyhow!("library state lock poisoned"))?;
+        let duplicates = query.q.as_deref().is_some_and(wants_duplicates).then(|| {
+            shared
+                .dedup
+                .groups
+                .iter()
+                .chain(shared.dedup.similar_groups.iter())
+                .flat_map(|group| group.assets.iter().map(|asset| asset.path.clone()))
+                .collect::<HashSet<PathBuf>>()
+        });
+        (shared.tag_aliases.clone(), duplicates)
+    };
+
+    let parsed = query.q.as_deref().map(|text| {
+        let mut parsed = SearchQuery::parse(text);
+        parsed.resolve_tag_aliases(&tag_aliases);
+        parsed
+    });
+    let fts_paths = parsed.as_ref().and_then(|parsed| {
+        let free = parsed.free_text();
+        if free.is_empty() {
+            None
+        } else {
+            rt.state.search_paths(&free).ok()
+        }
+    });
+    let source_root = query.source_root.as_ref().map(|root| {
+        let path = PathBuf::from(root);
+        std::path::absolute(&path).unwrap_or(path)
+    });
+    let collection_paths = match query.collection_id {
+        Some(id) => Some(
+            rt.state
+                .collection_paths(id)?
+                .into_iter()
+                .collect::<HashSet<PathBuf>>(),
+        ),
+        None => None,
+    };
+    let tag_filter = query.tag.as_deref().map(|tag| {
+        tag_aliases
+            .get(tag)
+            .cloned()
+            .unwrap_or_else(|| tag.to_string())
+    });
+    let filters = QueryFilters {
+        tag: tag_filter.as_deref(),
+        parsed: parsed.as_ref(),
+        fts_paths: fts_paths.as_ref(),
+        duplicate_paths: duplicate_paths.as_ref(),
+    };
+
     let shared = rt
         .state
         .shared
@@ -712,7 +796,20 @@ pub fn query_wall(query: WallQueryDto) -> Result<WallPageDto> {
         {
             continue;
         }
-        if !matches_query(asset, &query, parsed.as_ref()) {
+        if !filter_kind_matches(asset, query.filter_kind.as_deref()) {
+            continue;
+        }
+        if let Some(root) = source_root.as_ref()
+            && &asset.library_root != root
+        {
+            continue;
+        }
+        if let Some(paths) = collection_paths.as_ref()
+            && !paths.contains(&asset.path)
+        {
+            continue;
+        }
+        if !matches_query(asset, &query, &filters) {
             continue;
         }
         visible.push(index);
@@ -732,6 +829,83 @@ pub fn query_wall(query: WallQueryDto) -> Result<WallPageDto> {
         total: u32::try_from(total).unwrap_or(u32::MAX),
         has_more: end < total,
         revision,
+    })
+}
+
+/// 状态栏轻量快照：只读取计数、扫描进度与撤销栈，不克隆 `Vec<Asset>`。
+pub fn get_status_bar_snapshot() -> Result<StatusBarSnapshotDto> {
+    let rt = runtime()?;
+    let (
+        total,
+        tagged,
+        untagged,
+        failed,
+        damaged,
+        shared_revision,
+        asset_count,
+        scanning,
+        status_text,
+        scan_phase,
+        processed,
+        scan_total,
+        scan_summary_files,
+        last_error,
+    ) = {
+        let shared = rt
+            .state
+            .shared
+            .lock()
+            .map_err(|_| anyhow!("library state lock poisoned"))?;
+        let counts = shared.counts.view();
+        let asset_count = shared
+            .assets
+            .read()
+            .map_err(|_| anyhow!("asset list lock poisoned"))?
+            .len();
+        (
+            counts.total,
+            counts.tagged,
+            counts.untagged,
+            counts.failed,
+            counts.damaged,
+            shared.revision,
+            asset_count,
+            shared.scanning,
+            shared.status.text().to_string(),
+            shared.scan_progress.phase,
+            shared.scan_progress.done,
+            shared.scan_progress.total,
+            shared
+                .scan_summary
+                .as_ref()
+                .map(|summary| u64::try_from(summary.files).unwrap_or(u64::MAX)),
+            shared.error.clone(),
+        )
+    };
+    let processed_u64 = u64::try_from(processed).unwrap_or(u64::MAX);
+    let scan_total_u64 = u64::try_from(scan_total).unwrap_or(u64::MAX);
+    let discovered = scan_summary_files
+        .unwrap_or(scan_total_u64)
+        .max(scan_total_u64);
+    let pending_restore_hint = kanalib_core::backup::pending_restore(&rt.state.data_dir())
+        .map(|pending| format!("重启后将应用备份：{}", pending.candidate.display()));
+    Ok(StatusBarSnapshotDto {
+        total: u32::try_from(total).unwrap_or(u32::MAX),
+        tagged: u32::try_from(tagged).unwrap_or(u32::MAX),
+        untagged: u32::try_from(untagged).unwrap_or(u32::MAX),
+        failed: u32::try_from(failed).unwrap_or(u32::MAX),
+        damaged: u32::try_from(damaged).unwrap_or(u32::MAX),
+        scanning,
+        phase: phase_key(scan_phase).to_string(),
+        discovered,
+        processed: processed_u64,
+        scan_total: scan_total_u64,
+        status_text,
+        undo_depth: u32::try_from(rt.state.undo_depth()).unwrap_or(u32::MAX),
+        undo_label: rt.state.peek_undo_label(),
+        last_error,
+        pending_restore_hint,
+        revision: rt.observe_revision(shared_revision, asset_count, scanning, processed),
     })
 }
 

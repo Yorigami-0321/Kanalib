@@ -62,3 +62,10 @@ Future<String?> getSetting({required String key}) =>
 
 Future<void> setSetting({required String key, required String value}) =>
     RustLib.instance.api.crateApiActionsSetSetting(key: key, value: value);
+
+/// 请求停止当前扫描；扫描线程会在下一个检查点退出。
+Future<void> stopScan() => RustLib.instance.api.crateApiActionsStopScan();
+
+/// 重新排队所有失败的打标任务；返回受影响数量。
+Future<ActionResultDto> retryFailed() =>
+    RustLib.instance.api.crateApiActionsRetryFailed();

@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Result of a mutating library action.
 class ActionResultDto {
@@ -48,6 +48,167 @@ class ActionResultDto {
           revision == other.revision;
 }
 
+/// 自动备份计划。
+class BackupPlanDto {
+  final bool enabled;
+
+  /// `daily` 或 `weekly`。
+  final String frequency;
+  final int keepFiles;
+  final int? keepDays;
+
+  const BackupPlanDto({
+    required this.enabled,
+    required this.frequency,
+    required this.keepFiles,
+    this.keepDays,
+  });
+
+  static Future<BackupPlanDto> default_() =>
+      RustLib.instance.api.crateApiTypesBackupPlanDtoDefault();
+
+  @override
+  int get hashCode =>
+      enabled.hashCode ^
+      frequency.hashCode ^
+      keepFiles.hashCode ^
+      keepDays.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BackupPlanDto &&
+          runtimeType == other.runtimeType &&
+          enabled == other.enabled &&
+          frequency == other.frequency &&
+          keepFiles == other.keepFiles &&
+          keepDays == other.keepDays;
+}
+
+/// 一次立即备份的结果。
+class BackupReportDto {
+  final String source;
+  final String destination;
+  final BigInt bytes;
+  final BigInt elapsedMs;
+  final List<BackupTableCountDto> tables;
+  final bool integrityOk;
+  final List<String> warnings;
+
+  const BackupReportDto({
+    required this.source,
+    required this.destination,
+    required this.bytes,
+    required this.elapsedMs,
+    required this.tables,
+    required this.integrityOk,
+    required this.warnings,
+  });
+
+  static Future<BackupReportDto> default_() =>
+      RustLib.instance.api.crateApiTypesBackupReportDtoDefault();
+
+  @override
+  int get hashCode =>
+      source.hashCode ^
+      destination.hashCode ^
+      bytes.hashCode ^
+      elapsedMs.hashCode ^
+      tables.hashCode ^
+      integrityOk.hashCode ^
+      warnings.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BackupReportDto &&
+          runtimeType == other.runtimeType &&
+          source == other.source &&
+          destination == other.destination &&
+          bytes == other.bytes &&
+          elapsedMs == other.elapsedMs &&
+          tables == other.tables &&
+          integrityOk == other.integrityOk &&
+          warnings == other.warnings;
+}
+
+/// 备份运行时状态。
+class BackupStatusDto {
+  final BackupPlanDto plan;
+  final bool running;
+  final BigInt? lastAt;
+  final String? lastPath;
+  final String? lastError;
+  final String? skippedReason;
+  final BigInt? skippedAt;
+  final BigInt? nextDue;
+  final PendingRestoreDto? pendingRestore;
+
+  const BackupStatusDto({
+    required this.plan,
+    required this.running,
+    this.lastAt,
+    this.lastPath,
+    this.lastError,
+    this.skippedReason,
+    this.skippedAt,
+    this.nextDue,
+    this.pendingRestore,
+  });
+
+  static Future<BackupStatusDto> default_() =>
+      RustLib.instance.api.crateApiTypesBackupStatusDtoDefault();
+
+  @override
+  int get hashCode =>
+      plan.hashCode ^
+      running.hashCode ^
+      lastAt.hashCode ^
+      lastPath.hashCode ^
+      lastError.hashCode ^
+      skippedReason.hashCode ^
+      skippedAt.hashCode ^
+      nextDue.hashCode ^
+      pendingRestore.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BackupStatusDto &&
+          runtimeType == other.runtimeType &&
+          plan == other.plan &&
+          running == other.running &&
+          lastAt == other.lastAt &&
+          lastPath == other.lastPath &&
+          lastError == other.lastError &&
+          skippedReason == other.skippedReason &&
+          skippedAt == other.skippedAt &&
+          nextDue == other.nextDue &&
+          pendingRestore == other.pendingRestore;
+}
+
+/// 备份库中的表行数。
+class BackupTableCountDto {
+  final String table;
+  final PlatformInt64 rows;
+
+  const BackupTableCountDto({required this.table, required this.rows});
+
+  static Future<BackupTableCountDto> default_() =>
+      RustLib.instance.api.crateApiTypesBackupTableCountDtoDefault();
+
+  @override
+  int get hashCode => table.hashCode ^ rows.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BackupTableCountDto &&
+          runtimeType == other.runtimeType &&
+          table == other.table &&
+          rows == other.rows;
+}
+
 /// Rating or group bucket facet.
 class BucketFacetDto {
   final String key;
@@ -78,6 +239,152 @@ class BucketFacetDto {
           label == other.label &&
           count == other.count &&
           coverThumb == other.coverThumb;
+}
+
+/// 清理孤儿缩略图的结果。
+class CacheCleanupDto {
+  final int removed;
+  final BigInt bytes;
+
+  const CacheCleanupDto({required this.removed, required this.bytes});
+
+  static Future<CacheCleanupDto> default_() =>
+      RustLib.instance.api.crateApiTypesCacheCleanupDtoDefault();
+
+  @override
+  int get hashCode => removed.hashCode ^ bytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CacheCleanupDto &&
+          runtimeType == other.runtimeType &&
+          removed == other.removed &&
+          bytes == other.bytes;
+}
+
+/// 缩略图缓存统计。
+class CacheStatsDto {
+  final int files;
+  final BigInt bytes;
+  final int orphanFiles;
+  final BigInt orphanBytes;
+
+  const CacheStatsDto({
+    required this.files,
+    required this.bytes,
+    required this.orphanFiles,
+    required this.orphanBytes,
+  });
+
+  static Future<CacheStatsDto> default_() =>
+      RustLib.instance.api.crateApiTypesCacheStatsDtoDefault();
+
+  @override
+  int get hashCode =>
+      files.hashCode ^
+      bytes.hashCode ^
+      orphanFiles.hashCode ^
+      orphanBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CacheStatsDto &&
+          runtimeType == other.runtimeType &&
+          files == other.files &&
+          bytes == other.bytes &&
+          orphanFiles == other.orphanFiles &&
+          orphanBytes == other.orphanBytes;
+}
+
+/// 应用数据目录与关键文件路径。
+class DataPathsDto {
+  final String dataDir;
+  final String dbPath;
+  final String thumbCacheDir;
+  final String logPath;
+  final String backupDir;
+
+  const DataPathsDto({
+    required this.dataDir,
+    required this.dbPath,
+    required this.thumbCacheDir,
+    required this.logPath,
+    required this.backupDir,
+  });
+
+  static Future<DataPathsDto> default_() =>
+      RustLib.instance.api.crateApiTypesDataPathsDtoDefault();
+
+  @override
+  int get hashCode =>
+      dataDir.hashCode ^
+      dbPath.hashCode ^
+      thumbCacheDir.hashCode ^
+      logPath.hashCode ^
+      backupDir.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DataPathsDto &&
+          runtimeType == other.runtimeType &&
+          dataDir == other.dataDir &&
+          dbPath == other.dbPath &&
+          thumbCacheDir == other.thumbCacheDir &&
+          logPath == other.logPath &&
+          backupDir == other.backupDir;
+}
+
+/// 某个来源的忽略 glob 列表。
+class IgnoreGlobDto {
+  final String root;
+  final List<String> patterns;
+
+  const IgnoreGlobDto({required this.root, required this.patterns});
+
+  static Future<IgnoreGlobDto> default_() =>
+      RustLib.instance.api.crateApiTypesIgnoreGlobDtoDefault();
+
+  @override
+  int get hashCode => root.hashCode ^ patterns.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is IgnoreGlobDto &&
+          runtimeType == other.runtimeType &&
+          root == other.root &&
+          patterns == other.patterns;
+}
+
+/// 持久忽略列表（路径 / 内容哈希 / 来源 glob）。
+class IgnoreRulesDto {
+  final List<String> paths;
+  final List<String> sha1;
+  final List<IgnoreGlobDto> globs;
+
+  const IgnoreRulesDto({
+    required this.paths,
+    required this.sha1,
+    required this.globs,
+  });
+
+  static Future<IgnoreRulesDto> default_() =>
+      RustLib.instance.api.crateApiTypesIgnoreRulesDtoDefault();
+
+  @override
+  int get hashCode => paths.hashCode ^ sha1.hashCode ^ globs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is IgnoreRulesDto &&
+          runtimeType == other.runtimeType &&
+          paths == other.paths &&
+          sha1 == other.sha1 &&
+          globs == other.globs;
 }
 
 /// Library-wide counters and undo affordance used by the Flutter shell.
@@ -143,6 +450,347 @@ class LibrarySummaryDto {
           revision == other.revision;
 }
 
+/// 已暂存、等待重启应用的恢复请求。
+class PendingRestoreDto {
+  final String candidate;
+  final String? safetyBackup;
+  final String staged;
+  final BigInt? createdAt;
+  final PlatformInt64 userVersion;
+
+  const PendingRestoreDto({
+    required this.candidate,
+    this.safetyBackup,
+    required this.staged,
+    this.createdAt,
+    required this.userVersion,
+  });
+
+  static Future<PendingRestoreDto> default_() =>
+      RustLib.instance.api.crateApiTypesPendingRestoreDtoDefault();
+
+  @override
+  int get hashCode =>
+      candidate.hashCode ^
+      safetyBackup.hashCode ^
+      staged.hashCode ^
+      createdAt.hashCode ^
+      userVersion.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PendingRestoreDto &&
+          runtimeType == other.runtimeType &&
+          candidate == other.candidate &&
+          safetyBackup == other.safetyBackup &&
+          staged == other.staged &&
+          createdAt == other.createdAt &&
+          userVersion == other.userVersion;
+}
+
+/// 一条保护路径或 glob。
+class ProtectedPathDto {
+  final String path;
+  final bool isGlob;
+  final bool exists;
+
+  const ProtectedPathDto({
+    required this.path,
+    required this.isGlob,
+    required this.exists,
+  });
+
+  static Future<ProtectedPathDto> default_() =>
+      RustLib.instance.api.crateApiTypesProtectedPathDtoDefault();
+
+  @override
+  int get hashCode => path.hashCode ^ isGlob.hashCode ^ exists.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProtectedPathDto &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          isGlob == other.isGlob &&
+          exists == other.exists;
+}
+
+/// 保护项命中预览。
+class ProtectedPreviewDto {
+  final int matched;
+  final int total;
+
+  const ProtectedPreviewDto({required this.matched, required this.total});
+
+  static Future<ProtectedPreviewDto> default_() =>
+      RustLib.instance.api.crateApiTypesProtectedPreviewDtoDefault();
+
+  @override
+  int get hashCode => matched.hashCode ^ total.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProtectedPreviewDto &&
+          runtimeType == other.runtimeType &&
+          matched == other.matched &&
+          total == other.total;
+}
+
+/// 恢复准备结果；`requires_restart` 为 true 时重启后生效。
+class RestoreReportDto {
+  final String candidate;
+  final String? safetyBackup;
+  final String staged;
+  final List<BackupTableCountDto> tables;
+  final PlatformInt64 userVersion;
+  final List<String> warnings;
+  final bool requiresRestart;
+
+  const RestoreReportDto({
+    required this.candidate,
+    this.safetyBackup,
+    required this.staged,
+    required this.tables,
+    required this.userVersion,
+    required this.warnings,
+    required this.requiresRestart,
+  });
+
+  static Future<RestoreReportDto> default_() =>
+      RustLib.instance.api.crateApiTypesRestoreReportDtoDefault();
+
+  @override
+  int get hashCode =>
+      candidate.hashCode ^
+      safetyBackup.hashCode ^
+      staged.hashCode ^
+      tables.hashCode ^
+      userVersion.hashCode ^
+      warnings.hashCode ^
+      requiresRestart.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RestoreReportDto &&
+          runtimeType == other.runtimeType &&
+          candidate == other.candidate &&
+          safetyBackup == other.safetyBackup &&
+          staged == other.staged &&
+          tables == other.tables &&
+          userVersion == other.userVersion &&
+          warnings == other.warnings &&
+          requiresRestart == other.requiresRestart;
+}
+
+/// 智能集合；`filter_kind` + `filter_value` 是 `Filter` 的可移植展开形式。
+class SavedSearchDto {
+  final PlatformInt64 id;
+  final String name;
+  final String filterKind;
+  final String? filterValue;
+  final String query;
+  final SavedSearchViewDto view;
+  final bool pinned;
+  final PlatformInt64 position;
+  final PlatformInt64 updatedAt;
+
+  const SavedSearchDto({
+    required this.id,
+    required this.name,
+    required this.filterKind,
+    this.filterValue,
+    required this.query,
+    required this.view,
+    required this.pinned,
+    required this.position,
+    required this.updatedAt,
+  });
+
+  static Future<SavedSearchDto> default_() =>
+      RustLib.instance.api.crateApiTypesSavedSearchDtoDefault();
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      filterKind.hashCode ^
+      filterValue.hashCode ^
+      query.hashCode ^
+      view.hashCode ^
+      pinned.hashCode ^
+      position.hashCode ^
+      updatedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SavedSearchDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          filterKind == other.filterKind &&
+          filterValue == other.filterValue &&
+          query == other.query &&
+          view == other.view &&
+          pinned == other.pinned &&
+          position == other.position &&
+          updatedAt == other.updatedAt;
+}
+
+/// 智能集合保存的视图状态。
+class SavedSearchViewDto {
+  final String sortKey;
+  final bool sortAscending;
+  final String viewMode;
+  final String paneMode;
+  final bool showSidebar;
+  final bool showExtensions;
+
+  const SavedSearchViewDto({
+    required this.sortKey,
+    required this.sortAscending,
+    required this.viewMode,
+    required this.paneMode,
+    required this.showSidebar,
+    required this.showExtensions,
+  });
+
+  static Future<SavedSearchViewDto> default_() =>
+      RustLib.instance.api.crateApiTypesSavedSearchViewDtoDefault();
+
+  @override
+  int get hashCode =>
+      sortKey.hashCode ^
+      sortAscending.hashCode ^
+      viewMode.hashCode ^
+      paneMode.hashCode ^
+      showSidebar.hashCode ^
+      showExtensions.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SavedSearchViewDto &&
+          runtimeType == other.runtimeType &&
+          sortKey == other.sortKey &&
+          sortAscending == other.sortAscending &&
+          viewMode == other.viewMode &&
+          paneMode == other.paneMode &&
+          showSidebar == other.showSidebar &&
+          showExtensions == other.showExtensions;
+}
+
+/// 保存规则并处理已入库命中资产的结果。
+class ScanFilterApplyDto {
+  final String root;
+  final int indexed;
+  final int kept;
+  final int excluded;
+  final int removed;
+  final List<String> sampleExcluded;
+
+  const ScanFilterApplyDto({
+    required this.root,
+    required this.indexed,
+    required this.kept,
+    required this.excluded,
+    required this.removed,
+    required this.sampleExcluded,
+  });
+
+  static Future<ScanFilterApplyDto> default_() =>
+      RustLib.instance.api.crateApiTypesScanFilterApplyDtoDefault();
+
+  @override
+  int get hashCode =>
+      root.hashCode ^
+      indexed.hashCode ^
+      kept.hashCode ^
+      excluded.hashCode ^
+      removed.hashCode ^
+      sampleExcluded.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ScanFilterApplyDto &&
+          runtimeType == other.runtimeType &&
+          root == other.root &&
+          indexed == other.indexed &&
+          kept == other.kept &&
+          excluded == other.excluded &&
+          removed == other.removed &&
+          sampleExcluded == other.sampleExcluded;
+}
+
+/// 来源扫描排除规则。
+class ScanFilterDto {
+  final List<String> excludeGlobs;
+  final bool includeHidden;
+  final BigInt? minBytes;
+  final BigInt? maxBytes;
+
+  const ScanFilterDto({
+    required this.excludeGlobs,
+    required this.includeHidden,
+    this.minBytes,
+    this.maxBytes,
+  });
+
+  static Future<ScanFilterDto> default_() =>
+      RustLib.instance.api.crateApiTypesScanFilterDtoDefault();
+
+  @override
+  int get hashCode =>
+      excludeGlobs.hashCode ^
+      includeHidden.hashCode ^
+      minBytes.hashCode ^
+      maxBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ScanFilterDto &&
+          runtimeType == other.runtimeType &&
+          excludeGlobs == other.excludeGlobs &&
+          includeHidden == other.includeHidden &&
+          minBytes == other.minBytes &&
+          maxBytes == other.maxBytes;
+}
+
+/// 规则预览：会被排除的图片计数与样例。
+class ScanFilterPreviewDto {
+  final int matched;
+  final int excluded;
+  final List<String> sampleExcluded;
+
+  const ScanFilterPreviewDto({
+    required this.matched,
+    required this.excluded,
+    required this.sampleExcluded,
+  });
+
+  static Future<ScanFilterPreviewDto> default_() =>
+      RustLib.instance.api.crateApiTypesScanFilterPreviewDtoDefault();
+
+  @override
+  int get hashCode =>
+      matched.hashCode ^ excluded.hashCode ^ sampleExcluded.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ScanFilterPreviewDto &&
+          runtimeType == other.runtimeType &&
+          matched == other.matched &&
+          excluded == other.excluded &&
+          sampleExcluded == other.sampleExcluded;
+}
+
 /// Scan progress snapshot; also bumped by watcher-driven library changes.
 class ScanStatusDto {
   final bool scanning;
@@ -187,6 +835,258 @@ class ScanStatusDto {
           processed == other.processed &&
           total == other.total &&
           statusText == other.statusText &&
+          revision == other.revision;
+}
+
+/// 来源信息；绝不包含 API key 或密码，只暴露是否已保存凭据。
+class SourceInfoDto {
+  final PlatformInt64? id;
+  final String kind;
+  final String name;
+
+  /// 用户设置的来源显示别名；未设置时为 None。
+  final String? alias;
+
+  /// 本地来源为绝对根目录；远端来源为 base URL。
+  final String locator;
+  final bool readOnly;
+  final bool hasApiKey;
+  final BigInt? lastSyncAt;
+  final String? syncCursor;
+
+  const SourceInfoDto({
+    this.id,
+    required this.kind,
+    required this.name,
+    this.alias,
+    required this.locator,
+    required this.readOnly,
+    required this.hasApiKey,
+    this.lastSyncAt,
+    this.syncCursor,
+  });
+
+  static Future<SourceInfoDto> default_() =>
+      RustLib.instance.api.crateApiTypesSourceInfoDtoDefault();
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      kind.hashCode ^
+      name.hashCode ^
+      alias.hashCode ^
+      locator.hashCode ^
+      readOnly.hashCode ^
+      hasApiKey.hashCode ^
+      lastSyncAt.hashCode ^
+      syncCursor.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SourceInfoDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          kind == other.kind &&
+          name == other.name &&
+          alias == other.alias &&
+          locator == other.locator &&
+          readOnly == other.readOnly &&
+          hasApiKey == other.hasApiKey &&
+          lastSyncAt == other.lastSyncAt &&
+          syncCursor == other.syncCursor;
+}
+
+/// 来源连接测试结果；错误消息已由 core 脱敏。
+class SourceStatusDto {
+  final String kind;
+  final String locator;
+  final bool online;
+  final int assetCount;
+  final BigInt? lastSyncAt;
+  final String? lastError;
+
+  const SourceStatusDto({
+    required this.kind,
+    required this.locator,
+    required this.online,
+    required this.assetCount,
+    this.lastSyncAt,
+    this.lastError,
+  });
+
+  static Future<SourceStatusDto> default_() =>
+      RustLib.instance.api.crateApiTypesSourceStatusDtoDefault();
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      locator.hashCode ^
+      online.hashCode ^
+      assetCount.hashCode ^
+      lastSyncAt.hashCode ^
+      lastError.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SourceStatusDto &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          locator == other.locator &&
+          online == other.online &&
+          assetCount == other.assetCount &&
+          lastSyncAt == other.lastSyncAt &&
+          lastError == other.lastError;
+}
+
+/// 一次远端同步的计数报告；不包含凭据。
+class SourceSyncReportDto {
+  final PlatformInt64 sourceId;
+  final int discovered;
+  final int imported;
+  final int updated;
+  final int skipped;
+  final int failed;
+  final int thumbnailsDownloaded;
+  final int thumbnailsReused;
+  final String? cursor;
+  final BigInt? lastSyncAt;
+  final bool cancelled;
+  final List<String> warnings;
+
+  const SourceSyncReportDto({
+    required this.sourceId,
+    required this.discovered,
+    required this.imported,
+    required this.updated,
+    required this.skipped,
+    required this.failed,
+    required this.thumbnailsDownloaded,
+    required this.thumbnailsReused,
+    this.cursor,
+    this.lastSyncAt,
+    required this.cancelled,
+    required this.warnings,
+  });
+
+  static Future<SourceSyncReportDto> default_() =>
+      RustLib.instance.api.crateApiTypesSourceSyncReportDtoDefault();
+
+  @override
+  int get hashCode =>
+      sourceId.hashCode ^
+      discovered.hashCode ^
+      imported.hashCode ^
+      updated.hashCode ^
+      skipped.hashCode ^
+      failed.hashCode ^
+      thumbnailsDownloaded.hashCode ^
+      thumbnailsReused.hashCode ^
+      cursor.hashCode ^
+      lastSyncAt.hashCode ^
+      cancelled.hashCode ^
+      warnings.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SourceSyncReportDto &&
+          runtimeType == other.runtimeType &&
+          sourceId == other.sourceId &&
+          discovered == other.discovered &&
+          imported == other.imported &&
+          updated == other.updated &&
+          skipped == other.skipped &&
+          failed == other.failed &&
+          thumbnailsDownloaded == other.thumbnailsDownloaded &&
+          thumbnailsReused == other.thumbnailsReused &&
+          cursor == other.cursor &&
+          lastSyncAt == other.lastSyncAt &&
+          cancelled == other.cancelled &&
+          warnings == other.warnings;
+}
+
+/// 轻量状态栏快照；直接从 `Shared` 计数与扫描进度读取，不克隆资产列表。
+class StatusBarSnapshotDto {
+  final int total;
+  final int tagged;
+  final int untagged;
+  final int failed;
+  final int damaged;
+  final bool scanning;
+  final String phase;
+  final BigInt discovered;
+  final BigInt processed;
+  final BigInt scanTotal;
+  final String statusText;
+  final int undoDepth;
+  final String? undoLabel;
+  final String? lastError;
+  final String? pendingRestoreHint;
+  final BigInt revision;
+
+  const StatusBarSnapshotDto({
+    required this.total,
+    required this.tagged,
+    required this.untagged,
+    required this.failed,
+    required this.damaged,
+    required this.scanning,
+    required this.phase,
+    required this.discovered,
+    required this.processed,
+    required this.scanTotal,
+    required this.statusText,
+    required this.undoDepth,
+    this.undoLabel,
+    this.lastError,
+    this.pendingRestoreHint,
+    required this.revision,
+  });
+
+  static Future<StatusBarSnapshotDto> default_() =>
+      RustLib.instance.api.crateApiTypesStatusBarSnapshotDtoDefault();
+
+  @override
+  int get hashCode =>
+      total.hashCode ^
+      tagged.hashCode ^
+      untagged.hashCode ^
+      failed.hashCode ^
+      damaged.hashCode ^
+      scanning.hashCode ^
+      phase.hashCode ^
+      discovered.hashCode ^
+      processed.hashCode ^
+      scanTotal.hashCode ^
+      statusText.hashCode ^
+      undoDepth.hashCode ^
+      undoLabel.hashCode ^
+      lastError.hashCode ^
+      pendingRestoreHint.hashCode ^
+      revision.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StatusBarSnapshotDto &&
+          runtimeType == other.runtimeType &&
+          total == other.total &&
+          tagged == other.tagged &&
+          untagged == other.untagged &&
+          failed == other.failed &&
+          damaged == other.damaged &&
+          scanning == other.scanning &&
+          phase == other.phase &&
+          discovered == other.discovered &&
+          processed == other.processed &&
+          scanTotal == other.scanTotal &&
+          statusText == other.statusText &&
+          undoDepth == other.undoDepth &&
+          undoLabel == other.undoLabel &&
+          lastError == other.lastError &&
+          pendingRestoreHint == other.pendingRestoreHint &&
           revision == other.revision;
 }
 
@@ -397,6 +1297,15 @@ class WallQueryDto {
   final int offset;
   final int limit;
 
+  /// `all` / `untagged` / `failed` / `damaged`；空值与 `all` 等价。
+  final String? filterKind;
+
+  /// 只显示该本地来源根目录下的资产。
+  final String? sourceRoot;
+
+  /// 只显示该手动相册中的资产。
+  final PlatformInt64? collectionId;
+
   const WallQueryDto({
     this.q,
     this.tag,
@@ -408,6 +1317,9 @@ class WallQueryDto {
     required this.seed,
     required this.offset,
     required this.limit,
+    this.filterKind,
+    this.sourceRoot,
+    this.collectionId,
   });
 
   static Future<WallQueryDto> default_() =>
@@ -424,7 +1336,10 @@ class WallQueryDto {
       ascending.hashCode ^
       seed.hashCode ^
       offset.hashCode ^
-      limit.hashCode;
+      limit.hashCode ^
+      filterKind.hashCode ^
+      sourceRoot.hashCode ^
+      collectionId.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -440,5 +1355,8 @@ class WallQueryDto {
           ascending == other.ascending &&
           seed == other.seed &&
           offset == other.offset &&
-          limit == other.limit;
+          limit == other.limit &&
+          filterKind == other.filterKind &&
+          sourceRoot == other.sourceRoot &&
+          collectionId == other.collectionId;
 }

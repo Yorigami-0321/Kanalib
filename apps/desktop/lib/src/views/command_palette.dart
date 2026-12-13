@@ -154,6 +154,81 @@ class _CommandPaletteState extends State<CommandPalette> {
     await widget.controller.addRoots([path]);
   }
 
+  void _insertSyntax(String token) {
+    final current = _textController.text;
+    final needsSpace =
+        current.isNotEmpty && !current.endsWith(' ') && !current.endsWith('\n');
+    final next = needsSpace ? '$current $token' : '$current$token';
+    _textController.text = next;
+    _textController.selection = TextSelection.collapsed(offset: next.length);
+    _focusNode.requestFocus();
+    setState(() => _cursor = 0);
+  }
+
+  List<Widget> _buildChips(String term) {
+    if (term.isNotEmpty) return const <Widget>[];
+    final controller = widget.controller;
+    final rows = <Widget>[];
+    if (controller.searchHistory.isNotEmpty) {
+      rows.add(
+        _PaletteSectionHeader(
+          label: '最近搜索',
+          trailing: _InlineLink(
+            label: '清空',
+            onTap: () => unawaited(controller.clearSearchHistory()),
+          ),
+        ),
+      );
+      rows.add(
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 2, 18, 8),
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: <Widget>[
+              for (final query in controller.searchHistory)
+                _PaletteChip(
+                  label: query,
+                  icon: Icons.history_rounded,
+                  onTap: () {
+                    _textController.text = query;
+                    _textController.selection = TextSelection.collapsed(
+                      offset: query.length,
+                    );
+                    _submitSearch();
+                  },
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+    rows.add(const _PaletteSectionHeader(label: '搜索语法'));
+    rows.add(
+      Padding(
+        padding: const EdgeInsets.fromLTRB(18, 2, 18, 8),
+        child: Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: <Widget>[
+            for (final syntax in const <String>[
+              'tag:',
+              '-tag:',
+              'size:>10mb',
+              'dup:true',
+            ])
+              _PaletteChip(
+                label: syntax,
+                icon: Icons.code_rounded,
+                onTap: () => _insertSyntax(syntax),
+              ),
+          ],
+        ),
+      ),
+    );
+    return rows;
+  }
+
   List<_PaletteEntry> _buildEntries() {
     final term = _textController.text.trim().toLowerCase();
     final controller = widget.controller;
@@ -170,6 +245,38 @@ class _CommandPaletteState extends State<CommandPalette> {
           onSelect: _submitSearch,
         ),
       );
+      final query = _textController.text.trim();
+      entries.add(
+        _PaletteEntry(
+          label: '保存当前搜索为智能收藏夹',
+          meta: query.isEmpty ? '保存当前筛选状态' : '收藏「$query」',
+          icon: Icons.bookmark_add_outlined,
+          badge: '+',
+          section: '收藏夹',
+          onSelect: () => unawaited(
+            controller.saveCurrentAsSmartCollection(
+              query.isEmpty ? '未命名收藏夹' : query,
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (term.isEmpty) {
+      for (final saved in controller.savedSearches) {
+        entries.add(
+          _PaletteEntry(
+            label: saved.name,
+            meta: saved.pinned ? '已置顶 · 智能收藏夹' : '智能收藏夹',
+            icon: saved.pinned
+                ? Icons.push_pin_rounded
+                : Icons.bookmarks_outlined,
+            badge: saved.pinned ? '★' : '▣',
+            section: '智能收藏夹',
+            onSelect: () => unawaited(controller.applySmartCollection(saved)),
+          ),
+        );
+      }
     }
 
     final routes = <_PaletteEntry>[
@@ -283,6 +390,46 @@ class _CommandPaletteState extends State<CommandPalette> {
 
     final actions = <_PaletteEntry>[
       _PaletteEntry(
+        label: '打开设置与图库管理（Ctrl+,）',
+        meta: '来源、扫描过滤、规则、备份与诊断',
+        icon: Icons.settings_outlined,
+        badge: '⚙',
+        section: '快捷操作',
+        onSelect: () => controller.openSettings(),
+      ),
+      _PaletteEntry(
+        label: '筛选：未打标',
+        meta: '只看尚未生成标签的图片',
+        icon: Icons.label_off_outlined,
+        badge: '⌕',
+        section: '快捷操作',
+        onSelect: () => unawaited(controller.setFilterKind('untagged')),
+      ),
+      _PaletteEntry(
+        label: '筛选：失败',
+        meta: '只看打标失败的图片',
+        icon: Icons.error_outline_rounded,
+        badge: '⌕',
+        section: '快捷操作',
+        onSelect: () => unawaited(controller.setFilterKind('failed')),
+      ),
+      _PaletteEntry(
+        label: '筛选：损坏',
+        meta: '只看检测到损坏的图片',
+        icon: Icons.broken_image_outlined,
+        badge: '⌕',
+        section: '快捷操作',
+        onSelect: () => unawaited(controller.setFilterKind('damaged')),
+      ),
+      _PaletteEntry(
+        label: '打开系统回收站',
+        meta: '在 Windows 资源管理器中恢复误删图片',
+        icon: Icons.delete_outline_rounded,
+        badge: '♻',
+        section: '快捷操作',
+        onSelect: () => unawaited(controller.openRecycleBin()),
+      ),
+      _PaletteEntry(
         label: '添加图库目录',
         meta: '选择一个本地文件夹',
         icon: Icons.create_new_folder_outlined,
@@ -330,6 +477,22 @@ class _CommandPaletteState extends State<CommandPalette> {
         section: '操作',
         onSelect:
             widget.onJumpRandom ?? () => unawaited(controller.rerollRandom()),
+      ),
+      _PaletteEntry(
+        label: controller.mono ? '切换彩色预览' : '切换单色预览',
+        meta: '单色预览（N）',
+        icon: Icons.contrast_rounded,
+        badge: 'N',
+        section: '快捷操作',
+        onSelect: controller.toggleMono,
+      ),
+      _PaletteEntry(
+        label: '清除全部筛选',
+        meta: '搜索、排序、筛选与来源全部重置',
+        icon: Icons.filter_alt_off_outlined,
+        badge: '×',
+        section: '快捷操作',
+        onSelect: () => unawaited(controller.clearFiltersAndSort()),
       ),
     ];
     for (final action in actions) {
@@ -493,7 +656,10 @@ class _CommandPaletteState extends State<CommandPalette> {
                                     padding: const EdgeInsets.symmetric(
                                       vertical: 6,
                                     ),
-                                    children: _buildRows(entries),
+                                    children: <Widget>[
+                                      ..._buildChips(term),
+                                      ..._buildRows(entries),
+                                    ],
                                   ),
                           ),
                           const Divider(height: 1, color: _border),
@@ -578,9 +744,10 @@ class _PaletteEntry {
 }
 
 class _PaletteSectionHeader extends StatelessWidget {
-  const _PaletteSectionHeader({required this.label});
+  const _PaletteSectionHeader({required this.label, this.trailing});
 
   final String label;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -599,7 +766,72 @@ class _PaletteSectionHeader extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           const Expanded(child: Divider(height: 1, color: _border)),
+          if (trailing != null) ...<Widget>[
+            const SizedBox(width: 8),
+            trailing!,
+          ],
         ],
+      ),
+    );
+  }
+}
+
+class _InlineLink extends StatelessWidget {
+  const _InlineLink({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(5),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+        child: Text(
+          label,
+          style: const TextStyle(color: _muted, fontSize: 9.5),
+        ),
+      ),
+    );
+  }
+}
+
+class _PaletteChip extends StatelessWidget {
+  const _PaletteChip({
+    required this.label,
+    required this.icon,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        decoration: BoxDecoration(
+          color: _surfaceHigh,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: _border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(icon, size: 11, color: _muted),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: const TextStyle(color: _text, fontSize: 10),
+            ),
+          ],
+        ),
       ),
     );
   }

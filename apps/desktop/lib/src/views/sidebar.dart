@@ -45,6 +45,7 @@ class Sidebar extends StatefulWidget {
     this.onTogglePlay,
     this.onToggleMatte,
     this.onToggleImmersive,
+    this.onOpenSettings,
   });
 
   final AppController controller;
@@ -63,6 +64,7 @@ class Sidebar extends StatefulWidget {
   final VoidCallback? onTogglePlay;
   final VoidCallback? onToggleMatte;
   final VoidCallback? onToggleImmersive;
+  final VoidCallback? onOpenSettings;
 
   @override
   State<Sidebar> createState() => _SidebarState();
@@ -642,6 +644,7 @@ class _SidebarState extends State<Sidebar> {
               panel: panel,
               controller: controller,
               onClose: _closePanel,
+              onOpenSettings: widget.onOpenSettings,
               onSort: (mode) {
                 unawaited(controller.setSort(mode));
                 _closePanel();
@@ -906,6 +909,7 @@ class _PanelCard extends StatelessWidget {
     required this.panel,
     required this.controller,
     required this.onClose,
+    required this.onOpenSettings,
     required this.onSort,
     required this.onReshuffle,
   });
@@ -913,6 +917,7 @@ class _PanelCard extends StatelessWidget {
   final _RailPanel panel;
   final AppController controller;
   final VoidCallback onClose;
+  final VoidCallback? onOpenSettings;
   final ValueChanged<SortMode> onSort;
   final VoidCallback onReshuffle;
 
@@ -942,7 +947,11 @@ class _PanelCard extends StatelessWidget {
                     onSort: onSort,
                     onReshuffle: onReshuffle,
                   )
-                : _AboutPanel(controller: controller, onClose: onClose),
+                : _AboutPanel(
+                    controller: controller,
+                    onClose: onClose,
+                    onOpenSettings: onOpenSettings,
+                  ),
           ),
         ),
       ),
@@ -1083,10 +1092,15 @@ class _SortRowState extends State<_SortRow> {
 }
 
 class _AboutPanel extends StatelessWidget {
-  const _AboutPanel({required this.controller, required this.onClose});
+  const _AboutPanel({
+    required this.controller,
+    required this.onClose,
+    this.onOpenSettings,
+  });
 
   final AppController controller;
   final VoidCallback onClose;
+  final VoidCallback? onOpenSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -1136,12 +1150,31 @@ class _AboutPanel extends StatelessWidget {
         const _ShortcutRow(keyLabel: 'N · M', value: '单色预览 · 留白视图'),
         const _ShortcutRow(keyLabel: 'Home · + −', value: '回到起点 · 缩放'),
         const SizedBox(height: 12),
-        _GhostButton(
-          label: '清除全部筛选',
-          onTap: () {
-            unawaited(controller.clearFiltersAndSort());
-            onClose();
-          },
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: _GhostButton(
+                label: '清除全部筛选',
+                onTap: () {
+                  unawaited(controller.clearFiltersAndSort());
+                  onClose();
+                },
+              ),
+            ),
+            if (onOpenSettings != null) ...<Widget>[
+              const SizedBox(width: 6),
+              Expanded(
+                child: _GhostButton(
+                  key: const ValueKey<String>('about-open-settings'),
+                  label: '设置与图库管理',
+                  onTap: () {
+                    onClose();
+                    onOpenSettings!();
+                  },
+                ),
+              ),
+            ],
+          ],
         ),
       ],
     );
@@ -1181,7 +1214,11 @@ class _ShortcutRow extends StatelessWidget {
 }
 
 class _GhostButton extends StatefulWidget {
-  const _GhostButton({required this.label, required this.onTap});
+  const _GhostButton({
+    super.key,
+    required this.label,
+    required this.onTap,
+  });
 
   final String label;
   final VoidCallback onTap;

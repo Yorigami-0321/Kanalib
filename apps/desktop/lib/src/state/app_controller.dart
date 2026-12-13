@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -102,6 +103,7 @@ class AppController extends ChangeNotifier {
 
   LibrarySummaryDto? _summary;
   ScanStatusDto? _scanStatus;
+  StatusBarSnapshotDto? _statusSnapshot;
   BigInt? _lastScanRevision;
   AppRoute _route = const AppRoute.wall();
   String? _selectedPath;
@@ -117,6 +119,12 @@ class AppController extends ChangeNotifier {
   bool _matte = false;
   bool _immersive = false;
   bool _paletteOpen = false;
+  bool _settingsOpen = false;
+  int _settingsInitialTab = 0;
+  String _filterKind = 'all';
+  String? _sourceRoot;
+  final List<String> _searchHistory = <String>[];
+  final List<SavedSearchDto> _savedSearches = <SavedSearchDto>[];
   String? _toastMessage;
   int _totalItems = 0;
   bool _hasMore = false;
@@ -134,6 +142,7 @@ class AppController extends ChangeNotifier {
   UnmodifiableListView<WallItemDto> get items => UnmodifiableListView(_items);
   LibrarySummaryDto? get summary => _summary;
   ScanStatusDto? get scanStatus => _scanStatus;
+  StatusBarSnapshotDto? get statusSnapshot => _statusSnapshot;
   AppRoute get route => _route;
   String? get selectedPath => _selectedPath;
   int get detailIndex => _detailIndex;
@@ -148,6 +157,14 @@ class AppController extends ChangeNotifier {
   bool get matte => _matte;
   bool get immersive => _immersive;
   bool get paletteOpen => _paletteOpen;
+  bool get settingsOpen => _settingsOpen;
+  int get settingsInitialTab => _settingsInitialTab;
+  String get filterKind => _filterKind;
+  String? get sourceRoot => _sourceRoot;
+  UnmodifiableListView<String> get searchHistory =>
+      UnmodifiableListView(_searchHistory);
+  UnmodifiableListView<SavedSearchDto> get savedSearches =>
+      UnmodifiableListView(_savedSearches);
   String? get toastMessage => _toastMessage;
   int get totalItems => _totalItems;
   bool get hasMore => _hasMore;
@@ -158,11 +175,24 @@ class AppController extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
   bool get canUndo => _summary?.canUndo ?? false;
   String? get undoLabel => _summary?.undoLabel;
-  bool get isScanning => _scanStatus?.scanning ?? _summary?.scanning ?? false;
+  bool get isScanning =>
+      _statusSnapshot?.scanning ??
+      _scanStatus?.scanning ??
+      _summary?.scanning ??
+      false;
   String get statusText =>
-      _scanStatus?.statusText ?? _summary?.statusText ?? '等待图库活动';
+      _statusSnapshot?.statusText ??
+      _scanStatus?.statusText ??
+      _summary?.statusText ??
+      '等待图库活动';
 
   double? get scanProgress {
+    final snapshot = _statusSnapshot;
+    if (snapshot != null) {
+      final total = snapshot.scanTotal.toInt();
+      if (total <= 0) return null;
+      return (snapshot.processed.toInt() / total).clamp(0.0, 1.0);
+    }
     final status = _scanStatus;
     if (status == null) return null;
     final total = status.total.toInt();
@@ -203,6 +233,8 @@ class AppController extends ChangeNotifier {
       seed: _randomSeed,
       offset: offset,
       limit: limit ?? pageSize,
+      filterKind: _filterKind == 'all' ? null : _filterKind,
+      sourceRoot: _sourceRoot,
     );
   }
 
@@ -218,12 +250,13 @@ class AppController extends ChangeNotifier {
       );
       await _reloadFirstPage(notifyLoading: false);
       try {
-        final status = await backend.getScanStatus();
-        _scanStatus = status;
-        _lastScanRevision = status.revision;
+        final snapshot = await backend.getStatusBarSnapshot();
+        _applyStatusSnapshot(snapshot);
       } catch (error) {
         _errorMessage = '扫描状态不可用：$error';
       }
+      await _loadSearchHistory();
+      await refreshSavedSearches();
     } catch (error) {
       _errorMessage = '$error';
       _showToast('初始化失败：$error');
@@ -294,6 +327,7 @@ class AppController extends ChangeNotifier {
     if (_searchQuery == value) return;
     _searchQuery = value;
     _notify();
+    await recordSearchHistory(value);
     await _reloadFirstPage();
   }
 
@@ -324,6 +358,42 @@ class AppController extends ChangeNotifier {
     _searchQuery = '';
     _sortMode = SortMode.random;
     _ascending = false;
+    _filterKind = 'all';
+    _sourceRoot = null;
+    _route = const AppRoute.wall();
+    _selectedPath = null;
+    _detailItem = null;
+    _inspectorOpen = false;
+    _immersive = false;
+    _notify();
+    await _reloadFirstPage();
+  }
+
+  Future<void> setFilterKind(String kind) async {
+    final normalized = switch (kind.trim().toLowerCase()) {
+      'untagged' => 'untagged',
+      'failed' => 'failed',
+      'damaged' => 'damaged',
+      _ => 'all',
+    };
+    if (_filterKind == normalized && _route.kind == AppRouteKind.wall) return;
+    _filterKind = normalized;
+    _route = const AppRoute.wall();
+    _selectedPath = null;
+    _detailItem = null;
+    _inspectorOpen = false;
+    _notify();
+    await _reloadFirstPage();
+  }
+
+  Future<void> setSourceRoot(String? root) async {
+    final normalized = (root == null || root.trim().isEmpty) ? null : root;
+    if (_sourceRoot == normalized && _route.kind == AppRouteKind.wall) return;
+    _sourceRoot = normalized;
+    _route = const AppRoute.wall();
+    _selectedPath = null;
+    _detailItem = null;
+    _inspectorOpen = false;
     _notify();
     await _reloadFirstPage();
   }
@@ -491,6 +561,276 @@ class AppController extends ChangeNotifier {
     _notify();
   }
 
+  void openSettings({int initialTab = 0}) {
+    _paletteOpen = false;
+    _settingsInitialTab = initialTab.clamp(0, 4);
+    _settingsOpen = true;
+    _notify();
+  }
+
+  void closeSettings() {
+    if (!_settingsOpen) return;
+    _settingsOpen = false;
+    _notify();
+  }
+
+  void toggleSettings() {
+    if (_settingsOpen) {
+      closeSettings();
+    } else {
+      openSettings();
+    }
+  }
+
+  Future<void> recordSearchHistory(String value) async {
+    final query = value.trim();
+    if (query.isEmpty) return;
+    final existing = _searchHistory.indexWhere(
+      (entry) => entry.toLowerCase() == query.toLowerCase(),
+    );
+    if (existing >= 0) _searchHistory.removeAt(existing);
+    _searchHistory.insert(0, query);
+    if (_searchHistory.length > 10) {
+      _searchHistory.removeRange(10, _searchHistory.length);
+    }
+    _notify();
+    try {
+      await backend.setSetting(
+        key: 'search.history',
+        value: jsonEncode(_searchHistory),
+      );
+    } catch (error) {
+      _errorMessage = '$error';
+    }
+  }
+
+  Future<void> clearSearchHistory() async {
+    if (_searchHistory.isEmpty) return;
+    _searchHistory.clear();
+    _notify();
+    try {
+      await backend.setSetting(key: 'search.history', value: '[]');
+    } catch (error) {
+      _errorMessage = '$error';
+    }
+  }
+
+  Future<void> _loadSearchHistory() async {
+    try {
+      final raw = await backend.getSetting(key: 'search.history');
+      if (raw == null || raw.trim().isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return;
+      final entries = decoded
+          .whereType<String>()
+          .map((entry) => entry.trim())
+          .where((entry) => entry.isNotEmpty)
+          .take(10);
+      _searchHistory
+        ..clear()
+        ..addAll(entries);
+      _notify();
+    } catch (error) {
+      _errorMessage = '搜索历史不可用：$error';
+    }
+  }
+
+  Future<void> refreshSavedSearches() async {
+    try {
+      final saved = await backend.listSavedSearches();
+      _savedSearches
+        ..clear()
+        ..addAll(saved);
+      _sortSavedSearches();
+      _notify();
+    } catch (error) {
+      _errorMessage = '智能收藏夹不可用：$error';
+    }
+  }
+
+  void _sortSavedSearches() {
+    _savedSearches.sort((left, right) {
+      if (left.pinned != right.pinned) return left.pinned ? -1 : 1;
+      final byPosition = left.position.compareTo(right.position);
+      if (byPosition != 0) return byPosition;
+      return left.id.compareTo(right.id);
+    });
+  }
+
+  String _currentSavedFilterKind() {
+    final route = _route.kind == AppRouteKind.detail
+        ? _route.previous ?? const AppRoute.wall()
+        : _route;
+    switch (route.kind) {
+      case AppRouteKind.favs:
+      case AppRouteKind.fav:
+        return 'favorites';
+      case AppRouteKind.tag:
+        return 'tag';
+      case AppRouteKind.group:
+        return 'group';
+      case AppRouteKind.rating:
+        return 'rating';
+      case AppRouteKind.tags:
+      case AppRouteKind.ratings:
+      case AppRouteKind.groups:
+      case AppRouteKind.wall:
+      case AppRouteKind.detail:
+        if (_filterKind != 'all') return _filterKind;
+        if (_sourceRoot != null) return 'source';
+        return 'all';
+    }
+  }
+
+  String? _currentSavedFilterValue() {
+    final route = _route.kind == AppRouteKind.detail
+        ? _route.previous ?? const AppRoute.wall()
+        : _route;
+    switch (route.kind) {
+      case AppRouteKind.tag:
+      case AppRouteKind.group:
+      case AppRouteKind.rating:
+        return route.arg;
+      case AppRouteKind.wall:
+      case AppRouteKind.tags:
+      case AppRouteKind.favs:
+      case AppRouteKind.fav:
+      case AppRouteKind.ratings:
+      case AppRouteKind.groups:
+      case AppRouteKind.detail:
+        return _filterKind == 'all' ? _sourceRoot : null;
+    }
+  }
+
+  SavedSearchViewDto _currentSavedView() {
+    return SavedSearchViewDto(
+      sortKey: _sortMode.wire,
+      sortAscending: _ascending,
+      viewMode: 'wall',
+      paneMode: 'wall',
+      showSidebar: !_sidebarCollapsed,
+      showExtensions: false,
+    );
+  }
+
+  Future<void> saveCurrentAsSmartCollection(String name) async {
+    final trimmed = name.trim();
+    final fallback = _searchQuery.trim();
+    final label = trimmed.isNotEmpty
+        ? trimmed
+        : (fallback.isNotEmpty ? fallback : '未命名收藏夹');
+    try {
+      await backend.saveSavedSearch(
+        name: label,
+        filterKind: _currentSavedFilterKind(),
+        filterValue: _currentSavedFilterValue(),
+        query: _searchQuery.trim(),
+        view: _currentSavedView(),
+      );
+      await refreshSavedSearches();
+      _showToast('已保存智能收藏夹「$label」');
+    } catch (error) {
+      _errorMessage = '$error';
+      _showToast('保存收藏夹失败：$error');
+    }
+  }
+
+  Future<void> applySmartCollection(SavedSearchDto saved) async {
+    _searchQuery = saved.query;
+    _filterKind = 'all';
+    _sourceRoot = null;
+    final kind = saved.filterKind.trim().toLowerCase();
+    final value = saved.filterValue?.trim();
+    switch (kind) {
+      case 'favorites':
+      case 'favorite':
+      case 'favs':
+        _route = const AppRoute(kind: AppRouteKind.favs);
+        break;
+      case 'tag':
+        if (value != null && value.isNotEmpty) {
+          _route = AppRoute(kind: AppRouteKind.tag, arg: value);
+        } else {
+          _route = const AppRoute.wall();
+        }
+        break;
+      case 'group':
+        if (value != null && value.isNotEmpty) {
+          _route = AppRoute(kind: AppRouteKind.group, arg: value);
+        } else {
+          _route = const AppRoute.wall();
+        }
+        break;
+      case 'rating':
+        if (value != null && value.isNotEmpty) {
+          _route = AppRoute(kind: AppRouteKind.rating, arg: value);
+        } else {
+          _route = const AppRoute.wall();
+        }
+        break;
+      case 'source':
+        _route = const AppRoute.wall();
+        _sourceRoot = value;
+        break;
+      case 'untagged':
+      case 'failed':
+      case 'damaged':
+        _route = const AppRoute.wall();
+        _filterKind = kind;
+        break;
+      default:
+        _route = const AppRoute.wall();
+        break;
+    }
+    _sortMode = SortMode.fromWire(saved.view.sortKey);
+    _ascending = saved.view.sortAscending;
+    _selectedPath = null;
+    _detailItem = null;
+    _inspectorOpen = false;
+    _immersive = false;
+    _settingsOpen = false;
+    _notify();
+    await _reloadFirstPage();
+    _showToast('已应用收藏夹「${saved.name}」');
+  }
+
+  Future<void> deleteSmartCollection(String id) async {
+    final target = _savedSearches.where((saved) => '${saved.id}' == id);
+    if (target.isEmpty) return;
+    try {
+      await backend.deleteSavedSearch(id: target.first.id);
+      await refreshSavedSearches();
+      _showToast('已删除收藏夹');
+    } catch (error) {
+      _errorMessage = '$error';
+      _showToast('删除收藏夹失败：$error');
+    }
+  }
+
+  Future<void> togglePinSmartCollection(SavedSearchDto saved) async {
+    try {
+      await backend.setSavedSearchPinned(
+        id: saved.id,
+        pinned: !saved.pinned,
+      );
+      await refreshSavedSearches();
+      _showToast(saved.pinned ? '已取消置顶' : '已置顶收藏夹');
+    } catch (error) {
+      _errorMessage = '$error';
+      _showToast('更新收藏夹失败：$error');
+    }
+  }
+
+  Future<void> openRecycleBin() async {
+    try {
+      await backend.openRecycleBin();
+      _showToast('已打开系统回收站');
+    } catch (error) {
+      _errorMessage = '$error';
+      _showToast('打开回收站失败：$error');
+    }
+  }
+
   /// Shows a transient status message in the desktop toast surface.
   void showToast(String message) => _showToast(message);
 
@@ -521,6 +861,8 @@ class AppController extends ChangeNotifier {
     try {
       await backend.triggerScan();
       await _refreshSummaryAndPage();
+      final snapshot = await backend.getStatusBarSnapshot();
+      if (!_disposed) _applyStatusSnapshot(snapshot);
       _showToast('已触发扫描');
     } catch (error) {
       _errorMessage = '$error';
@@ -529,6 +871,56 @@ class AppController extends ChangeNotifier {
       _busy = false;
       _notify();
       _schedulePoll();
+    }
+  }
+
+  Future<void> stopScan() async {
+    try {
+      await backend.stopScan();
+      _showToast('已请求停止扫描');
+      final snapshot = await backend.getStatusBarSnapshot();
+      if (!_disposed) _applyStatusSnapshot(snapshot);
+      _notify();
+      _schedulePoll();
+    } catch (error) {
+      _errorMessage = '$error';
+      _showToast('停止扫描失败：$error');
+    }
+  }
+
+  Future<void> retryFailed() async {
+    if (_busy) return;
+    _busy = true;
+    _notify();
+    try {
+      final result = await backend.retryFailed();
+      _lastScanRevision = result.revision;
+      await _refreshSummaryAndPage();
+      final snapshot = await backend.getStatusBarSnapshot();
+      if (!_disposed) _applyStatusSnapshot(snapshot);
+      _showToast(
+        result.message.isNotEmpty ? result.message : '已重新排队失败任务',
+      );
+    } catch (error) {
+      _errorMessage = '$error';
+      _showToast('重试失败：$error');
+    } finally {
+      _busy = false;
+      _notify();
+      _schedulePoll();
+    }
+  }
+
+  Future<void> cancelPendingRestore() async {
+    try {
+      final cancelled = await backend.cancelPendingRestore();
+      final snapshot = await backend.getStatusBarSnapshot();
+      if (!_disposed) _applyStatusSnapshot(snapshot);
+      _notify();
+      _showToast(cancelled ? '已取消待恢复的备份' : '没有待恢复的备份');
+    } catch (error) {
+      _errorMessage = '$error';
+      _showToast('取消恢复失败：$error');
     }
   }
 
@@ -643,19 +1035,21 @@ class AppController extends ChangeNotifier {
     if (_disposed || _polling) return;
     _polling = true;
     try {
-      final status = await backend.getScanStatus();
+      final snapshot = await backend.getStatusBarSnapshot();
       if (_disposed) return;
-      final previous = _scanStatus;
+      final previous = _statusSnapshot;
       final visibleChange =
           previous == null ||
-          previous.revision != status.revision ||
-          previous.scanning != status.scanning ||
-          previous.statusText != status.statusText ||
-          previous.processed != status.processed;
+          previous.revision != snapshot.revision ||
+          previous.scanning != snapshot.scanning ||
+          previous.statusText != snapshot.statusText ||
+          previous.processed != snapshot.processed ||
+          previous.lastError != snapshot.lastError ||
+          previous.pendingRestoreHint != snapshot.pendingRestoreHint;
       final revisionChanged =
-          _lastScanRevision != null && status.revision != _lastScanRevision;
-      _scanStatus = status;
-      _lastScanRevision = status.revision;
+          _lastScanRevision != null &&
+          snapshot.revision != _lastScanRevision;
+      _applyStatusSnapshot(snapshot);
       if (revisionChanged) {
         try {
           _summary = await backend.getLibrarySummary();
@@ -675,6 +1069,20 @@ class AppController extends ChangeNotifier {
       _polling = false;
       _schedulePoll();
     }
+  }
+
+  void _applyStatusSnapshot(StatusBarSnapshotDto snapshot) {
+    _statusSnapshot = snapshot;
+    _scanStatus = ScanStatusDto(
+      scanning: snapshot.scanning,
+      phase: snapshot.phase,
+      discovered: snapshot.discovered,
+      processed: snapshot.processed,
+      total: snapshot.scanTotal,
+      statusText: snapshot.statusText,
+      revision: snapshot.revision,
+    );
+    _lastScanRevision = snapshot.revision;
   }
 
   Future<ActionResultDto?> _runAction(
