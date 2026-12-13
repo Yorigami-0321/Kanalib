@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:super_context_menu/super_context_menu.dart';
@@ -220,8 +219,9 @@ class _DesktopShellState extends State<DesktopShell>
     final control =
         HardwareKeyboard.instance.isControlPressed ||
         HardwareKeyboard.instance.isMetaPressed;
+    final editing = _hasEditableFocus;
 
-    if (control && key == LogicalKeyboardKey.keyK) {
+    if (control && key == LogicalKeyboardKey.keyK && !editing) {
       if (event is KeyDownEvent) _controller.togglePalette();
       return true;
     }
@@ -241,7 +241,6 @@ class _DesktopShellState extends State<DesktopShell>
       return true;
     }
 
-    final editing = _hasEditableFocus;
     if (control && key == LogicalKeyboardKey.keyZ && !editing) {
       if (event is KeyDownEvent) unawaited(_controller.undo());
       return true;
@@ -251,6 +250,28 @@ class _DesktopShellState extends State<DesktopShell>
 
     if (key == LogicalKeyboardKey.escape) {
       _handleEscape();
+      return true;
+    }
+
+    if (key == LogicalKeyboardKey.bracketLeft) {
+      _controller.setSidebarCollapsed(true);
+      return true;
+    }
+    if (key == LogicalKeyboardKey.bracketRight) {
+      _controller.setSidebarCollapsed(false);
+      return true;
+    }
+    if (key == LogicalKeyboardKey.slash) {
+      _controller.openPalette();
+      return true;
+    }
+
+    if (key == LogicalKeyboardKey.keyN) {
+      _controller.toggleMono();
+      return true;
+    }
+    if (key == LogicalKeyboardKey.keyM) {
+      _controller.toggleMatte();
       return true;
     }
 
@@ -266,30 +287,19 @@ class _DesktopShellState extends State<DesktopShell>
       return true;
     }
 
-    if (key == LogicalKeyboardKey.keyF) {
-      final item = _controller.selectedItem;
-      if (item == null) return false;
-      unawaited(_controller.toggleFavorite(item));
-      return true;
-    }
-
-    if (control &&
-        (key == LogicalKeyboardKey.digit0 ||
-            key == LogicalKeyboardKey.numpad0)) {
-      _camera.zoomReset();
-      return true;
-    }
-
-    final star = _starForKey(key);
-    if (star != null) {
-      if (control) return false;
-      final item = _controller.selectedItem;
-      if (item == null) return false;
-      unawaited(_controller.setStar(item, star));
-      return true;
-    }
-
     if (_controller.route.kind == AppRouteKind.detail) {
+      if (key == LogicalKeyboardKey.keyH) {
+        _controller.toggleImmersive();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyP) {
+        _toggleSlideshow();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyF) {
+        unawaited(_toggleFullscreen());
+        return true;
+      }
       if (key == LogicalKeyboardKey.arrowLeft) {
         _pauseSlideshow();
         _controller.stepDetail(-1);
@@ -301,12 +311,80 @@ class _DesktopShellState extends State<DesktopShell>
         return true;
       }
     }
+
+    if (key == LogicalKeyboardKey.keyF) {
+      final item = _controller.selectedItem;
+      if (item == null) return false;
+      unawaited(_controller.toggleFavorite(item));
+      return true;
+    }
+
+    if (_isWallCanvas) {
+      if (key == LogicalKeyboardKey.home) {
+        _camera.goHome();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.equal ||
+          key == LogicalKeyboardKey.add ||
+          key == LogicalKeyboardKey.numpadAdd) {
+        _camera.zoomBy(1.25);
+        return true;
+      }
+      if (key == LogicalKeyboardKey.minus ||
+          key == LogicalKeyboardKey.numpadSubtract) {
+        _camera.zoomBy(0.8);
+        return true;
+      }
+      if (key == LogicalKeyboardKey.digit0 ||
+          key == LogicalKeyboardKey.numpad0) {
+        _camera.zoomReset();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyR && _isInfiniteWall) {
+        _camera.jumpRandom(DateTime.now().millisecondsSinceEpoch);
+        return true;
+      }
+    }
+
+    final star = _starForKey(key);
+    if (star != null) {
+      if (control) return false;
+      final item = _controller.selectedItem;
+      if (item == null) return false;
+      unawaited(_controller.setStar(item, star));
+      return true;
+    }
+
     return false;
+  }
+
+  bool get _isWallCanvas {
+    final route = _controller.route;
+    final kind = route.kind == AppRouteKind.detail
+        ? route.previous?.kind ?? AppRouteKind.wall
+        : route.kind;
+    return kind == AppRouteKind.wall ||
+        kind == AppRouteKind.tag ||
+        kind == AppRouteKind.fav ||
+        kind == AppRouteKind.rating ||
+        kind == AppRouteKind.group;
+  }
+
+  bool get _isInfiniteWall {
+    final route = _controller.route;
+    return route.kind == AppRouteKind.wall &&
+        _controller.searchQuery.isEmpty &&
+        _controller.items.length >= 8;
   }
 
   void _handleEscape() {
     if (_controller.paletteOpen) {
       _controller.closePalette();
+      return;
+    }
+    if (_controller.route.kind == AppRouteKind.detail &&
+        _controller.immersive) {
+      _controller.toggleImmersive();
       return;
     }
     if (_controller.route.kind == AppRouteKind.detail) {
@@ -320,25 +398,6 @@ class _DesktopShellState extends State<DesktopShell>
     }
     if (_wallHitTester.clearFocus()) return;
     _controller.clearSelection();
-  }
-
-  Future<void> _pickRoots() async {
-    final path = await FilePicker.getDirectoryPath(dialogTitle: '选择图库文件夹');
-    if (path == null) return;
-    await _controller.addRoots(<String>[path]);
-  }
-
-  Future<void> _pickRules() async {
-    final result = await FilePicker.pickFiles(
-      dialogTitle: '选择 rules.toml',
-      type: FileType.custom,
-      allowedExtensions: <String>['toml'],
-    );
-    final files = result?.files ?? const <PlatformFile>[];
-    if (files.isEmpty) return;
-    final path = files.first.path;
-    if (path == null || path.isEmpty) return;
-    await _controller.reloadRules(rulesFile: path);
   }
 
   void _openDetail(WallItemDto item, int index, TileRect rect) {
@@ -400,12 +459,17 @@ class _DesktopShellState extends State<DesktopShell>
         wallRoute.kind == AppRouteKind.favs ||
         wallRoute.kind == AppRouteKind.ratings ||
         wallRoute.kind == AppRouteKind.groups;
+    final immersiveDetail =
+        route.kind == AppRouteKind.detail && _controller.immersive;
+    final sidebarWidth = immersiveDetail
+        ? 0.0
+        : (_controller.sidebarCollapsed ? 52.0 : 156.0);
     return Stack(
       fit: StackFit.expand,
       children: <Widget>[
         Positioned.fill(
           child: Padding(
-            padding: EdgeInsets.only(left: galleryRoute ? 56 : 0),
+            padding: EdgeInsets.only(left: galleryRoute ? sidebarWidth : 0),
             child: ClipRect(
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 180),
@@ -419,32 +483,18 @@ class _DesktopShellState extends State<DesktopShell>
             ),
           ),
         ),
-        Positioned(
-          left: 0,
-          top: 0,
-          bottom: 0,
-          child: Sidebar(
-            controller: _controller,
-            onAddRoots: () => unawaited(_pickRoots()),
-            onZoomIn: () => _camera.zoomBy(1.25),
-            onZoomOut: () => _camera.zoomBy(0.8),
-            onZoomReset: _camera.zoomReset,
-            onGoHome: _camera.goHome,
-            onJumpRandom: () =>
-                _camera.jumpRandom(DateTime.now().millisecondsSinceEpoch),
-            onPickRules: () => unawaited(_pickRules()),
-            onReloadRules: () => unawaited(_controller.reloadRules()),
-          ),
-        ),
         if (detailItem != null)
           Positioned.fill(
             child: DetailView(
               key: ValueKey<String>('detail-${detailItem.path}'),
               item: detailItem,
+              items: _controller.items,
               index: _controller.detailIndex,
-              total: _controller.items.length,
-              hasPrev: _controller.detailIndex > 0,
-              hasNext: _controller.detailIndex < _controller.items.length - 1,
+              sidebarWidth: sidebarWidth,
+              onSelectItem: (item) {
+                _pauseSlideshow();
+                _controller.openDetailItem(item);
+              },
               onClose: () {
                 _pauseSlideshow();
                 _controller.closeDetail();
@@ -457,22 +507,52 @@ class _DesktopShellState extends State<DesktopShell>
                 _pauseSlideshow();
                 _controller.stepDetail(1);
               },
-              onToggleFavorite: () =>
-                  unawaited(_controller.toggleFavorite(detailItem)),
-              onSetStar: (star) =>
-                  unawaited(_controller.setStar(detailItem, star)),
               onToggleInspector: _controller.toggleInspector,
-              onOpenExternally: () =>
-                  unawaited(_controller.openExternally(detailItem)),
-              onRevealInExplorer: () =>
-                  unawaited(_controller.revealInExplorer(detailItem)),
-              onTrash: () =>
-                  unawaited(_controller.trashItems(<WallItemDto>[detailItem])),
               inspectorOpen: _controller.inspectorOpen,
               playing: _slideshowPlaying,
               onTogglePlayback: _toggleSlideshow,
               isFullscreen: _isFullscreen,
               onToggleFullscreen: () => unawaited(_toggleFullscreen()),
+              onToggleMono: _controller.toggleMono,
+              onToggleMatte: _controller.toggleMatte,
+              onToggleImmersive: _controller.toggleImmersive,
+              mono: _controller.mono,
+              matte: _controller.matte,
+              immersive: _controller.immersive,
+            ),
+          ),
+        if (!immersiveDetail)
+          Positioned(
+            left: 0,
+            top: 0,
+            bottom: 0,
+            child: Sidebar(
+              controller: _controller,
+              onZoomIn: () => _camera.zoomBy(1.25),
+              onZoomOut: () => _camera.zoomBy(0.8),
+              onZoomReset: _camera.zoomReset,
+              onGoHome: _camera.goHome,
+              onJumpRandom: () =>
+                  _camera.jumpRandom(DateTime.now().millisecondsSinceEpoch),
+              randomJumpAvailable: _isInfiniteWall,
+              playing: _slideshowPlaying,
+              hasPrev: _controller.detailIndex > 0,
+              hasNext: _controller.detailIndex < _controller.items.length - 1,
+              onBack: () {
+                _pauseSlideshow();
+                _controller.closeDetail();
+              },
+              onPrev: () {
+                _pauseSlideshow();
+                _controller.stepDetail(-1);
+              },
+              onNext: () {
+                _pauseSlideshow();
+                _controller.stepDetail(1);
+              },
+              onTogglePlay: _toggleSlideshow,
+              onToggleMatte: _controller.toggleMatte,
+              onToggleImmersive: _controller.toggleImmersive,
             ),
           ),
         _buildInspector(),
@@ -492,12 +572,11 @@ class _DesktopShellState extends State<DesktopShell>
           ),
           Positioned(
             top: 10,
-            right: _controller.inspectorOpen ? 338 : 12,
+            right: _controller.inspectorOpen && !immersiveDetail
+                ? kInspectorWidth + 18
+                : 12,
             child: DesktopWindowChrome(
-              controller: _controller,
               isMaximized: _isMaximized,
-              onToggleInspector: _controller.toggleInspector,
-              onUndo: () => unawaited(_controller.undo()),
               onMinimize: _minimizeWindow,
               onToggleMaximize: _toggleMaximizeWindow,
               onClose: _closeWindow,
@@ -557,6 +636,7 @@ class _DesktopShellState extends State<DesktopShell>
       onToggleFavorite: (item) => unawaited(_controller.toggleFavorite(item)),
       hitTester: _wallHitTester,
       tagCounts: _tagCounts(),
+      mono: _controller.mono,
     );
 
     if (!widget.enableWindowChrome) return wall;
@@ -586,21 +666,42 @@ class _DesktopShellState extends State<DesktopShell>
 
   Widget _buildInspector() {
     if (!_controller.inspectorOpen) return const SizedBox.shrink();
-    return Positioned(
-      top: 0,
-      right: 0,
-      bottom: 0,
-      child: TweenAnimationBuilder<double>(
-        tween: Tween<double>(begin: 0, end: 1),
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOutCubic,
-        builder: (context, value, child) {
-          return FractionalTranslation(
-            translation: Offset(1 - value, 0),
-            child: Opacity(opacity: value, child: child),
-          );
-        },
-        child: InspectorPanel(controller: _controller),
+    if (_controller.route.kind == AppRouteKind.detail &&
+        _controller.immersive) {
+      return const SizedBox.shrink();
+    }
+    return Positioned.fill(
+      child: Stack(
+        children: <Widget>[
+          Positioned.fill(
+            child: GestureDetector(
+              key: const ValueKey<String>('inspector-scrim'),
+              behavior: HitTestBehavior.opaque,
+              onTap: _controller.closeInspector,
+              child: const ColoredBox(color: Color(0x75040406)),
+            ),
+          ),
+          Positioned(
+            top: 0,
+            right: 0,
+            bottom: 0,
+            child: TweenAnimationBuilder<double>(
+              tween: Tween<double>(begin: 0, end: 1),
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+              builder: (context, value, child) {
+                return FractionalTranslation(
+                  translation: Offset(1 - value, 0),
+                  child: Opacity(opacity: value, child: child),
+                );
+              },
+              child: InspectorPanel(
+                controller: _controller,
+                onToggleFullscreen: () => unawaited(_toggleFullscreen()),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -609,7 +710,7 @@ class _DesktopShellState extends State<DesktopShell>
     final message = _controller.toastMessage;
     if (message == null || message.isEmpty) return const SizedBox.shrink();
     return Positioned(
-      right: _controller.inspectorOpen ? 338 : 18,
+      right: _controller.inspectorOpen ? kInspectorWidth + 18 : 18,
       bottom: 18,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 430),

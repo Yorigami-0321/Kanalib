@@ -4,15 +4,16 @@ import 'package:material_ui/material_ui.dart';
 
 import '../rust/api/types.dart';
 import '../state/app_controller.dart';
+import '../theme/kanalib_theme.dart';
 import '../wall/image_paths.dart';
 
-const _background = Color(0xFF0D0D0F);
-const _surface = Color(0xFF16161A);
-const _surfaceHigh = Color(0xFF202027);
-const _border = Color(0xFF2B2B34);
-const _accent = Color(0xFF8B6CFF);
-const _muted = Color(0xFF9797A3);
-const _text = Color(0xFFE9E9EF);
+const _background = KanalibColors.canvas;
+const _surface = KanalibColors.surface;
+const _surfaceHigh = KanalibColors.elevated;
+const _border = KanalibColors.hairline;
+const _accent = KanalibColors.accent;
+const _muted = KanalibColors.muted;
+const _text = KanalibColors.ink;
 
 const _categoryOrder = <String>[
   'general',
@@ -527,7 +528,9 @@ class _CategoryPill extends StatelessWidget {
             Text(
               '$count',
               style: TextStyle(
-                color: active ? _accent : const Color(0xFF6F6F7C),
+                color: active
+                    ? _accent
+                    : KanalibColors.muted.withValues(alpha: 0.55),
                 fontSize: 9.5,
               ),
             ),
@@ -640,14 +643,16 @@ class _GalleryCoverCardState extends State<GalleryCoverCard> {
                             vertical: 3,
                           ),
                           decoration: BoxDecoration(
-                            color: const Color(0xCC141418),
+                            color: KanalibColors.surface.withValues(alpha: 0.8),
                             borderRadius: BorderRadius.circular(999),
-                            border: Border.all(color: const Color(0x33FFFFFF)),
+                            border: Border.all(
+                              color: KanalibColors.hairlineStrong,
+                            ),
                           ),
                           child: Text(
                             widget.badge!,
                             style: const TextStyle(
-                              color: Color(0xFFD8D8E2),
+                              color: KanalibColors.ink,
                               fontSize: 9,
                               fontWeight: FontWeight.w500,
                             ),
@@ -667,7 +672,7 @@ class _GalleryCoverCardState extends State<GalleryCoverCard> {
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                              color: Colors.white,
+                              color: KanalibColors.ink,
                               fontSize: 17,
                               fontWeight: FontWeight.w700,
                               height: 1.12,
@@ -685,7 +690,7 @@ class _GalleryCoverCardState extends State<GalleryCoverCard> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                              color: Color(0xFFBEBECC),
+                              color: KanalibColors.muted,
                               fontSize: 10.5,
                               fontWeight: FontWeight.w500,
                             ),
@@ -722,13 +727,17 @@ class _CoverFallback extends StatelessWidget {
     return const DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: [Color(0xFF26262E), Color(0xFF18181D)],
+          colors: [KanalibColors.elevated, KanalibColors.surface],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
       ),
       child: Center(
-        child: Icon(Icons.sell_outlined, size: 24, color: Color(0xFF555560)),
+        child: Icon(
+          Icons.sell_outlined,
+          size: 24,
+          color: KanalibColors.muted,
+        ),
       ),
     );
   }

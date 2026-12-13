@@ -1,99 +1,204 @@
+import 'dart:async';
 import 'dart:ui' show FontFeature, ImageFilter;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../rust/api/types.dart';
 import '../state/app_controller.dart';
+import '../theme/kanalib_theme.dart';
 
-const _panelColor = Color(0xC80D0D11);
-const _surfaceColor = Color(0xFF1C1C22);
-const _surfaceHigh = Color(0xFF26262E);
-const _borderColor = Color(0x1FFFFFFF);
-const _accent = Color(0xFF8B6CFF);
-const _muted = Color(0xFF9A9AA6);
-const _text = Color(0xFFE9E9EF);
+const double _expandedWidth = 156;
+const double _collapsedWidth = 52;
 
-/// Edge-docked frosted navigation rail.
-///
-/// Collapses to a 56px icon rail and expands to a 264px drawer. The canvas
-/// under it remains visible through the backdrop blur.
-class Sidebar extends StatelessWidget {
+const Color _railSurface = Color(0xC20C0C0C);
+const Color _hairline = Color(0x1AF7F4EE);
+const Color _ink = Color(0xFFF7F4EE);
+const Color _inkSoft = Color(0x8CF7F4EE);
+const Color _ink62 = Color(0x9EF7F4EE);
+const Color _ink72 = Color(0xB8F7F4EE);
+const Color _ink78 = Color(0xC7F7F4EE);
+const Color _activeFill = Color(0x17F7F4EE);
+const Color _hoverFill = Color(0x0FF7F4EE);
+const Color _opsFill = Color(0x0AF7F4EE);
+const Color _accent = KanalibColors.accent;
+
+enum _RailPanel { sort, about }
+
+/// Edge-docked navigation rail matching the Web sidebar 1:1.
+class Sidebar extends StatefulWidget {
   const Sidebar({
     super.key,
     required this.controller,
-    this.onAddRoots,
     this.onZoomIn,
     this.onZoomOut,
     this.onZoomReset,
     this.onGoHome,
     this.onJumpRandom,
-    this.onPickRules,
-    this.onReloadRules,
+    this.randomJumpAvailable = false,
+    this.playing = false,
+    this.hasPrev = false,
+    this.hasNext = false,
+    this.onBack,
+    this.onPrev,
+    this.onNext,
+    this.onTogglePlay,
+    this.onToggleMatte,
+    this.onToggleImmersive,
   });
 
   final AppController controller;
-  final VoidCallback? onAddRoots;
   final VoidCallback? onZoomIn;
   final VoidCallback? onZoomOut;
   final VoidCallback? onZoomReset;
   final VoidCallback? onGoHome;
   final VoidCallback? onJumpRandom;
-  final VoidCallback? onPickRules;
-  final VoidCallback? onReloadRules;
+  final bool randomJumpAvailable;
+  final bool playing;
+  final bool hasPrev;
+  final bool hasNext;
+  final VoidCallback? onBack;
+  final VoidCallback? onPrev;
+  final VoidCallback? onNext;
+  final VoidCallback? onTogglePlay;
+  final VoidCallback? onToggleMatte;
+  final VoidCallback? onToggleImmersive;
+
+  @override
+  State<Sidebar> createState() => _SidebarState();
+}
+
+class _SidebarState extends State<Sidebar> {
+  final OverlayPortalController _portal = OverlayPortalController();
+  final FocusNode _panelFocus = FocusNode(debugLabel: 'rail-panel');
+  _RailPanel? _panel;
+  AppRoute? _lastRoute;
+  bool _lastPalette = false;
+
+  AppController get controller => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastRoute = controller.route;
+    _lastPalette = controller.paletteOpen;
+    controller.addListener(_handleControllerChanged);
+  }
+
+  @override
+  void dispose() {
+    controller.removeListener(_handleControllerChanged);
+    _panelFocus.dispose();
+    super.dispose();
+  }
+
+  void _handleControllerChanged() {
+    final route = controller.route;
+    if (route != _lastRoute ||
+        controller.paletteOpen != _lastPalette ||
+        controller.sidebarCollapsed) {
+      _lastRoute = route;
+      _lastPalette = controller.paletteOpen;
+      _closePanel();
+    }
+  }
+
+  void _openPanel(_RailPanel panel) {
+    if (_panel == panel) {
+      _closePanel();
+      return;
+    }
+    setState(() => _panel = panel);
+    _portal.show();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _panel != null) _panelFocus.requestFocus();
+    });
+  }
+
+  void _closePanel() {
+    if (_panel == null) return;
+    setState(() => _panel = null);
+    _portal.hide();
+  }
+
+  KeyEventResult _handlePanelKey(FocusNode node, KeyEvent event) {
+    if (event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.escape) {
+      _closePanel();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  AppRouteKind get _viewKind {
+    final route = controller.route;
+    if (route.kind == AppRouteKind.detail) {
+      return route.previous?.kind ?? AppRouteKind.wall;
+    }
+    return route.kind;
+  }
+
+  bool get _isDetail => controller.route.kind == AppRouteKind.detail;
+
+  bool get _isWallPage {
+    final kind = _viewKind;
+    return kind == AppRouteKind.wall ||
+        kind == AppRouteKind.tag ||
+        kind == AppRouteKind.fav ||
+        kind == AppRouteKind.rating ||
+        kind == AppRouteKind.group;
+  }
 
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: controller,
       builder: (context, _) {
-        final expanded = controller.sidebarExpanded;
-        return Align(
-          alignment: Alignment.centerLeft,
-          child: ClipRRect(
-            borderRadius: expanded
-                ? const BorderRadius.only(
-                    topRight: Radius.circular(18),
-                    bottomRight: Radius.circular(18),
-                  )
-                : BorderRadius.zero,
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-                width: expanded ? 264 : 56,
-                decoration: BoxDecoration(
-                  color: _panelColor,
-                  border: const Border(right: BorderSide(color: _borderColor)),
-                  boxShadow: const <BoxShadow>[
-                    BoxShadow(
-                      color: Color(0x66000000),
-                      blurRadius: 26,
-                      offset: Offset(8, 0),
-                    ),
-                  ],
-                ),
+        final expanded = !controller.sidebarCollapsed;
+        return OverlayPortal(
+          controller: _portal,
+          overlayChildBuilder: (context) => _buildPanelOverlay(expanded),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            width: expanded ? _expandedWidth : _collapsedWidth,
+            decoration: const BoxDecoration(
+              color: _railSurface,
+              border: Border(right: BorderSide(color: _hairline)),
+            ),
+            child: ClipRect(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
                 child: Material(
                   color: Colors.transparent,
-                  child: expanded
-                      ? _ExpandedPanel(
-                          controller: controller,
-                          onAddRoots: onAddRoots,
-                          onZoomIn: onZoomIn,
-                          onZoomOut: onZoomOut,
-                          onZoomReset: onZoomReset,
-                          onGoHome: onGoHome,
-                          onJumpRandom: onJumpRandom,
-                          onPickRules: onPickRules,
-                          onReloadRules: onReloadRules,
-                        )
-                      : _CollapsedRail(
-                          controller: controller,
-                          onZoomIn: onZoomIn,
-                          onZoomOut: onZoomOut,
-                          onZoomReset: onZoomReset,
-                          onGoHome: onGoHome,
-                          onJumpRandom: onJumpRandom,
+                  child: Padding(
+                    padding: expanded
+                        ? const EdgeInsets.fromLTRB(10, 14, 10, 12)
+                        : const EdgeInsets.fromLTRB(0, 14, 0, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        _buildHeader(expanded),
+                        const SizedBox(height: 10),
+                        Expanded(
+                          child: SingleChildScrollView(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: <Widget>[
+                                _buildNavigation(expanded),
+                                if (_isDetail || _isWallPage) ...<Widget>[
+                                  const SizedBox(height: 10),
+                                  _buildOps(expanded),
+                                ],
+                              ],
+                            ),
+                          ),
                         ),
+                        const SizedBox(height: 10),
+                        _buildFooter(expanded),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -102,833 +207,873 @@ class Sidebar extends StatelessWidget {
       },
     );
   }
-}
 
-class _ExpandedPanel extends StatelessWidget {
-  const _ExpandedPanel({
-    required this.controller,
-    this.onAddRoots,
-    this.onZoomIn,
-    this.onZoomOut,
-    this.onZoomReset,
-    this.onGoHome,
-    this.onJumpRandom,
-    this.onPickRules,
-    this.onReloadRules,
-  });
-
-  final AppController controller;
-  final VoidCallback? onAddRoots;
-  final VoidCallback? onZoomIn;
-  final VoidCallback? onZoomOut;
-  final VoidCallback? onZoomReset;
-  final VoidCallback? onGoHome;
-  final VoidCallback? onJumpRandom;
-  final VoidCallback? onPickRules;
-  final VoidCallback? onReloadRules;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 8, 10),
-          child: Row(
-            children: [
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      '图库',
-                      style: TextStyle(
-                        color: _text,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.6,
-                      ),
-                    ),
-                    SizedBox(height: 2),
-                    Text('本地书架', style: TextStyle(color: _muted, fontSize: 10)),
-                  ],
-                ),
-              ),
-              IconButton(
-                onPressed: controller.toggleSidebar,
-                icon: const Icon(Icons.chevron_left, size: 18),
-                color: _muted,
-                tooltip: '收起侧栏',
-                visualDensity: VisualDensity.compact,
-              ),
-            ],
-          ),
-        ),
-        const Divider(height: 1, color: _borderColor),
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
-            child: _ExpandedBody(
-              controller: controller,
-              onAddRoots: onAddRoots,
-              onZoomIn: onZoomIn,
-              onZoomOut: onZoomOut,
-              onZoomReset: onZoomReset,
-              onGoHome: onGoHome,
-              onJumpRandom: onJumpRandom,
-              onPickRules: onPickRules,
-              onReloadRules: onReloadRules,
-            ),
-          ),
-        ),
-        _Footer(controller: controller, expanded: true),
-      ],
-    );
-  }
-}
-
-class _CollapsedRail extends StatelessWidget {
-  const _CollapsedRail({
-    required this.controller,
-    this.onZoomIn,
-    this.onZoomOut,
-    this.onZoomReset,
-    this.onGoHome,
-    this.onJumpRandom,
-  });
-
-  final AppController controller;
-  final VoidCallback? onZoomIn;
-  final VoidCallback? onZoomOut;
-  final VoidCallback? onZoomReset;
-  final VoidCallback? onGoHome;
-  final VoidCallback? onJumpRandom;
-
-  @override
-  Widget build(BuildContext context) {
-    final active = _activeKind(controller.route.kind);
-    final total = controller.summary?.totalItems ?? controller.totalItems;
-    final nextSort = SortMode
-        .values[(controller.sortMode.index + 1) % SortMode.values.length];
-
-    return Column(
-      children: [
-        _BrandRail(onTap: controller.toggleSidebar),
-        const Divider(height: 1, color: _borderColor),
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(vertical: 7),
-            child: Column(
-              children: [
-                _RailNavButton(
-                  icon: Icons.home_outlined,
-                  label: '首页',
-                  tooltip: '全部图片墙',
-                  active: active == AppRouteKind.wall,
-                  onTap: controller.goWall,
-                ),
-                _RailNavButton(
-                  icon: Icons.sell_outlined,
-                  label: '标签',
-                  tooltip: '标签总览',
-                  active:
-                      active == AppRouteKind.tags || active == AppRouteKind.tag,
-                  onTap: controller.goTags,
-                ),
-                _RailNavButton(
-                  icon: Icons.favorite_border_rounded,
-                  label: '收藏',
-                  tooltip: '收藏（${controller.summary?.favoriteCount ?? 0}）',
-                  active:
-                      active == AppRouteKind.favs || active == AppRouteKind.fav,
-                  onTap: controller.goFavs,
-                ),
-                _RailNavButton(
-                  icon: Icons.shield_outlined,
-                  label: '分级',
-                  tooltip: '分级总览',
-                  active:
-                      active == AppRouteKind.ratings ||
-                      active == AppRouteKind.rating,
-                  onTap: controller.goRatings,
-                ),
-                _RailNavButton(
-                  icon: Icons.folder_copy_outlined,
-                  label: '分组',
-                  tooltip: '分组总览',
-                  active:
-                      active == AppRouteKind.groups ||
-                      active == AppRouteKind.group,
-                  onTap: controller.goGroups,
-                ),
-                _RailNavButton(
-                  icon: Icons.search_rounded,
-                  label: '搜索',
-                  tooltip: '搜索图库（Ctrl+K）',
-                  onTap: controller.openPalette,
-                ),
-                _RailNavButton(
-                  icon: Icons.sort_rounded,
-                  label: '排序',
-                  tooltip: '排序：${controller.sortMode.label}，点击切换',
-                  onTap: () => controller.setSort(nextSort),
-                  onSecondaryTap: controller.toggleAscending,
-                ),
-              ],
-            ),
-          ),
-        ),
-        const Divider(height: 1, color: _borderColor),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(0, 8, 0, 10),
-          child: Column(
-            children: [
-              _WallMiniGrid(
-                onZoomOut: onZoomOut,
-                onZoomIn: onZoomIn,
-                onZoomReset: onZoomReset,
-                onGoHome: onGoHome,
-                onJumpRandom: onJumpRandom,
-              ),
-              const SizedBox(height: 7),
-              _RailToolButton(
-                icon: Icons.folder_open_outlined,
-                tooltip: '图库目录与规则',
-                onTap: controller.toggleSidebar,
-              ),
-              const SizedBox(height: 9),
-              RotatedBox(
-                quarterTurns: 3,
-                child: Text(
-                  '${controller.items.length} / $total',
-                  style: const TextStyle(
-                    color: _muted,
-                    fontSize: 8.5,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.5,
-                    fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _BrandRail extends StatelessWidget {
-  const _BrandRail({required this.onTap});
-
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: '展开图库目录',
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(0, 14, 0, 11),
-          child: Column(
-            children: [
-              Container(
-                width: 6,
-                height: 6,
-                decoration: const BoxDecoration(
-                  color: _accent,
-                  shape: BoxShape.circle,
-                  boxShadow: <BoxShadow>[
-                    BoxShadow(
-                      color: Color(0xAA8B6CFF),
-                      blurRadius: 10,
-                      spreadRadius: 2,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 10),
-              for (final letter in 'KANALIB'.split(''))
-                Text(
-                  letter,
-                  style: const TextStyle(
-                    color: Color(0xFFD8D8E0),
-                    fontSize: 8.5,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.4,
-                    height: 1.35,
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _RailNavButton extends StatelessWidget {
-  const _RailNavButton({
-    required this.icon,
-    required this.label,
-    required this.tooltip,
-    this.active = false,
-    this.onTap,
-    this.onSecondaryTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final String tooltip;
-  final bool active;
-  final VoidCallback? onTap;
-  final VoidCallback? onSecondaryTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      preferBelow: false,
-      child: InkWell(
-        onTap: onTap,
-        onSecondaryTap: onSecondaryTap,
-        borderRadius: BorderRadius.circular(8),
-        child: SizedBox(
-          width: 56,
-          height: 50,
-          child: Stack(
-            children: [
-              if (active)
-                Positioned(
-                  left: 0,
-                  top: 9,
-                  bottom: 9,
-                  child: Container(
-                    width: 2,
-                    decoration: const BoxDecoration(
-                      color: _accent,
-                      borderRadius: BorderRadius.horizontal(
-                        right: Radius.circular(2),
-                      ),
-                      boxShadow: <BoxShadow>[
-                        BoxShadow(
-                          color: Color(0xAA8B6CFF),
-                          blurRadius: 9,
-                          spreadRadius: 1,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(icon, size: 17, color: active ? _text : _muted),
-                    const SizedBox(height: 3),
-                    Text(
-                      label,
-                      style: TextStyle(
-                        color: active ? _text : _muted,
-                        fontSize: 8.5,
-                        fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                        letterSpacing: 0.4,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _WallMiniGrid extends StatelessWidget {
-  const _WallMiniGrid({
-    this.onZoomIn,
-    this.onZoomOut,
-    this.onZoomReset,
-    this.onGoHome,
-    this.onJumpRandom,
-  });
-
-  final VoidCallback? onZoomIn;
-  final VoidCallback? onZoomOut;
-  final VoidCallback? onZoomReset;
-  final VoidCallback? onGoHome;
-  final VoidCallback? onJumpRandom;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _RailToolButton(
-              icon: Icons.remove,
-              tooltip: '缩小',
-              onTap: onZoomOut,
-            ),
-            const SizedBox(width: 4),
-            _RailToolButton(icon: Icons.add, tooltip: '放大', onTap: onZoomIn),
-          ],
-        ),
-        const SizedBox(height: 4),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _RailToolButton(
-              icon: Icons.fit_screen_outlined,
-              tooltip: '缩放复位',
-              onTap: onZoomReset,
-            ),
-            const SizedBox(width: 4),
-            _RailToolButton(
-              icon: Icons.center_focus_strong_outlined,
-              tooltip: '回到起点（右键随机跳转）',
-              onTap: onGoHome,
-              onLongPress: onJumpRandom,
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-class _RailToolButton extends StatelessWidget {
-  const _RailToolButton({
-    required this.icon,
-    required this.tooltip,
-    this.onTap,
-    this.onLongPress,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback? onTap;
-  final VoidCallback? onLongPress;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        borderRadius: BorderRadius.circular(6),
-        child: SizedBox(
-          width: 20,
-          height: 20,
-          child: Icon(
-            icon,
-            size: 13,
-            color: onTap == null ? _muted.withValues(alpha: 0.35) : _muted,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ExpandedBody extends StatelessWidget {
-  const _ExpandedBody({
-    required this.controller,
-    this.onAddRoots,
-    this.onZoomIn,
-    this.onZoomOut,
-    this.onZoomReset,
-    this.onGoHome,
-    this.onJumpRandom,
-    this.onPickRules,
-    this.onReloadRules,
-  });
-
-  final AppController controller;
-  final VoidCallback? onAddRoots;
-  final VoidCallback? onZoomIn;
-  final VoidCallback? onZoomOut;
-  final VoidCallback? onZoomReset;
-  final VoidCallback? onGoHome;
-  final VoidCallback? onJumpRandom;
-  final VoidCallback? onPickRules;
-  final VoidCallback? onReloadRules;
-
-  @override
-  Widget build(BuildContext context) {
-    final summary = controller.summary;
-    final active = _activeKind(controller.route.kind);
-    final ratingCount =
-        summary?.ratingCounts.fold<int>(0, (sum, item) => sum + item.count) ??
-        0;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _NavTile(
-          icon: Icons.grid_view_rounded,
-          label: '全部图片墙',
-          count: summary?.totalItems,
-          active: active == AppRouteKind.wall,
-          onTap: controller.goWall,
-        ),
-        _NavTile(
-          icon: Icons.sell_outlined,
-          label: '标签总览',
-          count: summary?.tagFacets.length,
-          active: active == AppRouteKind.tags || active == AppRouteKind.tag,
-          onTap: controller.goTags,
-        ),
-        _NavTile(
-          icon: Icons.favorite_border_rounded,
-          label: '收藏',
-          count: summary?.favoriteCount,
-          active: active == AppRouteKind.favs || active == AppRouteKind.fav,
-          onTap: controller.goFavs,
-        ),
-        _NavTile(
-          icon: Icons.shield_outlined,
-          label: '分级',
-          count: ratingCount,
-          active:
-              active == AppRouteKind.ratings || active == AppRouteKind.rating,
-          onTap: controller.goRatings,
-        ),
-        _NavTile(
-          icon: Icons.folder_copy_outlined,
-          label: '分组',
-          count: summary?.groupFacets.length,
-          active: active == AppRouteKind.groups || active == AppRouteKind.group,
-          onTap: controller.goGroups,
-        ),
-        const SizedBox(height: 18),
-        const _SectionLabel('排序'),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 5,
-          runSpacing: 5,
-          children: [
-            for (final mode in SortMode.values)
-              _SortChip(
-                label: mode.label,
-                active: controller.sortMode == mode,
-                onTap: () => controller.setSort(mode),
-              ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        InkWell(
-          onTap: controller.toggleAscending,
-          borderRadius: BorderRadius.circular(7),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
-            child: Row(
-              children: [
-                Icon(
-                  controller.ascending
-                      ? Icons.arrow_upward_rounded
-                      : Icons.arrow_downward_rounded,
-                  size: 13,
-                  color: _muted,
-                ),
-                const SizedBox(width: 5),
-                Text(
-                  controller.ascending ? '升序' : '降序',
-                  style: const TextStyle(color: _muted, fontSize: 10),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
-        const _SectionLabel('视图'),
-        const SizedBox(height: 7),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            _RailControl(icon: Icons.remove, tooltip: '缩小', onTap: onZoomOut),
-            _RailControl(icon: Icons.add, tooltip: '放大', onTap: onZoomIn),
-            _RailControl(
-              icon: Icons.fit_screen_outlined,
-              tooltip: '缩放复位',
-              onTap: onZoomReset,
-            ),
-            _RailControl(
-              icon: Icons.center_focus_strong_outlined,
-              tooltip: '回到起点',
-              onTap: onGoHome,
-            ),
-            _RailControl(
-              icon: Icons.casino_outlined,
-              tooltip: '随机跳转',
-              onTap: onJumpRandom,
-            ),
-          ],
-        ),
-        const SizedBox(height: 18),
-        Row(
-          children: [
-            const Expanded(child: _SectionLabel('图库目录')),
-            IconButton(
-              onPressed: onAddRoots,
-              icon: const Icon(Icons.add, size: 15),
-              color: _muted,
-              tooltip: '添加文件夹',
-              visualDensity: VisualDensity.compact,
-            ),
-          ],
-        ),
-        if (summary == null || summary.roots.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-            child: Text(
-              '尚未添加图库目录。',
-              style: TextStyle(color: _muted, fontSize: 10.5, height: 1.4),
-            ),
-          )
-        else
-          for (final root in summary.roots)
-            _RootRow(root: root, controller: controller),
-        const SizedBox(height: 8),
-        InkWell(
-          onTap: onAddRoots,
-          borderRadius: BorderRadius.circular(8),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: _borderColor),
-            ),
-            child: const Row(
-              children: [
-                Icon(Icons.create_new_folder_outlined, size: 14, color: _muted),
-                SizedBox(width: 7),
-                Text('+ 添加文件夹', style: TextStyle(color: _text, fontSize: 11)),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 18),
-        const _SectionLabel('扫描与规则'),
-        const SizedBox(height: 7),
-        Container(
-          padding: const EdgeInsets.all(9),
-          decoration: BoxDecoration(
-            color: _surfaceColor,
-            borderRadius: BorderRadius.circular(9),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                controller.statusText,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: _text,
-                  fontSize: 10.5,
-                  height: 1.35,
-                ),
-              ),
-              const SizedBox(height: 7),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(3),
-                child: LinearProgressIndicator(
-                  value: controller.isScanning
-                      ? (controller.scanProgress ?? 0)
-                      : 0,
-                  minHeight: 4,
-                  backgroundColor: _surfaceHigh,
-                  color: _accent,
-                ),
-              ),
-              const SizedBox(height: 7),
-              Row(
-                children: [
-                  Expanded(
-                    child: _MiniButton(
-                      label: '重新扫描',
-                      onTap: controller.isBusy ? null : controller.triggerScan,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: _MiniButton(
-                      label: '重载规则',
-                      onTap: controller.isBusy
-                          ? null
-                          : onReloadRules ?? controller.reloadRules,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              _MiniButton(
-                label: '选择 rules.toml',
-                onTap: controller.isBusy ? null : onPickRules,
-              ),
-            ],
-          ),
-        ),
-        if (controller.canUndo) ...[
-          const SizedBox(height: 8),
-          InkWell(
-            onTap: controller.isBusy ? null : controller.undo,
-            borderRadius: BorderRadius.circular(8),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-              decoration: BoxDecoration(
-                color: _accent.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: _accent.withValues(alpha: 0.35)),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.undo_rounded, size: 14, color: _accent),
-                  const SizedBox(width: 7),
-                  Expanded(
-                    child: Text(
-                      controller.undoLabel ?? '撤销上一步',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: _accent, fontSize: 10.5),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-class _Footer extends StatelessWidget {
-  const _Footer({required this.controller, required this.expanded});
-
-  final AppController controller;
-  final bool expanded;
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildHeader(bool expanded) {
     if (!expanded) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: Tooltip(
-          message: '已加载 ${controller.items.length} / ${controller.totalItems}',
-          child: Column(
-            children: [
-              const Icon(Icons.photo_outlined, size: 13, color: _muted),
-              const SizedBox(height: 2),
-              Text(
-                '${controller.items.length}',
-                style: const TextStyle(color: _muted, fontSize: 9),
-              ),
-            ],
+      return SizedBox(
+        height: 44,
+        child: Center(
+          child: _HeaderToggle(
+            icon: Icons.chevron_right_rounded,
+            tooltip: '展开导航（]）',
+            onTap: () => controller.setSidebarCollapsed(false),
           ),
         ),
       );
     }
-    final total = controller.summary?.totalItems ?? controller.totalItems;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 9, 14, 11),
-      decoration: const BoxDecoration(
-        border: Border(top: BorderSide(color: _borderColor)),
-      ),
+    return SizedBox(
+      height: 44,
       child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              '${controller.items.length} / $total 已载入',
-              style: const TextStyle(color: _muted, fontSize: 9.5),
+        children: <Widget>[
+          Container(
+            width: 6,
+            height: 6,
+            decoration: const BoxDecoration(
+              color: _accent,
+              shape: BoxShape.circle,
             ),
           ),
-          Text(
-            'rev ${controller.summary?.revision ?? 0}',
-            style: const TextStyle(color: Color(0xFF5F6472), fontSize: 9),
+          const SizedBox(width: 6),
+          const Expanded(
+            child: Text(
+              'Kanalib',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: _inkSoft,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.54,
+              ),
+            ),
+          ),
+          _HeaderToggle(
+            icon: Icons.chevron_left_rounded,
+            tooltip: '折叠导航（[）',
+            onTap: () => controller.setSidebarCollapsed(true),
           ),
         ],
       ),
     );
   }
+
+  Widget _buildNavigation(bool expanded) {
+    final kind = _viewKind;
+    final queryActive = controller.searchQuery.trim().isNotEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        _GroupLabel('浏览', expanded: expanded),
+        _RailTab(
+          icon: Icons.home_outlined,
+          label: '首页',
+          expanded: expanded,
+          active: kind == AppRouteKind.wall,
+          onTap: controller.goWall,
+        ),
+        _RailTab(
+          icon: Icons.sell_outlined,
+          label: '标签',
+          expanded: expanded,
+          active: kind == AppRouteKind.tags || kind == AppRouteKind.tag,
+          onTap: controller.goTags,
+        ),
+        _RailTab(
+          icon: Icons.favorite_border_rounded,
+          label: '收藏',
+          expanded: expanded,
+          active: kind == AppRouteKind.favs || kind == AppRouteKind.fav,
+          onTap: controller.goFavs,
+        ),
+        _RailTab(
+          icon: Icons.shield_outlined,
+          label: '分级',
+          expanded: expanded,
+          active: kind == AppRouteKind.ratings || kind == AppRouteKind.rating,
+          onTap: controller.goRatings,
+        ),
+        _RailTab(
+          icon: Icons.folder_outlined,
+          label: '分组',
+          expanded: expanded,
+          active: kind == AppRouteKind.groups || kind == AppRouteKind.group,
+          onTap: controller.goGroups,
+        ),
+        _GroupLabel('工具', expanded: expanded),
+        _RailTab(
+          icon: Icons.search_rounded,
+          label: '搜索',
+          expanded: expanded,
+          tooltip: '搜索（/ 或 Ctrl+K）',
+          active: controller.paletteOpen || queryActive,
+          onTap: controller.openPalette,
+        ),
+        _RailTab(
+          icon: Icons.sort_rounded,
+          label: '排序',
+          expanded: expanded,
+          tooltip: '排序（当前：${controller.sortMode.label}）',
+          active: _panel == _RailPanel.sort ||
+              controller.sortMode != SortMode.random,
+          onTap: () => _openPanel(_RailPanel.sort),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildOps(bool expanded) {
+    if (_isDetail) return _buildDetailOps(expanded);
+    return _buildWallOps(expanded);
+  }
+
+  Widget _buildWallOps(bool expanded) {
+    final home = _opsButton(
+      icon: Icons.center_focus_strong_outlined,
+      tooltip: '回到起点（Home）',
+      onTap: widget.onGoHome,
+    );
+    final random = widget.randomJumpAvailable
+        ? _opsButton(
+            icon: Icons.casino_outlined,
+            tooltip: '随机跳一处（R）',
+            onTap: widget.onJumpRandom,
+          )
+        : null;
+    if (!expanded) {
+      return _CollapsedOps(
+        children: <Widget>[
+          _opsButton(
+            icon: Icons.remove_rounded,
+            tooltip: '缩小（-）',
+            onTap: widget.onZoomOut,
+            flat: true,
+          ),
+          _opsButton(
+            icon: Icons.fit_screen_outlined,
+            tooltip: '缩放复位（100% / 0）',
+            onTap: widget.onZoomReset,
+            flat: true,
+          ),
+          _opsButton(
+            icon: Icons.add_rounded,
+            tooltip: '放大（+）',
+            onTap: widget.onZoomIn,
+            flat: true,
+          ),
+          _opsButton(
+            icon: Icons.center_focus_strong_outlined,
+            tooltip: '回到起点（Home）',
+            onTap: widget.onGoHome,
+            flat: true,
+          ),
+          if (random != null)
+            _opsButton(
+              icon: Icons.casino_outlined,
+              tooltip: '随机跳一处（R）',
+              onTap: widget.onJumpRandom,
+              flat: true,
+            ),
+        ],
+      );
+    }
+    return Container(
+      padding: const EdgeInsets.only(top: 8),
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: _hairline)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: _opsButton(
+                  icon: Icons.remove_rounded,
+                  tooltip: '缩小（-）',
+                  onTap: widget.onZoomOut,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: _opsButton(
+                  icon: Icons.fit_screen_outlined,
+                  tooltip: '缩放复位（100% / 0）',
+                  onTap: widget.onZoomReset,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: _opsButton(
+                  icon: Icons.add_rounded,
+                  tooltip: '放大（+）',
+                  onTap: widget.onZoomIn,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: <Widget>[
+              Expanded(child: home),
+              if (random != null) ...<Widget>[
+                const SizedBox(width: 4),
+                Expanded(child: random),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDetailOps(bool expanded) {
+    final infoActive = controller.inspectorOpen;
+    final matte = controller.matte;
+    final immersive = controller.immersive;
+    final back = _opsButton(
+      icon: Icons.arrow_back_rounded,
+      tooltip: '返回（Esc）',
+      onTap: widget.onBack,
+      flat: !expanded,
+    );
+    final prev = _opsButton(
+      icon: Icons.chevron_left_rounded,
+      tooltip: '上一张（←）',
+      onTap: widget.hasPrev ? widget.onPrev : null,
+      flat: !expanded,
+    );
+    final next = _opsButton(
+      icon: Icons.chevron_right_rounded,
+      tooltip: '下一张（→）',
+      onTap: widget.hasNext ? widget.onNext : null,
+      flat: !expanded,
+    );
+    final info = _opsButton(
+      icon: Icons.info_outline_rounded,
+      tooltip: infoActive ? '收起信息（I）' : '显示信息（I）',
+      onTap: controller.toggleInspector,
+      active: infoActive,
+      flat: !expanded,
+    );
+    final play = _opsButton(
+      icon: widget.playing
+          ? Icons.pause_rounded
+          : Icons.play_arrow_rounded,
+      tooltip: widget.playing ? '暂停放映（P）' : '自动放映（P）',
+      onTap: widget.onTogglePlay,
+      active: widget.playing,
+      flat: !expanded,
+    );
+    final matteButton = _opsButton(
+      icon: Icons.crop_square_rounded,
+      tooltip: matte ? '退出留白视图（M）' : '留白视图（M）',
+      onTap: widget.onToggleMatte,
+      active: matte,
+      flat: !expanded,
+    );
+    final immersiveButton = _opsButton(
+      icon: Icons.fit_screen_outlined,
+      tooltip: immersive ? '退出沉浸模式（H / Esc）' : '沉浸模式（H）',
+      onTap: widget.onToggleImmersive,
+      active: immersive,
+      flat: !expanded,
+    );
+
+    if (!expanded) {
+      return _CollapsedOps(
+        children: <Widget>[
+          back,
+          prev,
+          next,
+          info,
+          play,
+          matteButton,
+          immersiveButton,
+        ],
+      );
+    }
+
+    final total = controller.items.length;
+    final index = total == 0 ? 0 : controller.detailIndex + 1;
+    return Container(
+      padding: const EdgeInsets.only(top: 8),
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: _hairline)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(child: back),
+              const SizedBox(width: 4),
+              Expanded(child: prev),
+              const SizedBox(width: 4),
+              Expanded(child: next),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: <Widget>[
+              Expanded(child: info),
+              const SizedBox(width: 3),
+              Expanded(child: play),
+              const SizedBox(width: 3),
+              Expanded(child: matteButton),
+              const SizedBox(width: 3),
+              Expanded(child: immersiveButton),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '${_twoDigits(index)} / ${_formatCount(total)}',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: _ink62,
+              fontSize: 11,
+              letterSpacing: 0.44,
+              fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFooter(bool expanded) {
+    final loaded = controller.items.length;
+    final total = controller.summary?.totalItems ?? controller.totalItems;
+    final mono = controller.mono;
+    final monoButton = _opsButton(
+      icon: Icons.contrast_rounded,
+      tooltip: mono ? '恢复彩色（N）' : '单色预览（N）',
+      onTap: controller.toggleMono,
+      active: mono,
+      flat: true,
+    );
+    final aboutButton = _opsButton(
+      icon: Icons.info_outline_rounded,
+      tooltip: '关于',
+      onTap: () => _openPanel(_RailPanel.about),
+      active: _panel == _RailPanel.about,
+      flat: true,
+    );
+
+    if (!expanded) {
+      return Container(
+        padding: const EdgeInsets.only(top: 10),
+        decoration: const BoxDecoration(
+          border: Border(top: BorderSide(color: _hairline)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[monoButton, aboutButton],
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.only(top: 10),
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: _hairline)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            '${_formatCount(loaded)} / ${_formatCount(total)}',
+            style: const TextStyle(
+              color: _ink62,
+              fontSize: 11,
+              letterSpacing: 0.44,
+              fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: <Widget>[
+              Expanded(child: monoButton),
+              const SizedBox(width: 6),
+              Expanded(child: aboutButton),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _opsButton({
+    required IconData icon,
+    required String tooltip,
+    VoidCallback? onTap,
+    bool active = false,
+    bool flat = false,
+  }) {
+    return _RailIconTab(
+      icon: icon,
+      tooltip: tooltip,
+      onTap: onTap,
+      active: active,
+      flat: flat,
+    );
+  }
+
+  Widget _buildPanelOverlay(bool expanded) {
+    final panel = _panel;
+    if (panel == null) return const SizedBox.shrink();
+    final left = (expanded ? _expandedWidth : _collapsedWidth) + 12;
+    return Stack(
+      children: <Widget>[
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _closePanel,
+            child: const SizedBox.expand(),
+          ),
+        ),
+        Positioned(
+          top: 14,
+          left: left,
+          width: 300,
+          child: Focus(
+            focusNode: _panelFocus,
+            onKeyEvent: _handlePanelKey,
+            child: _PanelCard(
+              panel: panel,
+              controller: controller,
+              onClose: _closePanel,
+              onSort: (mode) {
+                unawaited(controller.setSort(mode));
+                _closePanel();
+              },
+              onReshuffle: () {
+                unawaited(controller.reshuffle());
+                _closePanel();
+              },
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
-class _NavTile extends StatelessWidget {
-  const _NavTile({
+class _GroupLabel extends StatelessWidget {
+  const _GroupLabel(this.label, {required this.expanded});
+
+  final String label;
+  final bool expanded;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!expanded) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(0, 10, 0, 2),
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: _ink62,
+          fontSize: 11,
+          fontWeight: FontWeight.w500,
+          letterSpacing: 1.54,
+          height: 1.4,
+        ),
+      ),
+    );
+  }
+}
+
+class _RailTab extends StatefulWidget {
+  const _RailTab({
     required this.icon,
     required this.label,
-    required this.active,
-    required this.onTap,
-    this.count,
+    required this.expanded,
+    this.active = false,
+    this.tooltip,
+    this.onTap,
   });
 
   final IconData icon;
   final String label;
+  final bool expanded;
   final bool active;
-  final VoidCallback onTap;
-  final int? count;
+  final String? tooltip;
+  final VoidCallback? onTap;
+
+  @override
+  State<_RailTab> createState() => _RailTabState();
+}
+
+class _RailTabState extends State<_RailTab> {
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 3),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+    final fill = widget.active
+        ? _activeFill
+        : (_hovered ? _hoverFill : Colors.transparent);
+    final color = widget.active || _hovered ? _ink : _inkSoft;
+    final tab = MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          height: 32,
           decoration: BoxDecoration(
-            color: active
-                ? _accent.withValues(alpha: 0.14)
-                : Colors.transparent,
+            color: fill,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              if (widget.active)
+                const Positioned(
+                  left: 0,
+                  top: 8,
+                  bottom: 8,
+                  width: 2,
+                  child: ColoredBox(color: _accent),
+                ),
+              if (widget.expanded)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Row(
+                    children: <Widget>[
+                      Icon(widget.icon, size: 16, color: color),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          widget.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: color,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            height: 1.4,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                Center(child: Icon(widget.icon, size: 16, color: color)),
+            ],
+          ),
+        ),
+      ),
+    );
+    final tooltip = widget.tooltip;
+    final padded = Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: tab,
+    );
+    return tooltip == null
+        ? padded
+        : Tooltip(message: tooltip, child: padded);
+  }
+}
+
+class _HeaderToggle extends StatefulWidget {
+  const _HeaderToggle({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  State<_HeaderToggle> createState() => _HeaderToggleState();
+}
+
+class _HeaderToggleState extends State<_HeaderToggle> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: widget.tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: SizedBox(
+            width: 26,
+            height: 26,
+            child: Icon(
+              widget.icon,
+              size: 16,
+              color: _hovered ? _ink : _inkSoft,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RailIconTab extends StatefulWidget {
+  const _RailIconTab({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.active = false,
+    this.flat = false,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onTap;
+  final bool active;
+  final bool flat;
+
+  @override
+  State<_RailIconTab> createState() => _RailIconTabState();
+}
+
+class _RailIconTabState extends State<_RailIconTab> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onTap != null;
+    final fill = widget.active
+        ? _activeFill
+        : (widget.flat ? Colors.transparent : _opsFill);
+    final hovered = _hovered && enabled;
+    final color = !enabled
+        ? _inkSoft.withValues(alpha: 0.4)
+        : (widget.active || hovered ? _ink : _inkSoft);
+    return Tooltip(
+      message: widget.tooltip,
+      child: MouseRegion(
+        cursor: enabled
+            ? SystemMouseCursors.click
+            : SystemMouseCursors.basic,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            height: 32,
+            decoration: BoxDecoration(
+              color: hovered ? _hoverFill : fill,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(widget.icon, size: 16, color: color),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CollapsedOps extends StatelessWidget {
+  const _CollapsedOps({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.only(top: 8),
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: _hairline)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      ),
+    );
+  }
+}
+
+class _PanelCard extends StatelessWidget {
+  const _PanelCard({
+    required this.panel,
+    required this.controller,
+    required this.onClose,
+    required this.onSort,
+    required this.onReshuffle,
+  });
+
+  final _RailPanel panel;
+  final AppController controller;
+  final VoidCallback onClose;
+  final ValueChanged<SortMode> onSort;
+  final VoidCallback onReshuffle;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        color: Color(0xF21A1A1A),
+        borderRadius: BorderRadius.all(Radius.circular(12)),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: Color(0x8C000000),
+            blurRadius: 64,
+            offset: Offset(0, 24),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: const BorderRadius.all(Radius.circular(12)),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: panel == _RailPanel.sort
+                ? _SortPanel(
+                    controller: controller,
+                    onSort: onSort,
+                    onReshuffle: onReshuffle,
+                  )
+                : _AboutPanel(controller: controller, onClose: onClose),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SortPanel extends StatelessWidget {
+  const _SortPanel({
+    required this.controller,
+    required this.onSort,
+    required this.onReshuffle,
+  });
+
+  final AppController controller;
+  final ValueChanged<SortMode> onSort;
+  final VoidCallback onReshuffle;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        const Text(
+          '排序',
+          style: TextStyle(
+            color: _inkSoft,
+            fontSize: 11,
+            fontWeight: FontWeight.w500,
+            letterSpacing: 0.88,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          '当前：${controller.sortMode.label}',
+          style: const TextStyle(color: _inkSoft, fontSize: 11),
+        ),
+        const SizedBox(height: 10),
+        for (final mode in SortMode.values)
+          _SortRow(
+            label: mode.label,
+            selected: controller.sortMode == mode,
+            onTap: () => onSort(mode),
+          ),
+        if (controller.sortMode == SortMode.random) ...<Widget>[
+          const SizedBox(height: 12),
+          _GhostButton(label: '重新洗牌', onTap: onReshuffle),
+        ],
+      ],
+    );
+  }
+}
+
+class _SortRow extends StatefulWidget {
+  const _SortRow({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  State<_SortRow> createState() => _SortRowState();
+}
+
+class _SortRowState extends State<_SortRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+          decoration: BoxDecoration(
+            color: widget.selected
+                ? _activeFill
+                : (_hovered ? _hoverFill : Colors.transparent),
             borderRadius: BorderRadius.circular(8),
           ),
           child: Row(
-            children: [
-              Icon(icon, size: 16, color: active ? _accent : _muted),
-              const SizedBox(width: 9),
+            children: <Widget>[
+              Container(
+                width: 14,
+                height: 14,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: widget.selected ? _accent : Colors.transparent,
+                  border: Border.all(
+                    color: widget.selected
+                        ? _accent
+                        : _ink.withValues(alpha: 0.28),
+                    width: 1.5,
+                  ),
+                ),
+                child: widget.selected
+                    ? const Center(
+                        child: SizedBox(
+                          width: 5,
+                          height: 5,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: Color(0xFF1A1A1A),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ),
+                      )
+                    : null,
+              ),
+              const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  label,
+                  widget.label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: active ? _text : const Color(0xFFC4C4CE),
-                    fontSize: 12,
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                    color: widget.selected ? _ink : _ink72,
+                    fontSize: 13,
                   ),
                 ),
               ),
-              if (count != null)
-                Container(
-                  constraints: const BoxConstraints(minWidth: 18),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 5,
-                    vertical: 1.5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: active
-                        ? _accent.withValues(alpha: 0.2)
-                        : _surfaceHigh,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    _compact(count!),
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: active ? _accent : _muted,
-                      fontSize: 9,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
             ],
           ),
         ),
@@ -937,77 +1082,96 @@ class _NavTile extends StatelessWidget {
   }
 }
 
-class _RailControl extends StatelessWidget {
-  const _RailControl({required this.icon, required this.tooltip, this.onTap});
+class _AboutPanel extends StatelessWidget {
+  const _AboutPanel({required this.controller, required this.onClose});
 
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback? onTap;
+  final AppController controller;
+  final VoidCallback onClose;
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(7),
-        child: Container(
-          width: 36,
-          height: 32,
-          decoration: BoxDecoration(
-            color: _surfaceColor,
-            borderRadius: BorderRadius.circular(7),
-          ),
-          child: Icon(
-            icon,
-            size: 16,
-            color: onTap == null ? _muted.withValues(alpha: 0.35) : _muted,
+    final loaded = controller.items.length;
+    final total = controller.summary?.totalItems ?? controller.totalItems;
+    final focus = controller.selectedItem;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        const Text(
+          '关于',
+          style: TextStyle(
+            color: _inkSoft,
+            fontSize: 11,
+            fontWeight: FontWeight.w500,
+            letterSpacing: 0.88,
           ),
         ),
-      ),
+        const SizedBox(height: 12),
+        const Text(
+          '只读展示墙：图片在工作台的本地库里整理，导出成静态站点后在这里浏览。',
+          style: TextStyle(color: _inkSoft, fontSize: 11, height: 1.5),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          '已加载 ${_formatCount(loaded)} / ${_formatCount(total)} 张。',
+          style: const TextStyle(color: _inkSoft, fontSize: 11, height: 1.5),
+        ),
+        if (focus != null) ...<Widget>[
+          const SizedBox(height: 12),
+          Text(
+            '最近看的一张：${_itemTitle(focus)}（${focus.width} × ${focus.height}）',
+            style: const TextStyle(
+              color: _inkSoft,
+              fontSize: 11,
+              height: 1.5,
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+        const _ShortcutRow(keyLabel: '单击 / 双击', value: '聚焦卡片 / 打开详情'),
+        const _ShortcutRow(keyLabel: '拖拽 · 滚轮', value: '平移画布'),
+        const _ShortcutRow(keyLabel: 'Ctrl + 滚轮', value: '以光标为中心缩放'),
+        const _ShortcutRow(keyLabel: '← → · Esc', value: '详情中换图 / 返回'),
+        const _ShortcutRow(keyLabel: 'I · F · P', value: '收起信息 · 全屏 · 放映'),
+        const _ShortcutRow(keyLabel: 'N · M', value: '单色预览 · 留白视图'),
+        const _ShortcutRow(keyLabel: 'Home · + −', value: '回到起点 · 缩放'),
+        const SizedBox(height: 12),
+        _GhostButton(
+          label: '清除全部筛选',
+          onTap: () {
+            unawaited(controller.clearFiltersAndSort());
+            onClose();
+          },
+        ),
+      ],
     );
   }
 }
 
-class _RootRow extends StatelessWidget {
-  const _RootRow({required this.root, required this.controller});
+class _ShortcutRow extends StatelessWidget {
+  const _ShortcutRow({required this.keyLabel, required this.value});
 
-  final String root;
-  final AppController controller;
+  final String keyLabel;
+  final String value;
 
   @override
   Widget build(BuildContext context) {
-    final parts = root
-        .split(RegExp(r'[\\/]'))
-        .where((part) => part.isNotEmpty)
-        .toList();
-    final name = parts.isEmpty ? root : parts.last;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 2),
+      padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
-        children: [
-          const Icon(Icons.folder_outlined, size: 13, color: _muted),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Tooltip(
-              message: root,
-              child: Text(
-                name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Color(0xFFC4C4CE),
-                  fontSize: 10.5,
-                ),
-              ),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          SizedBox(
+            width: 88,
+            child: Text(
+              keyLabel,
+              style: const TextStyle(color: _ink72, fontSize: 11),
             ),
           ),
-          InkWell(
-            onTap: controller.isBusy ? null : () => controller.removeRoot(root),
-            borderRadius: BorderRadius.circular(4),
-            child: const Padding(
-              padding: EdgeInsets.all(3),
-              child: Icon(Icons.close, size: 12, color: _muted),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(color: _inkSoft, fontSize: 11),
             ),
           ),
         ],
@@ -1016,67 +1180,43 @@ class _RootRow extends StatelessWidget {
   }
 }
 
-class _SortChip extends StatelessWidget {
-  const _SortChip({
-    required this.label,
-    required this.active,
-    required this.onTap,
-  });
+class _GhostButton extends StatefulWidget {
+  const _GhostButton({required this.label, required this.onTap});
 
   final String label;
-  final bool active;
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-        decoration: BoxDecoration(
-          color: active ? _accent.withValues(alpha: 0.16) : _surfaceColor,
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(
-            color: active ? _accent.withValues(alpha: 0.45) : _borderColor,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: active ? _accent : _muted,
-            fontSize: 9.5,
-            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-          ),
-        ),
-      ),
-    );
-  }
+  State<_GhostButton> createState() => _GhostButtonState();
 }
 
-class _MiniButton extends StatelessWidget {
-  const _MiniButton({required this.label, this.onTap});
-
-  final String label;
-  final VoidCallback? onTap;
+class _GhostButtonState extends State<_GhostButton> {
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        decoration: BoxDecoration(
-          color: _surfaceHigh,
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Text(
-          label,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: onTap == null ? _muted.withValues(alpha: 0.4) : _text,
-            fontSize: 9.5,
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: _hovered ? _hoverFill : _opsFill,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            widget.label,
+            style: TextStyle(
+              color: _hovered ? _ink : _ink78,
+              fontSize: 13,
+            ),
           ),
         ),
       ),
@@ -1084,32 +1224,19 @@ class _MiniButton extends StatelessWidget {
   }
 }
 
-class _SectionLabel extends StatelessWidget {
-  const _SectionLabel(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      text,
-      style: const TextStyle(
-        color: Color(0xFFB9BECC),
-        fontSize: 9.5,
-        fontWeight: FontWeight.w700,
-        letterSpacing: 1.0,
-      ),
-    );
-  }
+String _itemTitle(WallItemDto item) {
+  final title = item.title.trim();
+  if (title.isNotEmpty) return title;
+  final path = item.path;
+  final parts = path.split(RegExp(r'[\\/]')).where((part) => part.isNotEmpty);
+  return parts.isEmpty ? path : parts.last;
 }
 
-AppRouteKind _activeKind(AppRouteKind kind) {
-  if (kind == AppRouteKind.detail) return AppRouteKind.wall;
-  return kind;
-}
+String _twoDigits(int value) => value.toString().padLeft(2, '0');
 
-String _compact(int value) {
-  if (value < 1000) return '$value';
-  if (value < 10000) return '${(value / 1000).toStringAsFixed(1)}k';
-  return '${(value / 1000).round()}k';
+String _formatCount(int value) {
+  return value.toString().replaceAllMapped(
+    RegExp(r'(\d)(?=(\d{3})+$)'),
+    (match) => '${match[1]},',
+  );
 }

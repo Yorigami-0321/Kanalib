@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:window_manager/window_manager.dart';
@@ -391,26 +390,19 @@ class DesktopDragStrip extends StatelessWidget {
 class DesktopWindowChrome extends StatelessWidget {
   const DesktopWindowChrome({
     super.key,
-    required this.controller,
     required this.isMaximized,
-    required this.onToggleInspector,
-    required this.onUndo,
     required this.onMinimize,
     required this.onToggleMaximize,
     required this.onClose,
   });
 
-  final AppController controller;
   final bool isMaximized;
-  final VoidCallback onToggleInspector;
-  final VoidCallback onUndo;
   final VoidCallback onMinimize;
   final VoidCallback onToggleMaximize;
   final VoidCallback onClose;
 
   @override
   Widget build(BuildContext context) {
-    final scanning = controller.isScanning;
     return FrostedSurface(
       borderRadius: const BorderRadius.all(Radius.circular(999)),
       blur: 20,
@@ -427,50 +419,6 @@ class DesktopWindowChrome extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          if (scanning) ...<Widget>[
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Container(
-                    width: 5,
-                    height: 5,
-                    decoration: const BoxDecoration(
-                      color: KanalibColors.star,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    _scanLabel(controller),
-                    style: const TextStyle(
-                      color: KanalibColors.star,
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w600,
-                      fontFeatures: <ui.FontFeature>[
-                        ui.FontFeature.tabularFigures(),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const _ChromeDivider(),
-          ],
-          _ChromeIconButton(
-            icon: Icons.tune_rounded,
-            tooltip: '信息面板 (I)',
-            active: controller.inspectorOpen,
-            onPressed: onToggleInspector,
-          ),
-          if (controller.canUndo)
-            _ChromeIconButton(
-              icon: Icons.undo_rounded,
-              tooltip: controller.undoLabel ?? '撤销 (Ctrl+Z)',
-              onPressed: onUndo,
-            ),
-          const _ChromeDivider(),
           _ChromeIconButton(
             icon: Icons.remove_rounded,
             tooltip: '最小化',
@@ -495,41 +443,17 @@ class DesktopWindowChrome extends StatelessWidget {
   }
 }
 
-String _scanLabel(AppController controller) {
-  final status = controller.scanStatus;
-  if (status == null) return '扫描中';
-  final total = status.total.toInt();
-  if (total <= 0) return '扫描中';
-  return '${status.processed.toInt()} / $total';
-}
-
-class _ChromeDivider extends StatelessWidget {
-  const _ChromeDivider();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 1,
-      height: 16,
-      margin: const EdgeInsets.symmetric(horizontal: 3),
-      color: const Color(0x1FFFFFFF),
-    );
-  }
-}
-
 class _ChromeIconButton extends StatefulWidget {
   const _ChromeIconButton({
     required this.icon,
     required this.tooltip,
     required this.onPressed,
-    this.active = false,
     this.close = false,
   });
 
   final IconData icon;
   final String tooltip;
   final VoidCallback onPressed;
-  final bool active;
   final bool close;
 
   @override
@@ -546,8 +470,6 @@ class _ChromeIconButtonState extends State<_ChromeIconButton> {
         : (_hovered ? const Color(0x1FFFFFFF) : Colors.transparent);
     final foreground = widget.close && _hovered
         ? Colors.white
-        : widget.active
-        ? KanalibColors.accent
         : KanalibColors.muted;
 
     return Tooltip(

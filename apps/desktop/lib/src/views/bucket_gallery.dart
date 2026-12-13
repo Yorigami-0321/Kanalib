@@ -2,15 +2,16 @@ import 'package:material_ui/material_ui.dart';
 
 import '../rust/api/types.dart';
 import '../state/app_controller.dart';
+import '../theme/kanalib_theme.dart';
 import '../wall/image_paths.dart';
 import 'tag_gallery.dart' show GalleryCoverCard;
 
-const _background = Color(0xFF0D0D0F);
-const _surface = Color(0xFF16161A);
-const _border = Color(0xFF2B2B34);
-const _accent = Color(0xFF8B6CFF);
-const _muted = Color(0xFF9797A3);
-const _text = Color(0xFFE9E9EF);
+const _background = KanalibColors.canvas;
+const _surface = KanalibColors.surface;
+const _border = KanalibColors.hairline;
+const _accent = KanalibColors.accent;
+const _muted = KanalibColors.muted;
+const _text = KanalibColors.ink;
 
 enum BucketGalleryKind { ratings, groups, favorites }
 

@@ -59,14 +59,14 @@ class AppRoute {
   String toString() => 'AppRoute($kind, arg: $arg)';
 }
 
-/// Sort modes exposed by the Rust wall query.
+/// Sort modes exposed by the Web rail.
 enum SortMode {
-  time('time', '时间'),
-  name('name', '名称'),
-  stars('stars', '星级'),
-  resolution('resolution', '分辨率'),
-  aspect('aspect', '宽高比'),
-  random('random', '随机');
+  random('random', '随机（每次打开重排）'),
+  time('time', '发布时间（新→旧）'),
+  stars('stars', '星级（高→低）'),
+  resolution('resolution', '分辨率（高→低）'),
+  aspect('aspect', '画幅比例（横→竖）'),
+  name('name', '文件名');
 
   const SortMode(this.wire, this.label);
 
@@ -75,8 +75,10 @@ enum SortMode {
 
   static SortMode fromWire(String wire) => values.firstWhere(
     (mode) => mode.wire == wire,
-    orElse: () => SortMode.time,
+    orElse: () => SortMode.random,
   );
+
+  bool get defaultAscending => this == SortMode.name;
 }
 
 /// Application state controller for the Flutter desktop shell.
@@ -106,11 +108,14 @@ class AppController extends ChangeNotifier {
   WallItemDto? _detailItem;
   int _detailIndex = 0;
   String _searchQuery = '';
-  SortMode _sortMode = SortMode.time;
+  SortMode _sortMode = SortMode.random;
   bool _ascending = false;
-  int _randomSeed = 0;
+  int _randomSeed = Random().nextInt(1 << 31);
   bool _inspectorOpen = false;
-  bool _sidebarExpanded = false;
+  bool _sidebarCollapsed = false;
+  bool _mono = false;
+  bool _matte = false;
+  bool _immersive = false;
   bool _paletteOpen = false;
   String? _toastMessage;
   int _totalItems = 0;
@@ -137,7 +142,11 @@ class AppController extends ChangeNotifier {
   bool get ascending => _ascending;
   int get randomSeed => _randomSeed;
   bool get inspectorOpen => _inspectorOpen;
-  bool get sidebarExpanded => _sidebarExpanded;
+  bool get sidebarCollapsed => _sidebarCollapsed;
+  bool get sidebarExpanded => !_sidebarCollapsed;
+  bool get mono => _mono;
+  bool get matte => _matte;
+  bool get immersive => _immersive;
   bool get paletteOpen => _paletteOpen;
   String? get toastMessage => _toastMessage;
   int get totalItems => _totalItems;
@@ -237,6 +246,7 @@ class AppController extends ChangeNotifier {
       _items
         ..clear()
         ..addAll(page.items);
+      _applyClientOrder();
       _totalItems = page.total;
       _hasMore = page.hasMore;
       _detailIndex = _resolveDetailIndex();
@@ -265,6 +275,7 @@ class AppController extends ChangeNotifier {
       if (_disposed || generation != _generation) return;
       final known = _items.map((item) => item.path).toSet();
       _items.addAll(page.items.where((item) => !known.contains(item.path)));
+      _applyClientOrder();
       _totalItems = page.total;
       _hasMore = page.hasMore;
       _errorMessage = null;
@@ -288,7 +299,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> setSort(SortMode mode, {bool? ascending}) async {
     _sortMode = mode;
-    if (ascending != null) _ascending = ascending;
+    _ascending = ascending ?? mode.defaultAscending;
     _notify();
     await _reloadFirstPage();
   }
@@ -299,9 +310,20 @@ class AppController extends ChangeNotifier {
     await _reloadFirstPage();
   }
 
-  Future<void> rerollRandom([int? seed]) async {
+  Future<void> reshuffle([int? seed]) async {
     _randomSeed = seed ?? _random.nextInt(1 << 31);
     _sortMode = SortMode.random;
+    _ascending = false;
+    _notify();
+    await _reloadFirstPage();
+  }
+
+  Future<void> rerollRandom([int? seed]) => reshuffle(seed);
+
+  Future<void> clearFiltersAndSort() async {
+    _searchQuery = '';
+    _sortMode = SortMode.random;
+    _ascending = false;
     _notify();
     await _reloadFirstPage();
   }
@@ -311,6 +333,7 @@ class AppController extends ChangeNotifier {
     _selectedPath = null;
     _detailItem = null;
     _inspectorOpen = false;
+    if (_route.kind == AppRouteKind.detail || _immersive) _immersive = false;
     _notify();
     await _reloadFirstPage();
   }
@@ -326,6 +349,7 @@ class AppController extends ChangeNotifier {
   Future<void> goGroup(String group) => _go(AppRouteKind.group, group);
 
   void openDetail(WallItemDto item, int index) {
+    final enteringDetail = _route.kind != AppRouteKind.detail;
     final previous = _route.kind == AppRouteKind.detail
         ? _route.previous
         : _route;
@@ -338,7 +362,7 @@ class AppController extends ChangeNotifier {
     _selectedPath = item.path;
     _detailItem = item;
     _detailIndex = index < 0 ? 0 : index;
-    _inspectorOpen = true;
+    if (enteringDetail) _inspectorOpen = false;
     _notify();
   }
 
@@ -375,6 +399,7 @@ class AppController extends ChangeNotifier {
     _selectedPath = null;
     _detailItem = null;
     _inspectorOpen = false;
+    _immersive = false;
     _notify();
   }
 
@@ -418,7 +443,34 @@ class AppController extends ChangeNotifier {
   }
 
   void toggleSidebar() {
-    _sidebarExpanded = !_sidebarExpanded;
+    _sidebarCollapsed = !_sidebarCollapsed;
+    _notify();
+  }
+
+  void setSidebarCollapsed(bool value) {
+    if (_sidebarCollapsed == value) return;
+    _sidebarCollapsed = value;
+    _notify();
+  }
+
+  void toggleMono() {
+    _mono = !_mono;
+    _notify();
+  }
+
+  void toggleMatte() {
+    _matte = !_matte;
+    _notify();
+  }
+
+  void toggleImmersive() {
+    if (_route.kind != AppRouteKind.detail) {
+      if (!_immersive) return;
+      _immersive = false;
+      _notify();
+      return;
+    }
+    _immersive = !_immersive;
     _notify();
   }
 
@@ -686,6 +738,7 @@ class AppController extends ChangeNotifier {
         _selectedPath = null;
         _detailItem = null;
         _inspectorOpen = false;
+        _immersive = false;
       }
       _detailIndex = _resolveDetailIndex();
       _notify();
@@ -706,6 +759,27 @@ class AppController extends ChangeNotifier {
     if (path == null) return 0;
     final index = _items.indexWhere((item) => item.path == path);
     return index < 0 ? _detailIndex : index;
+  }
+
+  /// Web applies resolution/aspect ordering to the loaded page on the client.
+  void _applyClientOrder() {
+    if (_sortMode == SortMode.resolution) {
+      _items.sort((left, right) {
+        final byArea = (right.width * right.height).compareTo(
+          left.width * left.height,
+        );
+        if (byArea != 0) return byArea;
+        return right.mtime.compareTo(left.mtime);
+      });
+      return;
+    }
+    if (_sortMode == SortMode.aspect) {
+      _items.sort((left, right) {
+        final leftRatio = left.width / max(1, left.height);
+        final rightRatio = right.width / max(1, right.height);
+        return rightRatio.compareTo(leftRatio);
+      });
+    }
   }
 
   void _showToast(String message) {

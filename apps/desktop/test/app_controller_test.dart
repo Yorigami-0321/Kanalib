@@ -17,25 +17,25 @@ void main() {
       expect(controller.items, hasLength(3));
       expect(controller.totalItems, 3);
       expect(controller.hasMore, isFalse);
-      expect(controller.sortMode, SortMode.time);
+      expect(controller.sortMode, SortMode.random);
       expect(controller.ascending, isFalse);
       final query = backend.lastQuery!;
       expect(query.offset, 0);
       expect(query.limit, 240);
-      expect(query.sort, 'time');
+      expect(query.sort, 'random');
       expect(query.ascending, isFalse);
       expect(backend.log, contains('initLibrary'));
     });
 
-    test('sidebar starts collapsed and toggles open', () async {
+    test('sidebar starts expanded and toggles collapsed', () async {
       final backend = FakeLibraryBackend(items: [_item('a')]);
       final controller = await _boot(backend);
 
-      expect(controller.sidebarExpanded, isFalse);
-      controller.toggleSidebar();
       expect(controller.sidebarExpanded, isTrue);
       controller.toggleSidebar();
       expect(controller.sidebarExpanded, isFalse);
+      controller.toggleSidebar();
+      expect(controller.sidebarExpanded, isTrue);
     });
 
     test('navigates tags, favorites and resets to the wall', () async {
@@ -172,12 +172,16 @@ void main() {
 
       controller.openDetail(first, 0);
       expect(controller.route.kind, AppRouteKind.detail);
-      expect(controller.inspectorOpen, isTrue);
+      expect(controller.inspectorOpen, isFalse);
       expect(controller.selectedItem?.id, first.id);
+
+      controller.openInspector();
+      expect(controller.inspectorOpen, isTrue);
 
       controller.stepDetail(1);
       expect(controller.selectedItem?.id, second.id);
       expect(controller.detailIndex, 1);
+      expect(controller.inspectorOpen, isTrue);
 
       controller.closeDetail();
       expect(controller.route.kind, AppRouteKind.wall);
@@ -192,6 +196,8 @@ void main() {
       final selected = controller.items[0];
       final remaining = controller.items[1].id;
       controller.openDetail(selected, 0);
+      controller.openInspector();
+      expect(controller.inspectorOpen, isTrue);
       await controller.trashItems([selected]);
 
       expect(backend.log, contains('moveToTrash'));

@@ -57,8 +57,8 @@ void main() {
     expect(harness.backend.log, contains('initLibrary'));
     expect(find.text('图库还是空的'), findsNothing);
     expect(find.byType(ContextMenuWidget), findsNothing);
-    expect(harness.controller.sidebarExpanded, isFalse);
-    expect(tester.getSize(find.byType(Sidebar)).width, 56);
+    expect(harness.controller.sidebarExpanded, isTrue);
+    expect(tester.getSize(find.byType(Sidebar)).width, 156);
     expect(find.text('首页'), findsOneWidget);
   });
 
@@ -113,12 +113,24 @@ void main() {
     expect(find.byType(TagGallery), findsNothing);
   });
 
-  testWidgets('opens the inspector and toggles favorite and star', (
+  testWidgets('inspector mirrors the web layout and drops desktop actions', (
     tester,
   ) async {
     final harness = await _pumpApp(
       tester,
-      FakeLibraryBackend(items: <WallItemDto>[_item('a'), _item('b')]),
+      FakeLibraryBackend(
+        items: <WallItemDto>[
+          _item(
+            'a',
+            star: 3,
+            tags: <TagItemDto>[
+              _tag('风景'),
+              _tag('hero', category: 'character'),
+            ],
+          ),
+          _item('b'),
+        ],
+      ),
     );
 
     harness.controller.selectItem(harness.controller.items.first);
@@ -129,27 +141,105 @@ void main() {
     expect(harness.controller.inspectorOpen, isTrue);
     final inspector = find.byType(InspectorPanel);
     expect(inspector, findsOneWidget);
-
-    await tester.tap(find.descendant(of: inspector, matching: find.text('收藏')));
-    await tester.pumpAndSettle();
-
-    expect(harness.controller.selectedItem?.favorite, isTrue);
-    expect(harness.backend.log, contains('setFavorite'));
+    expect(tester.getSize(inspector).width, 300);
     expect(
-      find.descendant(of: inspector, matching: find.text('取消收藏')),
+      find.descendant(of: inspector, matching: find.text('详情')),
       findsOneWidget,
     );
-
-    final emptyStars = find.descendant(
-      of: inspector,
-      matching: find.byIcon(Icons.star_border_rounded),
+    expect(
+      find.descendant(of: inspector, matching: find.text('尺寸')),
+      findsOneWidget,
     );
-    expect(emptyStars, findsNWidgets(5));
-    await tester.tap(emptyStars.at(4));
+    expect(
+      find.descendant(
+        of: inspector,
+        matching: find.text('1920 × 1080（16:9）'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: inspector, matching: find.text('★★★')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: inspector, matching: find.text('收藏')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: inspector, matching: find.text('打开原图')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: inspector, matching: find.text('移入回收站')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: inspector, matching: find.text('+ 添加标签')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: inspector,
+        matching: find.byIcon(Icons.star_border_rounded),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: inspector, matching: find.byIcon(Icons.star_rounded)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: inspector, matching: find.text('返回列表')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('inspector copies comma-separated non-rating tags', (
+    tester,
+  ) async {
+    MethodCall? clipboardCall;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') clipboardCall = call;
+        return null;
+      },
+    );
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      );
+    });
+
+    final harness = await _pumpApp(
+      tester,
+      FakeLibraryBackend(
+        items: <WallItemDto>[
+          _item(
+            'a',
+            tags: <TagItemDto>[
+              _tag('风景'),
+              _tag('hero', category: 'character'),
+              _tag('G', category: 'rating'),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    harness.controller.selectItem(harness.controller.items.first);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyI);
     await tester.pumpAndSettle();
 
-    expect(harness.controller.selectedItem?.star, 5);
-    expect(harness.backend.log, contains('setStar'));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('inspector-copy-tags')),
+    );
+    await tester.pump();
+
+    expect(clipboardCall?.arguments['text'], '风景, hero');
+    expect(find.text('✓ 已复制'), findsOneWidget);
   });
 
   testWidgets('single-key shortcuts do not fire while typing in a TextField', (
@@ -462,7 +552,7 @@ void main() {
       find.byKey(const ValueKey<String>('inspector-tag-more-general')),
       findsOneWidget,
     );
-    expect(find.text('展开全部 11 个标签'), findsOneWidget);
+    expect(find.text('展开 11 个标签'), findsOneWidget);
 
     final toggle = find.byKey(const ValueKey<String>('inspector-tag-toggle'));
     await tester.ensureVisible(toggle);
@@ -536,6 +626,7 @@ void main() {
       );
       harness.controller.openDetail(harness.controller.items.first, 0);
       await tester.pumpAndSettle();
+      expect(harness.controller.inspectorOpen, isFalse);
 
       final toggle = find.byKey(
         const ValueKey<String>('detail-slideshow-toggle'),
@@ -543,7 +634,10 @@ void main() {
       expect(toggle, findsOneWidget);
       await tester.tap(toggle);
       await tester.pump();
-      expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+      expect(
+        find.descendant(of: toggle, matching: find.byIcon(Icons.pause_rounded)),
+        findsOneWidget,
+      );
 
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
@@ -552,9 +646,226 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pumpAndSettle();
       expect(harness.controller.selectedItem?.id, 'c');
-      expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+      expect(
+        find.descendant(
+          of: toggle,
+          matching: find.byIcon(Icons.play_arrow_rounded),
+        ),
+        findsOneWidget,
+      );
     },
   );
+
+  testWidgets('detail chrome follows the web layout and filmstrip jumps', (
+    tester,
+  ) async {
+    final items = <WallItemDto>[
+      for (var index = 0; index < 20; index += 1)
+        _item('item-$index', title: '作品 $index'),
+    ];
+    final harness = await _pumpApp(
+      tester,
+      FakeLibraryBackend(items: items),
+    );
+
+    harness.controller.openDetail(harness.controller.items[5], 5);
+    await tester.pumpAndSettle();
+    harness.controller.openInspector();
+    await tester.pumpAndSettle();
+
+    final topbar = find.byKey(const ValueKey<String>('detail-topbar'));
+    expect(topbar, findsOneWidget);
+    expect(tester.getTopLeft(topbar).dy, 48);
+    expect(tester.getTopRight(topbar).dx, 1280 - 318);
+    expect(
+      tester.getTopRight(find.byKey(const ValueKey<String>('detail-next'))).dx,
+      1280 - 318,
+    );
+
+    for (final key in <String>[
+      'detail-slideshow-toggle',
+      'detail-matte-toggle',
+      'detail-mono-toggle',
+      'detail-immersive-toggle',
+      'detail-info-toggle',
+      'detail-fullscreen-toggle',
+      'detail-close',
+    ]) {
+      expect(find.byKey(ValueKey<String>(key)), findsOneWidget);
+    }
+    expect(
+      find.descendant(
+        of: topbar,
+        matching: find.byIcon(Icons.favorite_border_rounded),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: topbar,
+        matching: find.byIcon(Icons.star_border_rounded),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: topbar,
+        matching: find.byIcon(Icons.delete_outline_rounded),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: topbar,
+        matching: find.byIcon(Icons.open_in_new_rounded),
+      ),
+      findsNothing,
+    );
+    expect(find.textContaining('← → 切换'), findsNothing);
+
+    final caption = find.byKey(const ValueKey<String>('detail-caption'));
+    expect(caption, findsOneWidget);
+    expect(tester.getTopLeft(caption).dx, 156 + 24);
+    expect(
+      find.descendant(of: caption, matching: find.textContaining('06 / 20')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: caption,
+        matching: find.textContaining('1920 × 1080'),
+      ),
+      findsOneWidget,
+    );
+
+    final filmstrip = find.byKey(const ValueKey<String>('detail-filmstrip'));
+    expect(filmstrip, findsOneWidget);
+    expect(
+      tester.getTopLeft(find.byKey(const ValueKey<String>('detail-prev'))).dx,
+      156 + 18,
+    );
+
+    harness.controller.closeInspector();
+    await tester.pumpAndSettle();
+    expect(tester.getTopRight(topbar).dx, 1280 - 18);
+    expect(
+      tester.getTopRight(find.byKey(const ValueKey<String>('detail-next'))).dx,
+      1280 - 18,
+    );
+
+    final target = find.byKey(
+      const ValueKey<String>('detail-filmstrip-item-item-8'),
+    );
+    await tester.ensureVisible(target);
+    await tester.pumpAndSettle();
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+    expect(harness.controller.selectedItem?.id, 'item-8');
+  });
+
+  testWidgets('detail immersive hides chrome and shows only the exit pill', (
+    tester,
+  ) async {
+    final items = <WallItemDto>[
+      for (var index = 0; index < 5; index += 1) _item('imm-$index'),
+    ];
+    final harness = await _pumpApp(
+      tester,
+      FakeLibraryBackend(items: items),
+    );
+
+    harness.controller.openDetail(harness.controller.items[2], 2);
+    await tester.pumpAndSettle();
+    expect(harness.controller.inspectorOpen, isFalse);
+    expect(find.byKey(const ValueKey<String>('detail-topbar')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('detail-filmstrip')),
+      findsOneWidget,
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+    await tester.pumpAndSettle();
+
+    expect(harness.controller.immersive, isTrue);
+    expect(find.byKey(const ValueKey<String>('detail-topbar')), findsNothing);
+    expect(find.byKey(const ValueKey<String>('detail-caption')), findsNothing);
+    expect(find.byKey(const ValueKey<String>('detail-filmstrip')), findsNothing);
+    expect(find.byKey(const ValueKey<String>('detail-prev')), findsNothing);
+    expect(find.byKey(const ValueKey<String>('detail-next')), findsNothing);
+    expect(find.byType(Sidebar), findsNothing);
+    expect(find.text('沉浸模式 · 退出'), findsOneWidget);
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('detail-immersive-exit')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey<String>('detail-topbar')), findsOneWidget);
+    expect(find.byType(Sidebar), findsOneWidget);
+  });
+
+  testWidgets('inspector scrim closes the panel', (tester) async {
+    final harness = await _pumpApp(
+      tester,
+      FakeLibraryBackend(items: <WallItemDto>[_item('a'), _item('b')]),
+    );
+
+    harness.controller.openDetail(harness.controller.items.first, 0);
+    await tester.pumpAndSettle();
+    harness.controller.openInspector();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey<String>('inspector-scrim')), findsOneWidget);
+    expect(find.byType(InspectorPanel), findsOneWidget);
+
+    await tester.tapAt(const Offset(20, 400));
+    await tester.pumpAndSettle();
+
+    expect(harness.controller.inspectorOpen, isFalse);
+    expect(find.byType(InspectorPanel), findsNothing);
+    expect(find.byKey(const ValueKey<String>('inspector-scrim')), findsNothing);
+  });
+
+  testWidgets('inspector detail actions match the web inspector', (
+    tester,
+  ) async {
+    final harness = await _pumpApp(
+      tester,
+      FakeLibraryBackend(items: <WallItemDto>[_item('a'), _item('b')]),
+    );
+
+    harness.controller.openDetail(harness.controller.items.first, 0);
+    await tester.pumpAndSettle();
+    harness.controller.openInspector();
+    await tester.pumpAndSettle();
+
+    final inspector = find.byType(InspectorPanel);
+    expect(
+      find.descendant(of: inspector, matching: find.text('返回列表')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: inspector, matching: find.text('复制路径')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: inspector, matching: find.text('全屏（F）')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: inspector, matching: find.text('原图')),
+      findsOneWidget,
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('inspector-original')),
+    );
+    await tester.pumpAndSettle();
+    expect(harness.backend.log, contains('openExternally'));
+
+    await tester.tap(find.byKey(const ValueKey<String>('inspector-back')));
+    await tester.pumpAndSettle();
+    expect(harness.controller.route.kind, AppRouteKind.wall);
+    expect(harness.controller.inspectorOpen, isFalse);
+  });
 }
 
 class _Harness {

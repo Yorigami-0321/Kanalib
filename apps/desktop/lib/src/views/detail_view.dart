@@ -9,51 +9,63 @@ import '../desktop/native_actions.dart';
 import '../rust/api/types.dart';
 import '../theme/kanalib_theme.dart';
 import '../wall/image_paths.dart';
+import 'web_parity_format.dart';
 
-/// Full-screen gallery detail view with a keyboard-driven HUD.
+const ColorFilter _monoFilter = ColorFilter.matrix(<double>[
+  0.2126, 0.7152, 0.0722, 0, 0,
+  0.2126, 0.7152, 0.0722, 0, 0,
+  0.2126, 0.7152, 0.0722, 0, 0,
+  0, 0, 0, 1, 0,
+]);
+
+const int _filmstripRadius = 8;
+
+/// Full-screen detail view aligned 1:1 with `web/src/components/Detail.tsx`.
 class DetailView extends StatefulWidget {
   const DetailView({
     super.key,
     required this.item,
+    required this.items,
     required this.index,
-    required this.total,
-    required this.hasPrev,
-    required this.hasNext,
+    required this.sidebarWidth,
+    required this.onSelectItem,
     required this.onClose,
     required this.onPrev,
     required this.onNext,
-    required this.onToggleFavorite,
-    required this.onSetStar,
     required this.onToggleInspector,
-    required this.onOpenExternally,
-    required this.onRevealInExplorer,
-    required this.onTrash,
     required this.inspectorOpen,
     required this.playing,
     required this.onTogglePlayback,
     required this.isFullscreen,
     required this.onToggleFullscreen,
+    required this.onToggleMono,
+    required this.onToggleMatte,
+    required this.onToggleImmersive,
+    required this.mono,
+    required this.matte,
+    required this.immersive,
   });
 
   final WallItemDto item;
+  final List<WallItemDto> items;
   final int index;
-  final int total;
-  final bool hasPrev;
-  final bool hasNext;
+  final double sidebarWidth;
+  final ValueChanged<WallItemDto> onSelectItem;
   final VoidCallback onClose;
   final VoidCallback onPrev;
   final VoidCallback onNext;
-  final VoidCallback onToggleFavorite;
-  final ValueChanged<int> onSetStar;
   final VoidCallback onToggleInspector;
-  final VoidCallback onOpenExternally;
-  final VoidCallback onRevealInExplorer;
-  final VoidCallback onTrash;
   final bool inspectorOpen;
   final bool playing;
   final VoidCallback onTogglePlayback;
   final bool isFullscreen;
   final VoidCallback onToggleFullscreen;
+  final VoidCallback onToggleMono;
+  final VoidCallback onToggleMatte;
+  final VoidCallback onToggleImmersive;
+  final bool mono;
+  final bool matte;
+  final bool immersive;
 
   @override
   State<DetailView> createState() => _DetailViewState();
@@ -79,17 +91,24 @@ class _DetailViewState extends State<DetailView> {
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     // The desktop shell owns all shortcuts, including detail navigation.
-    // Handling them here as well would double-toggle favorite/star actions.
     return KeyEventResult.ignored;
   }
 
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
-    final title = item.title.isEmpty ? _fileName(item.path) : item.title;
-    final indexLabel = widget.total > 0
-        ? '${widget.index + 1} / ${widget.total}'
-        : '${widget.index + 1}';
+    final displayIndex = widget.items.indexWhere((entry) => entry.id == item.id);
+    final index = displayIndex >= 0 ? displayIndex : widget.index;
+    final total = widget.items.length;
+    final hasPrev = index > 0;
+    final hasNext = index >= 0 && index + 1 < total;
+    final rightInset = widget.inspectorOpen ? kInspectorWidth + 18 : 18.0;
+    final filmstripStart = math.max(0, index - _filmstripRadius);
+    final filmstripEnd = math.min(total, index + _filmstripRadius + 1);
+    final filmstrip = index < 0 || total <= 1
+        ? const <WallItemDto>[]
+        : widget.items.sublist(filmstripStart, filmstripEnd);
+
     return Focus(
       focusNode: _focusNode,
       autofocus: true,
@@ -102,11 +121,13 @@ class _DetailViewState extends State<DetailView> {
           child: Stack(
             fit: StackFit.expand,
             children: <Widget>[
-              _AmbientBackdrop(item: item),
+              _AmbientBackdrop(item: item, mono: widget.mono),
               const _DetailScrim(),
               Positioned.fill(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(28, 112, 28, 62),
+                  padding: widget.matte
+                      ? const EdgeInsets.fromLTRB(72, 72, 72, 96)
+                      : EdgeInsets.zero,
                   child: AnimatedSwitcher(
                     duration: const Duration(milliseconds: 240),
                     switchInCurve: Curves.easeOutCubic,
@@ -127,88 +148,637 @@ class _DetailViewState extends State<DetailView> {
                       key: ValueKey<String>(item.path),
                       zoomController: _zoomController,
                       item: item,
+                      mono: widget.mono,
                     ),
                   ),
                 ),
               ),
-              Positioned(
-                top: 50,
-                left: 18,
-                right: widget.inspectorOpen ? 338 : 18,
-                child: _TopBar(
-                  item: item,
-                  title: title,
-                  indexLabel: indexLabel,
-                  onClose: widget.onClose,
-                  onFavorite: widget.onToggleFavorite,
-                  onStar: widget.onSetStar,
-                  onResetZoom: _zoomController.reset,
-                  onOpenExternally: widget.onOpenExternally,
-                  onRevealInExplorer: widget.onRevealInExplorer,
-                  onToggleInspector: widget.onToggleInspector,
-                  onTrash: widget.onTrash,
-                  playing: widget.playing,
-                  onTogglePlayback: widget.onTogglePlayback,
-                  isFullscreen: widget.isFullscreen,
-                  onToggleFullscreen: widget.onToggleFullscreen,
-                ),
-              ),
-              if (widget.hasPrev)
+              if (!widget.immersive)
                 Positioned(
-                  left: 18,
+                  key: const ValueKey<String>('detail-topbar'),
+                  top: 48,
+                  right: rightInset,
+                  child: _GlassToolbar(
+                    onTogglePlayback: widget.onTogglePlayback,
+                    playing: widget.playing,
+                    matte: widget.matte,
+                    onToggleMatte: widget.onToggleMatte,
+                    mono: widget.mono,
+                    onToggleMono: widget.onToggleMono,
+                    immersive: widget.immersive,
+                    onToggleImmersive: widget.onToggleImmersive,
+                    infoOpen: widget.inspectorOpen,
+                    onToggleInfo: widget.onToggleInspector,
+                    isFullscreen: widget.isFullscreen,
+                    onToggleFullscreen: widget.onToggleFullscreen,
+                    onClose: widget.onClose,
+                  ),
+                ),
+              if (!widget.immersive && hasPrev)
+                Positioned(
+                  left: widget.sidebarWidth + 18,
                   top: 0,
                   bottom: 0,
                   child: Center(
                     child: _EdgeButton(
+                      key: const ValueKey<String>('detail-prev'),
                       icon: Icons.chevron_left_rounded,
-                      tooltip: '上一张  ←',
+                      tooltip: '上一张（←）',
                       onPressed: widget.onPrev,
                     ),
                   ),
                 ),
-              if (widget.hasNext)
+              if (!widget.immersive && hasNext)
                 Positioned(
-                  right: widget.inspectorOpen ? 338 : 18,
+                  right: rightInset,
                   top: 0,
                   bottom: 0,
                   child: Center(
                     child: _EdgeButton(
+                      key: const ValueKey<String>('detail-next'),
                       icon: Icons.chevron_right_rounded,
-                      tooltip: '下一张  →',
+                      tooltip: '下一张（→）',
                       onPressed: widget.onNext,
                     ),
                   ),
                 ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 16,
-                child: IgnorePointer(
+              if (!widget.immersive)
+                Positioned(
+                  left: widget.sidebarWidth + 24,
+                  right: widget.inspectorOpen ? kInspectorWidth + 18 : 24,
+                  bottom: 16,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: <Widget>[
+                      Flexible(
+                        flex: 5,
+                        child: Align(
+                          alignment: Alignment.bottomLeft,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 640),
+                            child: Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: _Caption(
+                                item: item,
+                                index: index,
+                                total: total,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (filmstrip.length > 1) ...<Widget>[
+                        const SizedBox(width: 16),
+                        Expanded(
+                          flex: 6,
+                          child: Align(
+                            alignment: Alignment.bottomCenter,
+                            child: _Filmstrip(
+                              items: filmstrip,
+                              activeId: item.id,
+                              onSelect: (entry) {
+                                if (entry.id != item.id) {
+                                  widget.onSelectItem(entry);
+                                }
+                              },
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              if (widget.immersive)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 22,
                   child: Center(
-                    child: FrostedSurface(
-                      borderRadius: const BorderRadius.all(
-                        Radius.circular(999),
-                      ),
-                      blur: 14,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 7,
-                      ),
-                      child: Text(
-                        '← → 切换   ·   F 收藏   ·   1–5 星级   ·   双击 1:1/适应   ·   Esc 返回',
-                        style: TextStyle(
-                          color: KanalibColors.muted.withValues(alpha: 0.9),
-                          fontSize: 11,
-                          letterSpacing: 0.2,
+                    child: GestureDetector(
+                      key: const ValueKey<String>('detail-immersive-exit'),
+                      onTap: widget.onToggleImmersive,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0x8C08080A),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: KanalibColors.ink.withValues(alpha: 0.14),
+                          ),
+                        ),
+                        child: Text(
+                          '沉浸模式 · 退出',
+                          style: TextStyle(
+                            color: KanalibColors.ink.withValues(alpha: 0.62),
+                            fontSize: 13,
+                            letterSpacing: 0.5,
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Caption extends StatelessWidget {
+  const _Caption({
+    required this.item,
+    required this.index,
+    required this.total,
+  });
+
+  final WallItemDto item;
+  final int index;
+  final int total;
+
+  @override
+  Widget build(BuildContext context) {
+    final number = (index + 1).toString().padLeft(2, '0');
+    final date = formatDateTime(item.mtime).split(' ').first;
+    final meta = index >= 0
+        ? '$number / $total  ·  ${item.width} × ${item.height}  ·  '
+              '${ratingLabel(item.rating)}  ·  $date'
+        : '${item.width} × ${item.height}  ·  '
+              '${ratingLabel(item.rating)}  ·  $date';
+    return Column(
+      key: const ValueKey<String>('detail-caption'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Text(
+          heroTitleOf(item),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: Color(0xFFF7F4EE),
+            fontSize: 30,
+            fontWeight: FontWeight.w600,
+            letterSpacing: -0.6,
+            height: 1.18,
+            shadows: <Shadow>[
+              Shadow(
+                color: Color(0xCC000000),
+                blurRadius: 24,
+                offset: Offset(0, 2),
+              ),
+              Shadow(
+                color: Color(0xE6000000),
+                blurRadius: 4,
+                offset: Offset(0, 1),
               ),
             ],
           ),
         ),
+        const SizedBox(height: 8),
+        Text(
+          meta,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: const Color(0xFFF7F4EE).withValues(alpha: 0.68),
+            fontSize: 11.5,
+            letterSpacing: 0.6,
+            fontFeatures: const <ui.FontFeature>[
+              ui.FontFeature.tabularFigures(),
+            ],
+            shadows: const <Shadow>[
+              Shadow(
+                color: Color(0xCC000000),
+                blurRadius: 12,
+                offset: Offset(0, 1),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Filmstrip extends StatefulWidget {
+  const _Filmstrip({
+    required this.items,
+    required this.activeId,
+    required this.onSelect,
+  });
+
+  final List<WallItemDto> items;
+  final String activeId;
+  final ValueChanged<WallItemDto> onSelect;
+
+  @override
+  State<_Filmstrip> createState() => _FilmstripState();
+}
+
+class _FilmstripState extends State<_Filmstrip> {
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _centerActive());
+  }
+
+  @override
+  void didUpdateWidget(covariant _Filmstrip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.activeId != widget.activeId) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _centerActive());
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _centerActive() {
+    if (!mounted || !_scroll.hasClients) return;
+    final index = widget.items.indexWhere((entry) => entry.id == widget.activeId);
+    if (index < 0) return;
+    const extent = 44.0 + 6;
+    final target =
+        index * extent + 22 - _scroll.position.viewportDimension / 2;
+    final clamped = target.clamp(0.0, _scroll.position.maxScrollExtent);
+    _scroll.animateTo(
+      clamped,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FrostedSurface(
+      key: const ValueKey<String>('detail-filmstrip'),
+      borderRadius: const BorderRadius.all(Radius.circular(12)),
+      blur: 14,
+      tint: const Color(0x800C0C0E),
+      borderColor: KanalibColors.ink.withValues(alpha: 0.10),
+      padding: const EdgeInsets.all(6),
+      boxShadow: const <BoxShadow>[
+        BoxShadow(
+          color: Color(0x66000000),
+          blurRadius: 36,
+          offset: Offset(0, 12),
+        ),
+      ],
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: SingleChildScrollView(
+          controller: _scroll,
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              for (final entry in widget.items)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: _FilmstripItem(
+                    key: ValueKey<String>('detail-filmstrip-item-${entry.id}'),
+                    item: entry,
+                    active: entry.id == widget.activeId,
+                    onTap: () => widget.onSelect(entry),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FilmstripItem extends StatefulWidget {
+  const _FilmstripItem({
+    super.key,
+    required this.item,
+    required this.active,
+    required this.onTap,
+  });
+
+  final WallItemDto item;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  State<_FilmstripItem> createState() => _FilmstripItemState();
+}
+
+class _FilmstripItemState extends State<_FilmstripItem> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final path = firstExistingImagePath(<String?>[
+      widget.item.thumb256,
+      widget.item.thumb512,
+      widget.item.path,
+    ]);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+        transform: Matrix4.translationValues(
+          0,
+          widget.active ? -3 : (_hovered ? -3 : 0),
+          0,
+        ),
+        width: 44,
+        height: 44,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: widget.active
+                ? KanalibColors.accent
+                : (_hovered
+                      ? KanalibColors.ink.withValues(alpha: 0.22)
+                      : Colors.transparent),
+            width: widget.active ? 2 : 1,
+          ),
+          color: const Color(0xFF101012),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(7),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            child: Opacity(
+              opacity: widget.active || _hovered ? 1 : 0.62,
+              child: path.isEmpty
+                  ? const SizedBox.shrink()
+                  : Image.file(
+                      File(path),
+                      fit: BoxFit.cover,
+                      gaplessPlayback: true,
+                      errorBuilder: (context, error, stack) =>
+                          const SizedBox.shrink(),
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GlassToolbar extends StatelessWidget {
+  const _GlassToolbar({
+    required this.onTogglePlayback,
+    required this.playing,
+    required this.matte,
+    required this.onToggleMatte,
+    required this.mono,
+    required this.onToggleMono,
+    required this.immersive,
+    required this.onToggleImmersive,
+    required this.infoOpen,
+    required this.onToggleInfo,
+    required this.isFullscreen,
+    required this.onToggleFullscreen,
+    required this.onClose,
+  });
+
+  final VoidCallback onTogglePlayback;
+  final bool playing;
+  final bool matte;
+  final VoidCallback onToggleMatte;
+  final bool mono;
+  final VoidCallback onToggleMono;
+  final bool immersive;
+  final VoidCallback onToggleImmersive;
+  final bool infoOpen;
+  final VoidCallback onToggleInfo;
+  final bool isFullscreen;
+  final VoidCallback onToggleFullscreen;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    return FrostedSurface(
+      borderRadius: const BorderRadius.all(Radius.circular(999)),
+      blur: 16,
+      tint: const Color(0xAD0C0C0F),
+      borderColor: KanalibColors.ink.withValues(alpha: 0.14),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+      boxShadow: const <BoxShadow>[
+        BoxShadow(
+          color: Color(0x7A000000),
+          blurRadius: 38,
+          offset: Offset(0, 12),
+        ),
+      ],
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          _ToolButton(
+            key: const ValueKey<String>('detail-slideshow-toggle'),
+            tooltip: playing ? '暂停放映（P）' : '自动放映（P）',
+            active: playing,
+            onPressed: onTogglePlayback,
+            icon: Icon(
+              playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              size: 16,
+            ),
+          ),
+          _ToolButton(
+            key: const ValueKey<String>('detail-matte-toggle'),
+            tooltip: matte ? '退出留白画框（M）' : '留白画框（M）',
+            active: matte,
+            onPressed: onToggleMatte,
+            icon: _MatteGlyph(
+              color: matte
+                  ? KanalibColors.accent
+                  : KanalibColors.ink.withValues(alpha: 0.8),
+            ),
+          ),
+          _ToolButton(
+            key: const ValueKey<String>('detail-mono-toggle'),
+            tooltip: mono ? '恢复彩色（N）' : '单色预览（N）',
+            active: mono,
+            onPressed: onToggleMono,
+            icon: const Icon(Icons.contrast_rounded, size: 16),
+          ),
+          _ToolButton(
+            key: const ValueKey<String>('detail-immersive-toggle'),
+            tooltip: '沉浸模式（H）',
+            active: immersive,
+            onPressed: onToggleImmersive,
+            icon: const Icon(Icons.visibility_outlined, size: 16),
+          ),
+          Container(
+            width: 1,
+            height: 18,
+            margin: const EdgeInsets.symmetric(horizontal: 3),
+            color: KanalibColors.ink.withValues(alpha: 0.14),
+          ),
+          _ToolButton(
+            key: const ValueKey<String>('detail-info-toggle'),
+            tooltip: infoOpen ? '收起信息（I）' : '显示信息（I）',
+            active: infoOpen,
+            onPressed: onToggleInfo,
+            icon: const Icon(Icons.info_outline_rounded, size: 18),
+          ),
+          _ToolButton(
+            key: const ValueKey<String>('detail-fullscreen-toggle'),
+            tooltip: '全屏（F）',
+            onPressed: onToggleFullscreen,
+            icon: Icon(
+              isFullscreen
+                  ? Icons.fullscreen_exit_rounded
+                  : Icons.fullscreen_rounded,
+              size: 18,
+            ),
+          ),
+          _ToolButton(
+            key: const ValueKey<String>('detail-close'),
+            tooltip: '返回列表（Esc）',
+            onPressed: onClose,
+            icon: const Icon(Icons.close_rounded, size: 18),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ToolButton extends StatelessWidget {
+  const _ToolButton({
+    super.key,
+    required this.tooltip,
+    required this.onPressed,
+    required this.icon,
+    this.active = false,
+  });
+
+  final String tooltip;
+  final VoidCallback onPressed;
+  final Widget icon;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final foreground = active
+        ? KanalibColors.accent
+        : KanalibColors.ink.withValues(alpha: 0.8);
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      padding: EdgeInsets.zero,
+      visualDensity: VisualDensity.compact,
+      constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+      style: IconButton.styleFrom(
+        foregroundColor: foreground,
+        backgroundColor: active
+            ? KanalibColors.accent.withValues(alpha: 0.16)
+            : Colors.transparent,
+        hoverColor: KanalibColors.ink.withValues(alpha: 0.14),
+        shape: const CircleBorder(),
+      ),
+      icon: IconTheme(
+        data: IconThemeData(color: foreground, size: 18),
+        child: icon,
+      ),
+    );
+  }
+}
+
+class _MatteGlyph extends StatelessWidget {
+  const _MatteGlyph({required this.color});
+
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: const Size(16, 16),
+      painter: _MatteGlyphPainter(color),
+    );
+  }
+}
+
+class _MatteGlyphPainter extends CustomPainter {
+  const _MatteGlyphPainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..color = color;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(1, 1, 14, 14),
+        const Radius.circular(1.5),
+      ),
+      paint,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(4.5, 4.5, 7, 7),
+        const Radius.circular(0.8),
+      ),
+      paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _MatteGlyphPainter oldDelegate) =>
+      oldDelegate.color != color;
+}
+
+class _EdgeButton extends StatelessWidget {
+  const _EdgeButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return FrostedSurface(
+      borderRadius: const BorderRadius.all(Radius.circular(999)),
+      blur: 12,
+      tint: const Color(0x8F0C0C10),
+      borderColor: KanalibColors.ink.withValues(alpha: 0.16),
+      boxShadow: const <BoxShadow>[
+        BoxShadow(
+          color: Color(0x6B000000),
+          blurRadius: 30,
+          offset: Offset(0, 10),
+        ),
+      ],
+      child: IconButton(
+        tooltip: tooltip,
+        onPressed: onPressed,
+        padding: const EdgeInsets.all(10),
+        constraints: const BoxConstraints.tightFor(width: 46, height: 46),
+        style: IconButton.styleFrom(
+          foregroundColor: KanalibColors.ink.withValues(alpha: 0.88),
+          hoverColor: KanalibColors.ink.withValues(alpha: 0.10),
+          shape: const CircleBorder(),
+        ),
+        icon: Icon(icon, size: 22),
       ),
     );
   }
@@ -225,10 +795,12 @@ class _DetailImage extends StatefulWidget {
     super.key,
     required this.zoomController,
     required this.item,
+    required this.mono,
   });
 
   final _DetailZoomController zoomController;
   final WallItemDto item;
+  final bool mono;
 
   @override
   State<_DetailImage> createState() => _DetailImageState();
@@ -467,7 +1039,7 @@ class _DetailImageState extends State<_DetailImage> {
       widget.item.thumb512,
       widget.item.thumb256,
     ]);
-    return Image.file(
+    final image = Image.file(
       File(path),
       fit: BoxFit.contain,
       filterQuality: FilterQuality.high,
@@ -479,13 +1051,16 @@ class _DetailImageState extends State<_DetailImage> {
       errorBuilder: (context, error, stack) =>
           _DetailError(path: widget.item.path),
     );
+    if (!widget.mono) return image;
+    return ColorFiltered(colorFilter: _monoFilter, child: image);
   }
 }
 
 class _AmbientBackdrop extends StatelessWidget {
-  const _AmbientBackdrop({required this.item});
+  const _AmbientBackdrop({required this.item, required this.mono});
 
   final WallItemDto item;
+  final bool mono;
 
   @override
   Widget build(BuildContext context) {
@@ -495,6 +1070,13 @@ class _AmbientBackdrop extends StatelessWidget {
       item.path,
     ]);
     if (source.isEmpty) return const SizedBox.shrink();
+    final image = Image.file(
+      File(source),
+      fit: BoxFit.cover,
+      filterQuality: FilterQuality.low,
+      errorBuilder: (context, error, stack) =>
+          const ColoredBox(color: KanalibColors.canvas),
+    );
     return IgnorePointer(
       child: ImageFiltered(
         imageFilter: ui.ImageFilter.blur(sigmaX: 48, sigmaY: 48),
@@ -502,13 +1084,9 @@ class _AmbientBackdrop extends StatelessWidget {
           scale: 1.08,
           child: Opacity(
             opacity: 0.34,
-            child: Image.file(
-              File(source),
-              fit: BoxFit.cover,
-              filterQuality: FilterQuality.low,
-              errorBuilder: (context, error, stack) =>
-                  const ColoredBox(color: KanalibColors.canvas),
-            ),
+            child: mono
+                ? ColorFiltered(colorFilter: _monoFilter, child: image)
+                : image,
           ),
         ),
       ),
@@ -532,257 +1110,6 @@ class _DetailScrim extends StatelessWidget {
           ],
           stops: <double>[0, 0.62, 1],
         ),
-      ),
-    );
-  }
-}
-
-class _TopBar extends StatelessWidget {
-  const _TopBar({
-    required this.item,
-    required this.title,
-    required this.indexLabel,
-    required this.onClose,
-    required this.onFavorite,
-    required this.onStar,
-    required this.onResetZoom,
-    required this.onOpenExternally,
-    required this.onRevealInExplorer,
-    required this.onToggleInspector,
-    required this.onTrash,
-    required this.playing,
-    required this.onTogglePlayback,
-    required this.isFullscreen,
-    required this.onToggleFullscreen,
-  });
-
-  final WallItemDto item;
-  final String title;
-  final String indexLabel;
-  final VoidCallback onClose;
-  final VoidCallback onFavorite;
-  final ValueChanged<int> onStar;
-  final VoidCallback onResetZoom;
-  final VoidCallback onOpenExternally;
-  final VoidCallback onRevealInExplorer;
-  final VoidCallback onToggleInspector;
-  final VoidCallback onTrash;
-  final bool playing;
-  final VoidCallback onTogglePlayback;
-  final bool isFullscreen;
-  final VoidCallback onToggleFullscreen;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1180),
-        child: FrostedSurface(
-          borderRadius: const BorderRadius.all(Radius.circular(18)),
-          blur: 22,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          boxShadow: const <BoxShadow>[
-            BoxShadow(
-              color: Color(0x77000000),
-              blurRadius: 38,
-              offset: Offset(0, 12),
-            ),
-          ],
-          child: Row(
-            children: <Widget>[
-              _BarIcon(
-                icon: Icons.arrow_back_rounded,
-                tooltip: '返回  Esc',
-                onPressed: onClose,
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: KanalibColors.ink,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 1),
-                    Text(
-                      '$indexLabel   ·   ${item.width}×${item.height}'
-                      '${item.rating.isEmpty ? '' : '   ·   ${KanalibColors.ratingLabel(item.rating)}'}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: KanalibColors.muted,
-                        fontSize: 10.5,
-                        fontFeatures: <ui.FontFeature>[
-                          ui.FontFeature.tabularFigures(),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              _BarIcon(
-                key: const ValueKey<String>('detail-slideshow-toggle'),
-                icon: playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                tooltip: playing ? '暂停放映' : '自动放映（每 4 秒）',
-                color: playing ? KanalibColors.accent : KanalibColors.ink,
-                onPressed: onTogglePlayback,
-              ),
-              _BarIcon(
-                key: const ValueKey<String>('detail-fullscreen-toggle'),
-                icon: isFullscreen
-                    ? Icons.fullscreen_exit_rounded
-                    : Icons.fullscreen_rounded,
-                tooltip: isFullscreen ? '退出全屏' : '全屏',
-                onPressed: onToggleFullscreen,
-              ),
-              _BarIcon(
-                icon: Icons.zoom_out_map_rounded,
-                tooltip: '缩放复位  0',
-                onPressed: onResetZoom,
-              ),
-              _BarIcon(
-                icon: item.favorite
-                    ? Icons.favorite_rounded
-                    : Icons.favorite_border_rounded,
-                tooltip: '收藏  F',
-                color: item.favorite
-                    ? KanalibColors.favorite
-                    : KanalibColors.ink,
-                onPressed: onFavorite,
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: List<Widget>.generate(5, (index) {
-                    final star = index + 1;
-                    return IconButton(
-                      tooltip: '$star 星',
-                      visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(
-                        minWidth: 25,
-                        minHeight: 30,
-                      ),
-                      onPressed: () => onStar(star),
-                      icon: Icon(
-                        star <= item.star
-                            ? Icons.star_rounded
-                            : Icons.star_border_rounded,
-                        size: 17,
-                        color: star <= item.star
-                            ? KanalibColors.star
-                            : KanalibColors.muted,
-                      ),
-                    );
-                  }),
-                ),
-              ),
-              Container(
-                width: 1,
-                height: 22,
-                margin: const EdgeInsets.symmetric(horizontal: 5),
-                color: KanalibColors.hairline,
-              ),
-              _BarIcon(
-                icon: Icons.open_in_new_rounded,
-                tooltip: '用默认应用打开',
-                onPressed: onOpenExternally,
-              ),
-              _BarIcon(
-                icon: Icons.folder_open_rounded,
-                tooltip: '在资源管理器中显示',
-                onPressed: onRevealInExplorer,
-              ),
-              _BarIcon(
-                icon: Icons.tune_rounded,
-                tooltip: '信息检查器  I',
-                onPressed: onToggleInspector,
-              ),
-              _BarIcon(
-                icon: Icons.delete_outline_rounded,
-                tooltip: '移入回收站',
-                color: KanalibColors.favorite,
-                onPressed: onTrash,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _BarIcon extends StatelessWidget {
-  const _BarIcon({
-    super.key,
-    required this.icon,
-    required this.tooltip,
-    required this.onPressed,
-    this.color = KanalibColors.ink,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onPressed;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return IconButton(
-      tooltip: tooltip,
-      visualDensity: VisualDensity.compact,
-      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-      padding: EdgeInsets.zero,
-      style: IconButton.styleFrom(
-        foregroundColor: color,
-        hoverColor: KanalibColors.ink.withValues(alpha: 0.08),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-      onPressed: onPressed,
-      icon: Icon(icon, size: 18),
-    );
-  }
-}
-
-class _EdgeButton extends StatelessWidget {
-  const _EdgeButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onPressed,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return FrostedSurface(
-      borderRadius: const BorderRadius.all(Radius.circular(999)),
-      blur: 16,
-      boxShadow: const <BoxShadow>[
-        BoxShadow(
-          color: Color(0x66000000),
-          blurRadius: 24,
-          offset: Offset(0, 8),
-        ),
-      ],
-      child: IconButton(
-        tooltip: tooltip,
-        onPressed: onPressed,
-        padding: const EdgeInsets.all(10),
-        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-        icon: Icon(icon, size: 26, color: KanalibColors.ink),
       ),
     );
   }
@@ -821,9 +1148,4 @@ class _DetailError extends StatelessWidget {
       ),
     );
   }
-}
-
-String _fileName(String path) {
-  final parts = path.split(RegExp(r'[\\/]'));
-  return parts.isEmpty ? path : parts.last;
 }

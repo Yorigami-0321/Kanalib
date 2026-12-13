@@ -2,15 +2,18 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
+/// Shared inspector width; floating chrome offsets derive from this.
+const double kInspectorWidth = 300;
+
 /// The dark gallery palette shared by the wall and detail views.
 abstract final class KanalibColors {
-  static const canvas = Color(0xFF0D0D0F);
-  static const surface = Color(0xFF16161A);
-  static const elevated = Color(0xFF1F1F26);
-  static const hairline = Color(0xFF2B2B34);
-  static const ink = Color(0xFFF2F2F5);
-  static const muted = Color(0xFF9898A3);
-  static const accent = Color(0xFF7C9CFF);
+  static const canvas = Color(0xFF070707);
+  static const surface = Color(0xFF0C0C0C);
+  static const elevated = Color(0xFF161616);
+  static const hairline = Color(0x14F7F4EE);
+  static const ink = Color(0xFFF7F4EE);
+  static const muted = Color(0x8CF7F4EE);
+  static const accent = Color(0xFF8F8F92);
   static const favorite = Color(0xFFF46B7A);
   static const favoriteRose = favorite;
   static const star = Color(0xFFF5C451);
@@ -22,7 +25,7 @@ abstract final class KanalibColors {
   static const ratingE = Color(0xFFF46B7A);
 
   /// Hairline against the obsidian canvas, used inside frosted surfaces.
-  static const hairlineStrong = Color(0xFF3A3A45);
+  static const hairlineStrong = Color(0x1FF7F4EE);
 
   static Color rating(String value) {
     switch (value.trim().toUpperCase()) {
@@ -59,8 +62,8 @@ class FrostedSurface extends StatelessWidget {
     this.borderRadius = const BorderRadius.all(Radius.circular(16)),
     this.blur = 18,
     this.padding,
-    this.tint = const Color(0xB816161A),
-    this.borderColor = const Color(0x332B2B34),
+    this.tint = const Color(0xB80C0C0C),
+    this.borderColor = const Color(0x1AF7F4EE),
     this.boxShadow,
   });
 
@@ -151,7 +154,7 @@ ThemeData buildKanalibTheme() {
       fontWeight: FontWeight.w600,
     ),
     bodyLarge: TextStyle(color: KanalibColors.ink, fontSize: 15, height: 1.45),
-    bodyMedium: TextStyle(color: Color(0xFFD5D5DD), fontSize: 13, height: 1.45),
+    bodyMedium: TextStyle(color: KanalibColors.ink, fontSize: 13, height: 1.45),
     bodySmall: TextStyle(color: KanalibColors.muted, fontSize: 12, height: 1.4),
     labelLarge: TextStyle(
       color: KanalibColors.ink,

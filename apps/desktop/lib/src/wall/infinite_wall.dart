@@ -20,6 +20,29 @@ typedef WallItemOverlayBuilder = Widget? Function(
   TileRect rect,
 );
 
+const ColorFilter _monoFilter = ColorFilter.matrix(<double>[
+  0.2126,
+  0.7152,
+  0.0722,
+  0,
+  0,
+  0.2126,
+  0.7152,
+  0.0722,
+  0,
+  0,
+  0.2126,
+  0.7152,
+  0.0722,
+  0,
+  0,
+  0,
+  0,
+  0,
+  1,
+  0,
+]);
+
 /// Shell-owned handle for hit-testing the currently mounted wall.
 class WallHitTester {
   InfiniteWallWidgetState? _state;
@@ -59,6 +82,7 @@ class InfiniteWallWidget extends StatefulWidget {
     this.worldSeed = 7,
     this.openOnSingleClick = false,
     this.tagCounts = const <String, int>{},
+    this.mono = false,
   });
 
   final List<WallItemDto> items;
@@ -79,6 +103,7 @@ class InfiniteWallWidget extends StatefulWidget {
 
   /// When true a single click opens detail; otherwise it only selects.
   final bool openOnSingleClick;
+  final bool mono;
 
   @override
   State<InfiniteWallWidget> createState() => InfiniteWallWidgetState();
@@ -758,6 +783,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
                         infinite: _useInfinite,
                         worldSeed: widget.worldSeed,
                         tagCounts: widget.tagCounts,
+                        mono: widget.mono,
                       ),
                       size: Size.infinite,
                     ),
@@ -1094,12 +1120,9 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     final sh = math.min(ih, rect.h / scale);
     final src = Rect.fromLTWH((iw - sw) / 2, (ih - sh) / 2, sw, sh);
     final dst = Rect.fromLTWH(rect.x, rect.y, rect.w, rect.h);
-    canvas.drawImageRect(
-      image,
-      src,
-      dst,
-      Paint()..filterQuality = FilterQuality.medium,
-    );
+    final paint = Paint()..filterQuality = FilterQuality.medium;
+    if (widget.mono) paint.colorFilter = _monoFilter;
+    canvas.drawImageRect(image, src, dst, paint);
   }
 
   void _paintCardInfo(Canvas canvas, TileRect rect, WallItemDto item) {
@@ -1403,6 +1426,7 @@ class _WallPainter extends CustomPainter {
     required this.infinite,
     required this.worldSeed,
     required this.tagCounts,
+    required this.mono,
   }) : super(repaint: repaint);
 
   final InfiniteWallWidgetState state;
@@ -1412,6 +1436,7 @@ class _WallPainter extends CustomPainter {
   final bool infinite;
   final int worldSeed;
   final Map<String, int> tagCounts;
+  final bool mono;
 
   @override
   void paint(Canvas canvas, Size size) =>
@@ -1426,6 +1451,7 @@ class _WallPainter extends CustomPainter {
         infinite != oldDelegate.infinite ||
         worldSeed != oldDelegate.worldSeed ||
         !identical(tagCounts, oldDelegate.tagCounts) ||
+        mono != oldDelegate.mono ||
         viewport != oldDelegate.viewport;
   }
 }
