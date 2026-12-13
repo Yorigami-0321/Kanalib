@@ -96,7 +96,11 @@ class WallImagePool extends ChangeNotifier {
   ///
   /// Missing desired tiers are queued in the background, so zooming can switch
   /// tiers without ever flashing a blank tile.
-  ui.Image? getBestAvailable(WallItemDto item, String tier) {
+  ui.Image? getBestAvailable(
+    WallItemDto item,
+    String tier, {
+    bool request = true,
+  }) {
     final exactKey = _keyFor(item, tier);
     final exact = _touch(exactKey);
     if (exact != null) return exact;
@@ -105,11 +109,11 @@ class WallImagePool extends ChangeNotifier {
       final fallbackKey = _keyFor(item, fallback);
       final image = _touch(fallbackKey);
       if (image != null) {
-        _ensureLoaded(item, tier);
+        if (request) _ensureLoaded(item, tier);
         return image;
       }
     }
-    _ensureLoaded(item, tier);
+    if (request) _ensureLoaded(item, tier);
     return null;
   }
 

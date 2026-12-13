@@ -378,6 +378,10 @@ class AppController extends ChangeNotifier {
     await _reloadFirstPage();
   }
 
+  /// Re-runs the first page query after an empty/error wall so the recovery
+  /// CTA can recover in place without restarting the app.
+  Future<void> retryLoad() => _reloadFirstPage();
+
   Future<void> setSort(SortMode mode, {bool? ascending}) async {
     _sortMode = mode;
     _ascending = ascending ?? mode.defaultAscending;

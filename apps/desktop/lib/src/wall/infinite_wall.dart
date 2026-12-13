@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../rust/api/types.dart';
 import '../theme/kanalib_theme.dart';
+import '../views/web_parity_format.dart';
 import 'camera_controller.dart';
 import 'image_pool.dart';
 import 'world_layout.dart';
@@ -84,6 +85,15 @@ class InfiniteWallWidget extends StatefulWidget {
     this.openOnSingleClick = false,
     this.tagCounts = const <String, int>{},
     this.mono = false,
+    this.suspended = false,
+    this.sidebarWidth = 0,
+    this.rootsEmpty = false,
+    this.filterActive = false,
+    this.errorMessage,
+    this.onAddFolder,
+    this.onOpenSettings,
+    this.onClearFilters,
+    this.onRetry,
   });
 
   final List<WallItemDto> items;
@@ -106,6 +116,20 @@ class InfiniteWallWidget extends StatefulWidget {
   final bool openOnSingleClick;
   final bool mono;
 
+  /// While true (detail is covering the wall) the zoom tier is frozen and no
+  /// new decodes are requested from [imagePool].
+  final bool suspended;
+
+  /// Width of the shell sidebar so focused cards/tooltips stay clear of it.
+  final double sidebarWidth;
+  final bool rootsEmpty;
+  final bool filterActive;
+  final String? errorMessage;
+  final VoidCallback? onAddFolder;
+  final VoidCallback? onOpenSettings;
+  final VoidCallback? onClearFilters;
+  final VoidCallback? onRetry;
+
   @override
   State<InfiniteWallWidget> createState() => InfiniteWallWidgetState();
 }
@@ -118,7 +142,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
   static const Duration _doubleClickWindow = Duration(milliseconds: 400);
   static const double _dragTolerance = 6;
   static const double _doubleClickDragTolerance = 12;
-  static const double _sidebarInset = 156;
+  static const int _infiniteLoadCap = 240;
 
   final ValueNotifier<_HoverInfo?> _hover = ValueNotifier<_HoverInfo?>(null);
   final FocusNode _focusNode = FocusNode(debugLabel: 'kanalib-wall');
@@ -177,7 +201,6 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
 
   static final RegExp _underscores = RegExp(r'_+');
   static final RegExp _whitespace = RegExp(r'\s+');
-  static final RegExp _pathSeparators = RegExp(r'[\\/]');
   static const List<String> _tagPriority = <String>[
     'character',
     'copyright',
@@ -191,6 +214,10 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
   bool _ownsTicker = false;
   bool _showGestureHint = true;
   Timer? _gestureHintTimer;
+
+  bool _trackpadActive = false;
+  double _trackpadScale = 1;
+  String? _frozenTier;
 
   String? _focusedCellKey;
   WallItemDto? _focusedItem;
@@ -209,6 +236,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
       _screenRect(tile, _size),
       _size,
       progress: _focusAnimation.value,
+      leftInset: _leftInset,
     ).rect;
   }
 
@@ -249,6 +277,13 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
       _attachTickerIfNeeded();
       widget.controller.addListener(_onCameraChanged);
     }
+    if (oldWidget.suspended != widget.suspended) {
+      if (widget.suspended) {
+        _frozenTier = quantizeTier(widget.controller.zoom);
+      } else {
+        _frozenTier = null;
+      }
+    }
     final itemsChanged =
         !identical(oldWidget.items, widget.items) ||
         oldWidget.items.length != widget.items.length;
@@ -260,9 +295,16 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
       _metaTagCounts = widget.tagCounts;
     }
     if (itemsChanged) {
-      _cellCache.clear();
-      _cellSpecKey = '';
-      _cellItems = null;
+      final appendOnly =
+          _useInfinite &&
+          _isAppendOnly(oldWidget.items, widget.items);
+      if (appendOnly) {
+        _cellItems = widget.items;
+      } else {
+        _cellCache.clear();
+        _cellSpecKey = '';
+        _cellItems = null;
+      }
       _geometryItems = null;
       _geometryLength = -1;
       widget.controller.configure(
@@ -280,6 +322,15 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
         _focusController.value = 0;
       }
     }
+  }
+
+  /// True when [next] only appends tiles after [previous] without reordering.
+  bool _isAppendOnly(List<WallItemDto> previous, List<WallItemDto> next) {
+    if (next.length <= previous.length) return false;
+    for (var index = 0; index < previous.length; index += 1) {
+      if (previous[index].path != next[index].path) return false;
+    }
+    return true;
   }
 
   @override
@@ -315,6 +366,8 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
 
   void _maybeLoadMore() {
     if (!mounted || _size.isEmpty || !widget.hasMore) return;
+    if (widget.suspended) return;
+    if (_useInfinite && widget.items.length >= _infiniteLoadCap) return;
     final now = DateTime.now();
     final throttled =
         _lastLoadLength == widget.items.length &&
@@ -338,6 +391,10 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
   }
 
   bool get _useInfinite => widget.infinite && widget.items.length >= 8;
+
+  /// Safe left inset so focused cards, summaries and tooltips never sit under
+  /// the 156px sidebar.
+  double get _leftInset => math.max(0.0, widget.sidebarWidth) + 16;
 
   _WallModel _modelFor(Size size) {
     final controller = widget.controller;
@@ -367,7 +424,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
         gap: WallCameraDefaults.gap,
       );
       final specKey =
-          '${spec.seed}|${spec.cellWidth}|${spec.cellHeight}|${spec.items.length}|';
+          '${spec.seed}|${spec.cellWidth}|${spec.cellHeight}|';
       if (!identical(_cellItems, widget.items) || _cellSpecKey != specKey) {
         _cellCache.clear();
         _cellItems = widget.items;
@@ -389,7 +446,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
       viewport: size,
       infinite: false,
       origin: Offset.zero,
-      leftInset: _sidebarInset,
+      leftInset: _leftInset,
     );
     final worldWidth = math.max(1180.0, size.width * 1.28);
     if (!identical(_geometryItems, widget.items) ||
@@ -413,7 +470,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
       worldSize: Size(worldWidth, _geometry.height),
       infinite: false,
       origin: Offset.zero,
-      leftInset: _sidebarInset,
+      leftInset: _leftInset,
     );
     final zoom = controller.zoom;
     final view = TileRect(
@@ -467,7 +524,12 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     final focusValue = _focusAnimation.value;
     if (focused != null && focusValue > 0.01) {
       final base = _screenRect(focused, size);
-      final lifted = focusCardTransform(base, size, progress: focusValue).rect;
+      final lifted = focusCardTransform(
+        base,
+        size,
+        progress: focusValue,
+        leftInset: _leftInset,
+      ).rect;
       if (lifted.contains(local.dx, local.dy)) {
         return _TileHit(focused, lifted);
       }
@@ -523,7 +585,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     _focusedItem = tile.item;
     _focusedTile = tile;
     if (changed) _summaryVisible = false;
-    widget.controller.focusOnRect(tile.rect);
+    widget.controller.focusOnRect(tile.rect, leftInset: _leftInset);
     _focusController.forward(from: changed ? 0 : _focusController.value);
     setState(() {});
   }
@@ -709,6 +771,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     _focusNode.requestFocus();
     final delta = event.scrollDelta;
     if (delta.dx.abs() < 0.01 && delta.dy.abs() < 0.01) return;
+    _exitFocus();
     final control =
         HardwareKeyboard.instance.isControlPressed ||
         HardwareKeyboard.instance.isMetaPressed;
@@ -719,6 +782,35 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     }
     final shift = HardwareKeyboard.instance.isShiftPressed;
     widget.controller.panBy(shift ? Offset(delta.dy + delta.dx, 0) : delta);
+  }
+
+  void _onPointerPanZoomStart(PointerPanZoomStartEvent event) {
+    _focusNode.requestFocus();
+    _trackpadActive = true;
+    _trackpadScale = 1;
+    _hover.value = null;
+    _exitFocus();
+  }
+
+  void _onPointerPanZoomUpdate(PointerPanZoomUpdateEvent event) {
+    if (!_trackpadActive) return;
+    final pan = event.localPanDelta;
+    if (pan.dx.abs() > 0.01 || pan.dy.abs() > 0.01) {
+      widget.controller.panBy(pan);
+    }
+    final scale = event.scale;
+    if (scale.isFinite && scale > 0) {
+      final factor = scale / _trackpadScale;
+      _trackpadScale = scale;
+      if ((factor - 1).abs() > 0.001) {
+        widget.controller.zoomAt(event.localPosition, factor);
+      }
+    }
+  }
+
+  void _onPointerPanZoomEnd(PointerPanZoomEndEvent event) {
+    _trackpadActive = false;
+    _trackpadScale = 1;
   }
 
   void _onHover(PointerHoverEvent event) {
@@ -736,10 +828,13 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
     final key = event.logicalKey;
     final controller = widget.controller;
     if (key == LogicalKeyboardKey.escape) {
+      if (event is! KeyDownEvent) return KeyEventResult.handled;
       _hover.value = null;
       if (_focusedCellKey != null) {
         _exitFocus();
@@ -748,11 +843,13 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
       return KeyEventResult.ignored;
     }
     if (key == LogicalKeyboardKey.space) {
+      if (event is! KeyDownEvent) return KeyEventResult.handled;
       _toggleSummary();
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter) {
+      if (event is! KeyDownEvent) return KeyEventResult.handled;
       _openKeyboardSelection();
       return KeyEventResult.handled;
     }
@@ -762,25 +859,34 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     if (control &&
         (key == LogicalKeyboardKey.digit0 ||
             key == LogicalKeyboardKey.numpad0)) {
+      if (event is! KeyDownEvent) return KeyEventResult.handled;
       controller.zoomReset();
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.equal ||
         key == LogicalKeyboardKey.add ||
         key == LogicalKeyboardKey.numpadAdd) {
+      if (event is! KeyDownEvent) return KeyEventResult.handled;
+      _exitFocus();
       controller.zoomBy(1.15);
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.minus ||
         key == LogicalKeyboardKey.numpadSubtract) {
+      if (event is! KeyDownEvent) return KeyEventResult.handled;
+      _exitFocus();
       controller.zoomBy(1 / 1.15);
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.home) {
+      if (event is! KeyDownEvent) return KeyEventResult.handled;
+      _exitFocus();
       controller.goHome();
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.keyR) {
+      if (event is! KeyDownEvent) return KeyEventResult.handled;
+      _exitFocus();
       controller.jumpRandom(
         widget.worldSeed ^ DateTime.now().millisecondsSinceEpoch,
       );
@@ -788,18 +894,22 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     }
     const pan = 120.0;
     if (key == LogicalKeyboardKey.arrowLeft) {
+      _exitFocus();
       controller.panBy(const Offset(-pan, 0));
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowRight) {
+      _exitFocus();
       controller.panBy(const Offset(pan, 0));
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowUp) {
+      _exitFocus();
       controller.panBy(const Offset(0, -pan));
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowDown) {
+      _exitFocus();
       controller.panBy(const Offset(0, pan));
       return KeyEventResult.handled;
     }
@@ -885,6 +995,9 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
                   onPointerUp: _onPointerUp,
                   onPointerCancel: _onPointerCancel,
                   onPointerSignal: _onPointerSignal,
+                  onPointerPanZoomStart: _onPointerPanZoomStart,
+                  onPointerPanZoomUpdate: _onPointerPanZoomUpdate,
+                  onPointerPanZoomEnd: _onPointerPanZoomEnd,
                   child: RepaintBoundary(
                     child: CustomPaint(
                       painter: _WallPainter(
@@ -892,7 +1005,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
                         repaint: repaint,
                         viewport: viewport,
                         items: widget.items,
-                        selectedPath: widget.selectedPath,
+                        focusedCellKey: _focusedCellKey,
                         infinite: _useInfinite,
                         worldSeed: widget.worldSeed,
                         tagCounts: widget.tagCounts,
@@ -932,7 +1045,15 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
               ),
             _buildFocusOverlay(model),
             if (widget.items.isEmpty)
-              const IgnorePointer(child: _EmptyWall())
+              _EmptyWall(
+                rootsEmpty: widget.rootsEmpty,
+                filterActive: widget.filterActive,
+                errorMessage: widget.errorMessage,
+                onAddFolder: widget.onAddFolder,
+                onOpenSettings: widget.onOpenSettings,
+                onClearFilters: widget.onClearFilters,
+                onRetry: widget.onRetry,
+              )
             else if (model.tiles.isEmpty)
               const IgnorePointer(child: _EmptyWall(hint: '正在计算可见卡片…')),
             if (widget.items.isNotEmpty)
@@ -969,13 +1090,15 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
           _screenRect(tile, _size),
           _size,
           progress: progress,
+          leftInset: _leftInset,
         ).rect;
         if (_summaryVisible && progress > 0.72) {
           return _summaryOverlay(tile, rect);
         }
         if (progress < 0.78) return const SizedBox.shrink();
+        final minLeft = math.max(8.0, _leftInset);
         final left = (rect.right - 38)
-            .clamp(8.0, math.max(8.0, _size.width - 38))
+            .clamp(minLeft, math.max(minLeft, _size.width - 38))
             .toDouble();
         final top = (rect.y + 10)
             .clamp(8.0, math.max(8.0, _size.height - 38))
@@ -996,7 +1119,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
 
   Widget _summaryOverlay(LaidTile tile, TileRect rect) {
     final item = tile.item;
-    final title = _displayTitle(item);
+    final title = _wallTitle(item);
     final inline = rect.w >= 240 && rect.h >= 190;
     if (inline) {
       return Positioned(
@@ -1011,7 +1134,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
             borderRadius: const BorderRadius.all(Radius.circular(12)),
             blur: 18,
             tint: const Color(0xD90D0D11),
-            borderColor: const Color(0x668B6CFF),
+      borderColor: KanalibColors.hairlineStrong,
             boxShadow: const <BoxShadow>[
               BoxShadow(
                 color: Color(0x99000000),
@@ -1031,8 +1154,9 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
       );
     }
     const width = 292.0;
+    final minLeft = math.max(12.0, _leftInset);
     final left = (rect.centerX - width / 2)
-        .clamp(12.0, math.max(12.0, _size.width - width - 12))
+        .clamp(minLeft, math.max(minLeft, _size.width - width - 12))
         .toDouble();
     final top = (rect.bottom + 10)
         .clamp(12.0, math.max(12.0, _size.height - 190))
@@ -1047,7 +1171,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
         borderRadius: const BorderRadius.all(Radius.circular(12)),
         blur: 20,
         tint: const Color(0xF20D0D11),
-        borderColor: const Color(0x668B6CFF),
+        borderColor: KanalibColors.hairlineStrong,
         boxShadow: const <BoxShadow>[
           BoxShadow(
             color: Color(0x99000000),
@@ -1082,16 +1206,17 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
 
     final controller = widget.controller;
     final zoom = controller.zoom;
-    final selectedPath = widget.selectedPath;
-    final hoverTile = _hover.value?.tile;
     final viewport = Offset.zero & size;
     final focusedTile = _findFocusedTile(model);
     final focusValue = _focusAnimation.value;
+    final tier = _frozenTier ?? quantizeTier(zoom);
+    final request = !widget.suspended;
     final focused = focusedTile != null && focusValue > 0.001
         ? focusCardTransform(
             _screenRect(focusedTile, size),
             size,
             progress: focusValue,
+            leftInset: _leftInset,
           )
         : null;
     for (final tile in model.tiles) {
@@ -1119,8 +1244,11 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
       );
       canvas.drawRRect(rrect, _cardPaint..color = KanalibColors.elevated);
 
-      final tier = quantizeTier(zoom);
-      final image = widget.imagePool.getBestAvailable(item, tier);
+      final image = widget.imagePool.getBestAvailable(
+        item,
+        tier,
+        request: request,
+      );
       if (image != null && image.width > 0 && image.height > 0) {
         canvas.save();
         canvas.clipRRect(rrect);
@@ -1133,16 +1261,14 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
         _hairlinePaint..color = KanalibColors.hairline.withValues(alpha: 0.55),
       );
 
-      final isSelected = selectedPath != null && selectedPath == item.path;
-      final isHovered = hoverTile?.cellKey == tile.cellKey;
-      if (isSelected || isHovered) {
+      final isSelected =
+          _focusedCellKey != null && _focusedCellKey == tile.cellKey;
+      if (isSelected) {
         canvas.drawRRect(
           rrect.deflate(1),
           _selectionPaint
-            ..strokeWidth = isSelected ? 2 : 1.4
-            ..color = isSelected
-                ? KanalibColors.accent
-                : KanalibColors.ink.withValues(alpha: 0.55),
+            ..strokeWidth = 2
+            ..color = KanalibColors.accent,
         );
       }
 
@@ -1198,8 +1324,14 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     canvas.drawRRect(rrect, _cardPaint..color = KanalibColors.elevated);
     canvas.save();
     canvas.clipRRect(rrect);
-    final tier = quantizeTier(widget.controller.zoom * focused.scale);
-    final image = widget.imagePool.getBestAvailable(tile.item, tier);
+    final tier =
+        _frozenTier ??
+        quantizeTier(widget.controller.zoom * focused.scale);
+    final image = widget.imagePool.getBestAvailable(
+      tile.item,
+      tier,
+      request: !widget.suspended,
+    );
     if (image != null && image.width > 0 && image.height > 0) {
       _drawCover(canvas, image, rect);
     }
@@ -1266,7 +1398,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     }
     final meta = _CardMeta(
       chipLabel: _buildChipLabel(item),
-      title: _displayTitle(item),
+      title: _wallTitle(item),
       favorite: item.favorite,
       star: item.star,
     );
@@ -1441,16 +1573,24 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     return (value.isEmpty ? name : value).toUpperCase();
   }
 
-  String _displayTitle(WallItemDto item) {
+  /// Web hero title when tags provide one, otherwise the desktop item title so
+  /// cards never fall back to opaque hash filenames.
+  String _wallTitle(WallItemDto item) {
+    final hasHeroTag = item.tags.any((tag) {
+      final category = tag.manual ? 'manual' : tag.category;
+      return (category == 'character' ||
+              category == 'copyright' ||
+              category == 'artist') &&
+          tag.name.trim().isNotEmpty;
+    });
+    if (hasHeroTag) return heroTitleOf(item);
     final title = item.title.trim();
-    if (title.isNotEmpty) return title;
-    final parts = item.path.split(_pathSeparators);
-    return parts.isEmpty ? item.path : parts.last;
+    return title.isEmpty ? heroTitleOf(item) : title;
   }
 
   void _paintQuickPeek(Canvas canvas, Size size, _HoverInfo hover) {
     final item = hover.tile.item;
-    final title = _displayTitle(item);
+    final title = _wallTitle(item);
     final chips = <String>[
       '${item.width}×${item.height}',
       if (item.rating.isNotEmpty) KanalibColors.ratingLabel(item.rating),
@@ -1480,11 +1620,15 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     final height = titlePainter.height + metaPainter.height + 24;
     final maxLeft = math.max(12.0, size.width - width - 12);
     final maxTop = math.max(12.0, size.height - height - 12);
-    final left = (hover.cursor.dx + 18).clamp(12.0, maxLeft).toDouble();
-    var top = (hover.cursor.dy + 18).clamp(12.0, maxTop).toDouble();
-    if (top + height > size.height - 12) {
-      top = math.max(12.0, hover.cursor.dy - height - 18);
-    }
+    final minLeft = math.max(12.0, _leftInset);
+    final left = (hover.cursor.dx + 18)
+        .clamp(minLeft, math.max(minLeft, maxLeft))
+        .toDouble();
+    final below =
+        hover.cursor.dy + 18 + height <= size.height - 12;
+    final top = below
+        ? (hover.cursor.dy + 18).clamp(12.0, maxTop).toDouble()
+        : math.max(12.0, hover.cursor.dy - height - 18);
     final rrect = RRect.fromRectAndRadius(
       Rect.fromLTWH(left, top, width, height),
       const Radius.circular(10),
@@ -1645,7 +1789,7 @@ class _WallPainter extends CustomPainter {
     required Listenable repaint,
     required this.viewport,
     required this.items,
-    required this.selectedPath,
+    required this.focusedCellKey,
     required this.infinite,
     required this.worldSeed,
     required this.tagCounts,
@@ -1655,7 +1799,7 @@ class _WallPainter extends CustomPainter {
   final InfiniteWallWidgetState state;
   final Size viewport;
   final List<WallItemDto> items;
-  final String? selectedPath;
+  final String? focusedCellKey;
   final bool infinite;
   final int worldSeed;
   final Map<String, int> tagCounts;
@@ -1670,7 +1814,7 @@ class _WallPainter extends CustomPainter {
     if (oldDelegate.state != state) return true;
     return items.length != oldDelegate.items.length ||
         !identical(items, oldDelegate.items) ||
-        selectedPath != oldDelegate.selectedPath ||
+        focusedCellKey != oldDelegate.focusedCellKey ||
         infinite != oldDelegate.infinite ||
         worldSeed != oldDelegate.worldSeed ||
         !identical(tagCounts, oldDelegate.tagCounts) ||
@@ -1931,46 +2075,173 @@ int _greatestCommonDivisor(int a, int b) {
 }
 
 class _EmptyWall extends StatelessWidget {
-  const _EmptyWall({this.hint});
+  const _EmptyWall({
+    this.hint,
+    this.rootsEmpty = false,
+    this.filterActive = false,
+    this.errorMessage,
+    this.onAddFolder,
+    this.onOpenSettings,
+    this.onClearFilters,
+    this.onRetry,
+  });
 
   final String? hint;
+  final bool rootsEmpty;
+  final bool filterActive;
+  final String? errorMessage;
+  final VoidCallback? onAddFolder;
+  final VoidCallback? onOpenSettings;
+  final VoidCallback? onClearFilters;
+  final VoidCallback? onRetry;
+
+  bool get _interactive =>
+      errorMessage != null ||
+      (onAddFolder != null && rootsEmpty) ||
+      (onClearFilters != null && filterActive) ||
+      (onRetry != null && errorMessage != null);
 
   @override
   Widget build(BuildContext context) {
-    return Align(
+    final error = errorMessage?.trim();
+    final hasError = error != null && error.isNotEmpty;
+    final body = Align(
       alignment: const Alignment(0, 0.08),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Container(
-            width: 62,
-            height: 62,
-            decoration: BoxDecoration(
-              color: KanalibColors.surface,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: KanalibColors.hairline),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Container(
+              width: 62,
+              height: 62,
+              decoration: BoxDecoration(
+                color: KanalibColors.surface,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: KanalibColors.hairline),
+              ),
+              child: Icon(
+                hasError
+                    ? Icons.error_outline_rounded
+                    : Icons.photo_library_outlined,
+                color: hasError ? KanalibColors.favorite : KanalibColors.muted,
+                size: 28,
+              ),
             ),
-            child: const Icon(
-              Icons.photo_library_outlined,
-              color: KanalibColors.muted,
-              size: 28,
+            const SizedBox(height: 14),
+            Text(
+              hasError ? '加载图库失败' : '图库还是空的',
+              style: const TextStyle(
+                color: KanalibColors.ink,
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              hasError
+                  ? error
+                  : hint ??
+                        (rootsEmpty
+                            ? '还没有添加本地文件夹，先选一个目录开始整理。'
+                            : filterActive
+                            ? '当前筛选没有匹配的图片，清除筛选后再看看。'
+                            : '添加文件夹或触发扫描，缩略图生成后会在这里铺开。'),
+              textAlign: TextAlign.center,
+              maxLines: hasError ? 3 : 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: KanalibColors.muted,
+                fontSize: 12,
+              ),
+            ),
+            if (_interactive) ...<Widget>[
+              const SizedBox(height: 16),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  if (hasError && onRetry != null)
+                    _EmptyAction(
+                      key: const ValueKey<String>('wall-empty-retry'),
+                      label: '重试',
+                      primary: true,
+                      onTap: onRetry!,
+                    ),
+                  if (rootsEmpty && onAddFolder != null)
+                    _EmptyAction(
+                      key: const ValueKey<String>('wall-empty-add-folder'),
+                      label: '+ 添加本地文件夹',
+                      primary: true,
+                      onTap: onAddFolder!,
+                    ),
+                  if (rootsEmpty && onOpenSettings != null)
+                    _EmptyAction(
+                      key: const ValueKey<String>('wall-empty-open-settings'),
+                      label: '打开设置',
+                      onTap: onOpenSettings!,
+                    ),
+                  if (filterActive && onClearFilters != null)
+                    _EmptyAction(
+                      key: const ValueKey<String>('wall-empty-clear-filters'),
+                      label: '清除筛选',
+                      primary: true,
+                      onTap: onClearFilters!,
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+    return body;
+  }
+}
+
+class _EmptyAction extends StatelessWidget {
+  const _EmptyAction({
+    super.key,
+    required this.label,
+    required this.onTap,
+    this.primary = false,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+  final bool primary;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = primary ? KanalibColors.ink : KanalibColors.muted;
+    return Material(
+      color: primary
+          ? KanalibColors.ink.withValues(alpha: 0.12)
+          : KanalibColors.surface,
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: primary
+                  ? KanalibColors.ink.withValues(alpha: 0.28)
+                  : KanalibColors.hairline,
             ),
           ),
-          const SizedBox(height: 14),
-          const Text(
-            '图库还是空的',
+          child: Text(
+            label,
             style: TextStyle(
-              color: KanalibColors.ink,
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
+              color: color,
+              fontSize: 12,
+              fontWeight: primary ? FontWeight.w600 : FontWeight.w500,
             ),
           ),
-          const SizedBox(height: 6),
-          Text(
-            hint ?? '添加文件夹或触发扫描，缩略图生成后会在这里铺开。',
-            style: const TextStyle(color: KanalibColors.muted, fontSize: 12),
-          ),
-        ],
+        ),
       ),
     );
   }

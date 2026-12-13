@@ -86,13 +86,15 @@ FocusCardTransform focusCardTransform(
   double maxScale = 1.9,
   double inset = 28,
   double bottomInset = 28,
+  double leftInset = 0,
   double dimOpacity = 0.34,
 }) {
   final t = progress.clamp(0.0, 1.0).toDouble();
   if (base.isEmpty || viewport.isEmpty) {
     return FocusCardTransform(rect: base, scale: 1, progress: t, dimOpacity: 0);
   }
-  final availableW = math.max(1.0, viewport.width - inset * 2);
+  final safeLeft = math.max(0.0, leftInset);
+  final availableW = math.max(1.0, viewport.width - safeLeft - inset * 2);
   final availableH = math.max(1.0, viewport.height - inset - bottomInset);
   final fitScale = math.min(
     maxScale,
@@ -101,13 +103,13 @@ FocusCardTransform focusCardTransform(
   final targetScale = math.max(1.0, fitScale);
   final targetW = base.w * targetScale;
   final targetH = base.h * targetScale;
-  final minCenterX = inset + targetW / 2;
+  final minCenterX = safeLeft + inset + targetW / 2;
   final maxCenterX = viewport.width - inset - targetW / 2;
   final minCenterY = inset + targetH / 2;
   final maxCenterY = viewport.height - bottomInset - targetH / 2;
   final targetCenterX = minCenterX <= maxCenterX
       ? base.centerX.clamp(minCenterX, maxCenterX).toDouble()
-      : viewport.width / 2;
+      : safeLeft + (viewport.width - safeLeft) / 2;
   final targetCenterY = minCenterY <= maxCenterY
       ? base.centerY.clamp(minCenterY, maxCenterY).toDouble()
       : viewport.height / 2;
@@ -885,8 +887,7 @@ List<LaidTile> cellTilesInView(
   final b0 = rows[0];
   final b1 = rows[1];
 
-  final specKey =
-      '${spec.seed}|${spec.cellWidth}|${spec.cellHeight}|${spec.items.length}|';
+  final specKey = '${spec.seed}|${spec.cellWidth}|${spec.cellHeight}|';
   final tiles = <LaidTile>[];
   if (cache != null) {
     final stale = <String>[];

@@ -1310,10 +1310,15 @@ class _EditPanelState extends State<_EditPanel> {
                         for (var star = 1; star <= 5; star += 1)
                           IconButton(
                             key: ValueKey<String>('inspector-star-$star'),
-                            tooltip: '$star 星',
-                            onPressed: () => unawaited(
-                              widget.controller.setStar(widget.item, star),
-                            ),
+                            tooltip: item.star == star
+                                ? '清除星级（0 星）'
+                                : '$star 星',
+                            onPressed: () {
+                              final next = item.star == star ? 0 : star;
+                              unawaited(
+                                widget.controller.setStar(widget.item, next),
+                              );
+                            },
                             padding: EdgeInsets.zero,
                             visualDensity: VisualDensity.compact,
                             constraints: const BoxConstraints.tightFor(

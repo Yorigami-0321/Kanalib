@@ -1146,7 +1146,7 @@ class _AboutPanel extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         const Text(
-          '只读展示墙：图片在工作台的本地库里整理，导出成静态站点后在这里浏览。',
+          '本地图片画廊：支持无界浏览、筛选、整理与管理。',
           style: TextStyle(color: _inkSoft, fontSize: 11, height: 1.5),
         ),
         const SizedBox(height: 12),

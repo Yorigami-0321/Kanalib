@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../desktop/native_actions.dart';
@@ -64,6 +65,7 @@ class DetailView extends StatefulWidget {
     required this.mono,
     required this.matte,
     required this.immersive,
+    this.zoomController,
   });
 
   final WallItemDto item;
@@ -88,6 +90,7 @@ class DetailView extends StatefulWidget {
   final bool mono;
   final bool matte;
   final bool immersive;
+  final DetailZoomController? zoomController;
 
   @override
   State<DetailView> createState() => _DetailViewState();
@@ -95,24 +98,83 @@ class DetailView extends StatefulWidget {
 
 class _DetailViewState extends State<DetailView> {
   final FocusNode _focusNode = FocusNode(debugLabel: 'kanalib-detail');
-  final _DetailZoomController _zoomController = _DetailZoomController();
+  late DetailZoomController _zoomController =
+      widget.zoomController ?? DetailZoomController();
+  bool _ownsZoomController = false;
+  bool _chromeVisible = true;
+  Timer? _idleTimer;
+  DateTime _lastWakeAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  static const Duration _chromeIdle = Duration(seconds: 3);
+  static const Duration _wakeThrottle = Duration(milliseconds: 120);
 
   @override
   void initState() {
     super.initState();
+    _ownsZoomController = widget.zoomController == null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _focusNode.requestFocus();
     });
+    _scheduleIdle();
   }
 
   @override
   void dispose() {
+    _idleTimer?.cancel();
     _focusNode.dispose();
+    if (_ownsZoomController) _zoomController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(covariant DetailView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.zoomController != widget.zoomController) {
+      if (_ownsZoomController) _zoomController.dispose();
+      _zoomController = widget.zoomController ?? DetailZoomController();
+      _ownsZoomController = widget.zoomController == null;
+    }
+    if (oldWidget.inspectorOpen != widget.inspectorOpen ||
+        oldWidget.immersive != widget.immersive) {
+      if (!_chromeIdleEnabled) {
+        _idleTimer?.cancel();
+        _idleTimer = null;
+        if (!_chromeVisible && mounted) {
+          setState(() => _chromeVisible = true);
+        }
+      } else {
+        _scheduleIdle();
+      }
+    }
+  }
+
+  bool get _chromeIdleEnabled =>
+      !widget.inspectorOpen && !widget.immersive;
+
+  void _scheduleIdle() {
+    _idleTimer?.cancel();
+    if (!_chromeIdleEnabled) return;
+    _idleTimer = Timer(_chromeIdle, () {
+      if (!mounted || !_chromeIdleEnabled) return;
+      setState(() => _chromeVisible = false);
+    });
+  }
+
+  void _wakeChrome() {
+    _scheduleIdle();
+    if (_chromeVisible) return;
+    final now = DateTime.now();
+    if (now.difference(_lastWakeAt) < _wakeThrottle) return;
+    _lastWakeAt = now;
+    if (mounted) setState(() => _chromeVisible = true);
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     // The desktop shell owns all shortcuts, including detail navigation.
+    // Key presses still wake the chrome so idle hiding never eats input.
+    if (event is KeyDownEvent || event is KeyRepeatEvent) {
+      _wakeChrome();
+    }
     return KeyEventResult.ignored;
   }
 
@@ -132,6 +194,8 @@ class _DetailViewState extends State<DetailView> {
     final filmstrip = index < 0 || total <= 1
         ? const <WallItemDto>[]
         : widget.items.sublist(filmstripStart, filmstripEnd);
+    final chromeOpacity = _chromeVisible ? 1.0 : 0.0;
+    final chromeInteractive = _chromeVisible;
 
     return Focus(
       focusNode: _focusNode,
@@ -139,7 +203,13 @@ class _DetailViewState extends State<DetailView> {
       onKeyEvent: _onKey,
       child: Listener(
         behavior: HitTestBehavior.opaque,
-        onPointerDown: (_) => _focusNode.requestFocus(),
+        onPointerDown: (_) {
+          _focusNode.requestFocus();
+          _wakeChrome();
+        },
+        onPointerMove: (_) => _wakeChrome(),
+        onPointerSignal: (_) => _wakeChrome(),
+        onPointerHover: (_) => _wakeChrome(),
         child: ColoredBox(
           color: KanalibColors.canvas,
           child: Stack(
@@ -174,106 +244,125 @@ class _DetailViewState extends State<DetailView> {
                       item: item,
                       imagePool: widget.imagePool,
                       mono: widget.mono,
+                      rightInset: widget.inspectorOpen ? kInspectorWidth : 0,
+                      onPrev: hasPrev ? widget.onPrev : null,
+                      onNext: hasNext ? widget.onNext : null,
                       onOpenExternally: widget.onOpenExternally,
                     ),
                   ),
                 ),
               ),
-              if (!widget.immersive)
+              if (!widget.immersive) ...<Widget>[
                 Positioned(
-                  key: const ValueKey<String>('detail-topbar'),
                   top: 48,
                   right: rightInset,
-                  child: _GlassToolbar(
-                    onTogglePlayback: widget.onTogglePlayback,
-                    playing: widget.playing,
-                    matte: widget.matte,
-                    onToggleMatte: widget.onToggleMatte,
-                    mono: widget.mono,
-                    onToggleMono: widget.onToggleMono,
-                    immersive: widget.immersive,
-                    onToggleImmersive: widget.onToggleImmersive,
-                    infoOpen: widget.inspectorOpen,
-                    onToggleInfo: widget.onToggleInspector,
-                    isFullscreen: widget.isFullscreen,
-                    onToggleFullscreen: widget.onToggleFullscreen,
-                    onClose: widget.onClose,
-                  ),
-                ),
-              if (!widget.immersive && hasPrev)
-                Positioned(
-                  left: widget.sidebarWidth + 18,
-                  top: 0,
-                  bottom: 0,
-                  child: Center(
-                    child: _EdgeButton(
-                      key: const ValueKey<String>('detail-prev'),
-                      icon: Icons.chevron_left_rounded,
-                      tooltip: '上一张（←）',
-                      onPressed: widget.onPrev,
+                  child: _ChromeFade(
+                    visible: chromeOpacity,
+                    interactive: chromeInteractive,
+                    child: _GlassToolbar(
+                      key: const ValueKey<String>('detail-topbar'),
+                      onTogglePlayback: widget.onTogglePlayback,
+                      playing: widget.playing,
+                      matte: widget.matte,
+                      onToggleMatte: widget.onToggleMatte,
+                      mono: widget.mono,
+                      onToggleMono: widget.onToggleMono,
+                      immersive: widget.immersive,
+                      onToggleImmersive: widget.onToggleImmersive,
+                      infoOpen: widget.inspectorOpen,
+                      onToggleInfo: widget.onToggleInspector,
+                      isFullscreen: widget.isFullscreen,
+                      onToggleFullscreen: widget.onToggleFullscreen,
+                      onClose: widget.onClose,
                     ),
                   ),
                 ),
-              if (!widget.immersive && hasNext)
-                Positioned(
-                  right: rightInset,
-                  top: 0,
-                  bottom: 0,
-                  child: Center(
-                    child: _EdgeButton(
-                      key: const ValueKey<String>('detail-next'),
-                      icon: Icons.chevron_right_rounded,
-                      tooltip: '下一张（→）',
-                      onPressed: widget.onNext,
+                if (hasPrev)
+                  Positioned(
+                    left: widget.sidebarWidth + 18,
+                    top: 0,
+                    bottom: 0,
+                    child: Center(
+                      child: _ChromeFade(
+                        visible: chromeOpacity,
+                        interactive: chromeInteractive,
+                        child: _EdgeButton(
+                          key: const ValueKey<String>('detail-prev'),
+                          icon: Icons.chevron_left_rounded,
+                          tooltip: '上一张（←）',
+                          onPressed: widget.onPrev,
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              if (!widget.immersive)
+                if (hasNext)
+                  Positioned(
+                    right: rightInset,
+                    top: 0,
+                    bottom: 0,
+                    child: Center(
+                      child: _ChromeFade(
+                        visible: chromeOpacity,
+                        interactive: chromeInteractive,
+                        child: _EdgeButton(
+                          key: const ValueKey<String>('detail-next'),
+                          icon: Icons.chevron_right_rounded,
+                          tooltip: '下一张（→）',
+                          onPressed: widget.onNext,
+                        ),
+                      ),
+                    ),
+                  ),
                 Positioned(
                   left: widget.sidebarWidth + 24,
                   right: widget.inspectorOpen ? kInspectorWidth + 18 : 24,
                   bottom: 16,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: <Widget>[
-                      Flexible(
-                        flex: 5,
-                        child: Align(
-                          alignment: Alignment.bottomLeft,
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 640),
-                            child: Padding(
-                              padding: const EdgeInsets.only(bottom: 4),
-                              child: _Caption(
-                                item: item,
-                                index: index,
-                                total: total,
+                  child: _ChromeFade(
+                    visible: chromeOpacity,
+                    interactive: chromeInteractive,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: <Widget>[
+                        Flexible(
+                          flex: 5,
+                          child: Align(
+                            alignment: Alignment.bottomLeft,
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 640),
+                              child: Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: _Caption(
+                                  item: item,
+                                  index: index,
+                                  total: total,
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                      if (filmstrip.length > 1) ...<Widget>[
-                        const SizedBox(width: 16),
-                        Expanded(
-                          flex: 6,
-                          child: Align(
-                            alignment: Alignment.bottomCenter,
-                            child: _Filmstrip(
-                              items: filmstrip,
-                              activeId: item.id,
-                              onSelect: (entry) {
-                                if (entry.id != item.id) {
-                                  widget.onSelectItem(entry);
-                                }
-                              },
+                        if (filmstrip.length > 1) ...<Widget>[
+                          const SizedBox(width: 16),
+                          Expanded(
+                            flex: 6,
+                            child: Align(
+                              alignment: Alignment.bottomCenter,
+                              child: _Filmstrip(
+                                items: filmstrip,
+                                activeId: item.id,
+                                onSelect: (entry) {
+                                  if (entry.id != item.id) {
+                                    widget.onSelectItem(entry);
+                                  }
+                                },
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
+              ],
               if (widget.immersive)
                 Positioned(
                   left: 0,
@@ -446,39 +535,57 @@ class _FilmstripState extends State<_Filmstrip> {
 
   @override
   Widget build(BuildContext context) {
-    return FrostedSurface(
-      key: const ValueKey<String>('detail-filmstrip'),
-      borderRadius: const BorderRadius.all(Radius.circular(12)),
-      blur: 14,
-      tint: const Color(0x800C0C0E),
-      borderColor: KanalibColors.ink.withValues(alpha: 0.10),
-      padding: const EdgeInsets.all(6),
-      boxShadow: const <BoxShadow>[
-        BoxShadow(
-          color: Color(0x66000000),
-          blurRadius: 36,
-          offset: Offset(0, 12),
-        ),
-      ],
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 720),
-        child: SingleChildScrollView(
-          controller: _scroll,
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              for (final entry in widget.items)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 3),
-                  child: _FilmstripItem(
-                    key: ValueKey<String>('detail-filmstrip-item-${entry.id}'),
-                    item: entry,
-                    active: entry.id == widget.activeId,
-                    onTap: () => widget.onSelect(entry),
+    return Listener(
+      onPointerSignal: (event) {
+        if (event is! PointerScrollEvent) return;
+        if (!_scroll.hasClients) return;
+        final delta = event.scrollDelta.dx.abs() > 0.01
+            ? event.scrollDelta.dx
+            : event.scrollDelta.dy;
+        if (delta.abs() < 0.01) return;
+        final target = (_scroll.position.pixels + delta).clamp(
+          0.0,
+          _scroll.position.maxScrollExtent,
+        );
+        _scroll.jumpTo(target);
+      },
+      child: FrostedSurface(
+        key: const ValueKey<String>('detail-filmstrip'),
+        borderRadius: const BorderRadius.all(Radius.circular(12)),
+        blur: 14,
+        tint: const Color(0x800C0C0E),
+        borderColor: KanalibColors.ink.withValues(alpha: 0.10),
+        padding: const EdgeInsets.fromLTRB(6, 9, 6, 6),
+        boxShadow: const <BoxShadow>[
+          BoxShadow(
+            color: Color(0x66000000),
+            blurRadius: 36,
+            offset: Offset(0, 12),
+          ),
+        ],
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: SingleChildScrollView(
+            controller: _scroll,
+            scrollDirection: Axis.horizontal,
+            clipBehavior: Clip.none,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                for (final entry in widget.items)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    child: _FilmstripItem(
+                      key: ValueKey<String>(
+                        'detail-filmstrip-item-${entry.id}',
+                      ),
+                      item: entry,
+                      active: entry.id == widget.activeId,
+                      onTap: () => widget.onSelect(entry),
+                    ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -562,8 +669,35 @@ class _FilmstripItemState extends State<_FilmstripItem> {
   }
 }
 
+/// Fades a chrome cluster and drops its pointer handling once hidden.
+class _ChromeFade extends StatelessWidget {
+  const _ChromeFade({
+    required this.visible,
+    required this.interactive,
+    required this.child,
+  });
+
+  final double visible;
+  final bool interactive;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      ignoring: !interactive,
+      child: AnimatedOpacity(
+        opacity: visible,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        child: child,
+      ),
+    );
+  }
+}
+
 class _GlassToolbar extends StatelessWidget {
   const _GlassToolbar({
+    super.key,
     required this.onTogglePlayback,
     required this.playing,
     required this.matte,
@@ -811,10 +945,23 @@ class _EdgeButton extends StatelessWidget {
   }
 }
 
-class _DetailZoomController {
+/// Shell-owned handle for the currently mounted detail image zoom.
+class DetailZoomController {
   VoidCallback? _reset;
+  VoidCallback? _zoomIn;
+  VoidCallback? _zoomOut;
 
   void reset() => _reset?.call();
+  void zoomIn() => _zoomIn?.call();
+  void zoomOut() => _zoomOut?.call();
+
+  void _detach() {
+    _reset = null;
+    _zoomIn = null;
+    _zoomOut = null;
+  }
+
+  void dispose() => _detach();
 }
 
 class _DetailImage extends StatefulWidget {
@@ -824,13 +971,19 @@ class _DetailImage extends StatefulWidget {
     required this.item,
     this.imagePool,
     required this.mono,
+    this.rightInset = 0,
+    this.onPrev,
+    this.onNext,
     this.onOpenExternally,
   });
 
-  final _DetailZoomController zoomController;
+  final DetailZoomController zoomController;
   final WallItemDto item;
   final WallImagePool? imagePool;
   final bool mono;
+  final double rightInset;
+  final VoidCallback? onPrev;
+  final VoidCallback? onNext;
   final ValueChanged<String>? onOpenExternally;
 
   @override
@@ -843,15 +996,22 @@ class _DetailImageState extends State<_DetailImage> {
   double _maxScale = 4;
   Offset _offset = Offset.zero;
   Size _viewport = Size.zero;
+  bool _isFit = true;
   bool _dragging = false;
   bool _loadOriginal = false;
   Offset _lastDoubleTap = Offset.zero;
   ImageProvider? _trackedProvider;
   ui.Image? _preview;
   String? _previewPath;
+  int _reloadNonce = 0;
+  double _wheelNavAccum = 0;
+  DateTime _lastWheelNavAt = DateTime.fromMillisecondsSinceEpoch(0);
+  Timer? _wheelNavReset;
 
   static const int _hugePixelThreshold = 100000000;
   static const int _maxCacheDimension = 2560;
+  static const double _wheelNavThreshold = 80;
+  static const Duration _wheelNavCooldown = Duration(milliseconds: 450);
   static const Set<String> _videoExtensions = <String>{
     '.mp4',
     '.webm',
@@ -864,8 +1024,23 @@ class _DetailImageState extends State<_DetailImage> {
   @override
   void initState() {
     super.initState();
-    widget.zoomController._reset = resetZoom;
+    _bindZoomController(widget.zoomController);
     _syncPreview();
+  }
+
+  void _bindZoomController(DetailZoomController controller) {
+    controller._reset = resetZoom;
+    controller._zoomIn = () => _zoomBy(1.35);
+    controller._zoomOut = () => _zoomBy(1 / 1.35);
+  }
+
+  void _zoomBy(double factor) {
+    if (_viewport.isEmpty) return;
+    _zoomAt(
+      Offset(_viewport.width / 2, _viewport.height / 2),
+      factor,
+      manual: true,
+    );
   }
 
   void _syncPreview() {
@@ -906,26 +1081,27 @@ class _DetailImageState extends State<_DetailImage> {
       _evictTrackedProvider();
       _scale = 0;
       _offset = Offset.zero;
+      _isFit = true;
       _dragging = false;
       _loadOriginal = false;
+      _reloadNonce = 0;
       _syncPreview();
     } else if (oldWidget.imagePool != widget.imagePool) {
       _syncPreview();
     }
     if (oldWidget.zoomController != widget.zoomController) {
-      oldWidget.zoomController._reset = null;
-      widget.zoomController._reset = resetZoom;
+      oldWidget.zoomController._detach();
+      _bindZoomController(widget.zoomController);
     }
   }
 
   @override
   void dispose() {
+    _wheelNavReset?.cancel();
     _evictTrackedProvider();
     _preview?.dispose();
     _preview = null;
-    if (widget.zoomController._reset == resetZoom) {
-      widget.zoomController._reset = null;
-    }
+    widget.zoomController._detach();
     super.dispose();
   }
 
@@ -944,19 +1120,29 @@ class _DetailImageState extends State<_DetailImage> {
   void resetZoom() {
     if (!mounted) return;
     setState(() {
+      _isFit = true;
       _scale = _fitScale;
       _offset = Offset.zero;
     });
   }
 
+  /// Width available to the image, excluding the inspector drawer.
+  double _usableWidth(Size viewport) =>
+      math.max(1.0, viewport.width - math.max(0.0, widget.rightInset));
+
   void _ensureMetrics(Size viewport) {
     _viewport = viewport;
     final iw = math.max(1, widget.item.width).toDouble();
     final ih = math.max(1, widget.item.height).toDouble();
-    _fitScale = math.min(viewport.width / iw, viewport.height / ih);
+    final usableWidth = _usableWidth(viewport);
+    _fitScale = math.min(usableWidth / iw, viewport.height / ih);
     if (!_fitScale.isFinite || _fitScale <= 0) _fitScale = 1;
     _maxScale = math.max(4.0, math.min(32.0, _fitScale * 24));
-    if (_scale <= 0) _scale = _fitScale;
+    if (_isFit || _scale <= 0) {
+      _scale = _fitScale;
+      _offset = Offset.zero;
+      return;
+    }
     _scale = _scale.clamp(math.min(1.0, _fitScale), _maxScale).toDouble();
     _offset = _clampOffset(viewport, _scale, _offset);
   }
@@ -966,9 +1152,10 @@ class _DetailImageState extends State<_DetailImage> {
     final ih = math.max(1, widget.item.height).toDouble();
     final w = iw * scale;
     final h = ih * scale;
+    final usableWidth = _usableWidth(viewport);
     return Rect.fromCenter(
       center: Offset(
-        viewport.width / 2 + _offset.dx,
+        usableWidth / 2 + _offset.dx,
         viewport.height / 2 + _offset.dy,
       ),
       width: w,
@@ -981,7 +1168,8 @@ class _DetailImageState extends State<_DetailImage> {
     final ih = math.max(1, widget.item.height).toDouble();
     final w = iw * scale;
     final h = ih * scale;
-    final maxX = math.max(0.0, (w - viewport.width) / 2);
+    final usableWidth = _usableWidth(viewport);
+    final maxX = math.max(0.0, (w - usableWidth) / 2);
     final maxY = math.max(0.0, (h - viewport.height) / 2);
     return Offset(
       offset.dx.clamp(-maxX, maxX).toDouble(),
@@ -989,7 +1177,7 @@ class _DetailImageState extends State<_DetailImage> {
     );
   }
 
-  void _zoomAt(Offset focal, double factor) {
+  void _zoomAt(Offset focal, double factor, {bool manual = false}) {
     if (_viewport.isEmpty || factor <= 0 || !factor.isFinite) return;
     final oldRect = _imageRect(_viewport, _scale);
     final imagePoint = Offset(
@@ -1008,11 +1196,12 @@ class _DetailImageState extends State<_DetailImage> {
         focal - Offset(imagePoint.dx * nextScale, imagePoint.dy * nextScale);
     final center = topLeft + Offset(nextW / 2, nextH / 2);
     setState(() {
+      if (manual) _isFit = false;
       _scale = nextScale;
       _offset = _clampOffset(
         _viewport,
         nextScale,
-        center - Offset(_viewport.width / 2, _viewport.height / 2),
+        center - Offset(_usableWidth(_viewport) / 2, _viewport.height / 2),
       );
     });
   }
@@ -1023,16 +1212,59 @@ class _DetailImageState extends State<_DetailImage> {
       resetZoom();
       return;
     }
-    final oneToOne = 1.0.clamp(math.min(1.0, _fitScale), _maxScale).toDouble();
-    _zoomAt(_lastDoubleTap, oneToOne / _scale);
+    // Small images that already fit at ~1× should magnify past their pixel
+    // size, otherwise double-click would shrink them back to 1.0.
+    final target = _fitScale >= 0.9 ? _fitScale * 2.0 : 1.0;
+    final clamped = target
+        .clamp(math.min(1.0, _fitScale), _maxScale)
+        .toDouble();
+    _zoomAt(_lastDoubleTap, clamped / _scale, manual: true);
   }
 
   void _onPointerSignal(PointerSignalEvent event) {
     if (event is! PointerScrollEvent || _viewport.isEmpty) return;
+    final dx = event.scrollDelta.dx;
     final dy = event.scrollDelta.dy;
-    if (dy.abs() < 0.01) return;
-    final factor = math.exp(-dy * 0.0022);
-    _zoomAt(event.localPosition, factor);
+    if (dx.abs() < 0.01 && dy.abs() < 0.01) return;
+    final control =
+        HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isMetaPressed;
+    if (control) {
+      final factor = math.exp(-dy * 0.0022);
+      _zoomAt(event.localPosition, factor, manual: true);
+      return;
+    }
+    if (_scale > _fitScale * 1.02) {
+      setState(() {
+        _offset = _clampOffset(
+          _viewport,
+          _scale,
+          _offset - Offset(dx, dy),
+        );
+      });
+      return;
+    }
+    final horizontal =
+        HardwareKeyboard.instance.isShiftPressed && dx.abs() < 0.5 ? dy : dx;
+    final vertical =
+        HardwareKeyboard.instance.isShiftPressed && dx.abs() < 0.5 ? 0.0 : dy;
+    if (horizontal.abs() < vertical.abs() * 0.8) return;
+    _wheelNavAccum += horizontal;
+    _wheelNavReset?.cancel();
+    _wheelNavReset = Timer(const Duration(milliseconds: 260), () {
+      _wheelNavAccum = 0;
+    });
+    if (_wheelNavAccum.abs() < _wheelNavThreshold) return;
+    final now = DateTime.now();
+    if (now.difference(_lastWheelNavAt) < _wheelNavCooldown) return;
+    _lastWheelNavAt = now;
+    final direction = _wheelNavAccum > 0 ? 1 : -1;
+    _wheelNavAccum = 0;
+    if (direction > 0) {
+      widget.onNext?.call();
+    } else {
+      widget.onPrev?.call();
+    }
   }
 
   @override
@@ -1098,7 +1330,7 @@ class _DetailImageState extends State<_DetailImage> {
                         ),
                         if (_scale > _fitScale * 1.02)
                           Positioned(
-                            top: 0,
+                            top: 48,
                             left: 0,
                             right: 0,
                             child: IgnorePointer(
@@ -1261,7 +1493,9 @@ class _DetailImageState extends State<_DetailImage> {
             widget.item.thumb512,
             widget.item.thumb256,
           ]);
-    final base = FileImage(File(path));
+    final base = _reloadNonce == 0
+        ? FileImage(File(path))
+        : _NonceFileImage(File(path), _reloadNonce);
     if (preview || _loadOriginal || _zoomFactor > 1.25) return base;
     final width = widget.item.width;
     final height = widget.item.height;
@@ -1282,6 +1516,14 @@ class _DetailImageState extends State<_DetailImage> {
       policy: ResizeImagePolicy.fit,
       allowUpscaling: false,
     );
+  }
+
+  void _retry() {
+    _evictTrackedProvider();
+    setState(() {
+      _reloadNonce += 1;
+      _isFit = true;
+    });
   }
 
   Widget _detailImage(BuildContext context, Size viewport) {
@@ -1316,7 +1558,7 @@ class _DetailImageState extends State<_DetailImage> {
             return const SizedBox.shrink();
           },
           errorBuilder: (context, error, stack) =>
-              _DetailError(path: widget.item.path),
+              _DetailError(path: widget.item.path, onRetry: _retry),
         ),
       ],
     );
@@ -1390,10 +1632,27 @@ class _DetailScrim extends StatelessWidget {
   }
 }
 
+/// [FileImage] with a reload nonce so retrying forces a fresh decode.
+class _NonceFileImage extends FileImage {
+  const _NonceFileImage(super.file, this.nonce) : super();
+
+  final int nonce;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _NonceFileImage &&
+      other.file.path == file.path &&
+      other.nonce == nonce;
+
+  @override
+  int get hashCode => Object.hash(file.path, nonce);
+}
+
 class _DetailError extends StatelessWidget {
-  const _DetailError({required this.path});
+  const _DetailError({required this.path, this.onRetry});
 
   final String path;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -1419,6 +1678,38 @@ class _DetailError extends StatelessWidget {
             textAlign: TextAlign.center,
             style: const TextStyle(color: KanalibColors.muted, fontSize: 10),
           ),
+          if (onRetry != null) ...<Widget>[
+            const SizedBox(height: 14),
+            Material(
+              color: KanalibColors.ink.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(999),
+              child: InkWell(
+                key: const ValueKey<String>('detail-error-retry'),
+                onTap: onRetry,
+                borderRadius: BorderRadius.circular(999),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: KanalibColors.ink.withValues(alpha: 0.26),
+                    ),
+                  ),
+                  child: const Text(
+                    '重试',
+                    style: TextStyle(
+                      color: KanalibColors.ink,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

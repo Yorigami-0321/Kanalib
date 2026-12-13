@@ -338,15 +338,16 @@ class WallCameraController extends ChangeNotifier {
   ///
   /// Used by the wall focus interaction when a card sits near an edge. Zoom is
   /// left untouched so the card lift itself stays a separate visual transform.
-  void focusOnRect(TileRect rect, {double inset = 28}) {
+  void focusOnRect(TileRect rect, {double inset = 28, double leftInset = 0}) {
     if (rect.isEmpty || _viewport.isEmpty) return;
     _preFocusSnapshot ??= _snapshot();
+    final safeLeft = math.max(0.0, leftInset) + inset;
     final screenLeft = (rect.x - _origin.dx) * _zoom - _x;
     final screenTop = (rect.y - _origin.dy) * _zoom - _y;
     final screenRight = screenLeft + rect.w * _zoom;
     final screenBottom = screenTop + rect.h * _zoom;
     final fullyVisible =
-        screenLeft >= inset &&
+        screenLeft >= safeLeft &&
         screenTop >= inset &&
         screenRight <= _viewport.width - inset &&
         screenBottom <= _viewport.height - inset;
@@ -355,10 +356,12 @@ class WallCameraController extends ChangeNotifier {
     final worldTop = (rect.y - _origin.dy) * _zoom;
     final worldRight = (rect.right - _origin.dx) * _zoom;
     final worldBottom = (rect.bottom - _origin.dy) * _zoom;
-    final targetX = worldRight - worldLeft > _viewport.width - inset * 2
-        ? (rect.centerX - _origin.dx) * _zoom - _viewport.width / 2
-        : screenLeft < inset
-        ? worldLeft - inset
+    final usableWidth = _viewport.width - safeLeft - inset;
+    final targetX = worldRight - worldLeft > usableWidth
+        ? (rect.centerX - _origin.dx) * _zoom -
+              (safeLeft + usableWidth / 2)
+        : screenLeft < safeLeft
+        ? worldLeft - safeLeft
         : worldRight - (_viewport.width - inset);
     final targetY = worldBottom - worldTop > _viewport.height - inset * 2
         ? (rect.centerY - _origin.dy) * _zoom - _viewport.height / 2

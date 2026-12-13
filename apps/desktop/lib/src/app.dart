@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:super_context_menu/super_context_menu.dart';
@@ -97,6 +98,7 @@ class _DesktopShellState extends State<DesktopShell>
   late final AppController _controller;
   late final WallCameraController _camera;
   late final WallImagePool _imagePool;
+  late final DetailZoomController _detailZoom = DetailZoomController();
   late AppRoute _lastRoute;
 
   Window? _window;
@@ -149,6 +151,7 @@ class _DesktopShellState extends State<DesktopShell>
     _camera.detachTicker();
     _camera.dispose();
     _imagePool.dispose();
+    _detailZoom.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -162,6 +165,9 @@ class _DesktopShellState extends State<DesktopShell>
         _camera.pullBack();
       } else {
         _camera.cancelPush();
+      }
+      if (_isFullscreen) {
+        unawaited(_setFullscreen(false));
       }
     }
     if (route.kind == AppRouteKind.detail) {
@@ -205,7 +211,10 @@ class _DesktopShellState extends State<DesktopShell>
         return;
       }
       if (_controller.detailIndex + 1 >= _controller.items.length) {
-        _pauseSlideshow();
+        // Loop back to the first image instead of stopping at the end.
+        _slideshowAdvancing = true;
+        _controller.openDetail(_controller.items.first, 0);
+        _slideshowAdvancing = false;
         return;
       }
       _slideshowAdvancing = true;
@@ -214,12 +223,15 @@ class _DesktopShellState extends State<DesktopShell>
     });
   }
 
-  Future<void> _toggleFullscreen() async {
-    if (!widget.enableWindowChrome) return;
-    final window = _window ??= WindowManager.instance.getCurrent();
-    if (window == null) return;
-    final next = !_isFullscreen;
-    window.isFullScreen = next;
+  Future<void> _toggleFullscreen() => _setFullscreen(!_isFullscreen);
+
+  Future<void> _setFullscreen(bool next) async {
+    if (_isFullscreen == next) return;
+    if (next && !widget.enableWindowChrome) return;
+    if (widget.enableWindowChrome) {
+      final window = _window ??= WindowManager.instance.getCurrent();
+      window?.isFullScreen = next;
+    }
     if (!mounted) return;
     setState(() => _isFullscreen = next);
   }
@@ -429,6 +441,22 @@ class _DesktopShellState extends State<DesktopShell>
         _controller.stepDetail(1);
         return true;
       }
+      if (key == LogicalKeyboardKey.equal ||
+          key == LogicalKeyboardKey.add ||
+          key == LogicalKeyboardKey.numpadAdd) {
+        _detailZoom.zoomIn();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.minus ||
+          key == LogicalKeyboardKey.numpadSubtract) {
+        _detailZoom.zoomOut();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.digit0 ||
+          key == LogicalKeyboardKey.numpad0) {
+        _detailZoom.reset();
+        return true;
+      }
     }
 
     if (key == LogicalKeyboardKey.keyF) {
@@ -454,8 +482,9 @@ class _DesktopShellState extends State<DesktopShell>
         _camera.zoomBy(0.8);
         return true;
       }
-      if (key == LogicalKeyboardKey.digit0 ||
-          key == LogicalKeyboardKey.numpad0) {
+      if (control &&
+          (key == LogicalKeyboardKey.digit0 ||
+              key == LogicalKeyboardKey.numpad0)) {
         _camera.zoomReset();
         return true;
       }
@@ -479,9 +508,8 @@ class _DesktopShellState extends State<DesktopShell>
 
   bool get _isWallCanvas {
     final route = _controller.route;
-    final kind = route.kind == AppRouteKind.detail
-        ? route.previous?.kind ?? AppRouteKind.wall
-        : route.kind;
+    if (route.kind == AppRouteKind.detail) return false;
+    final kind = route.kind;
     return kind == AppRouteKind.wall ||
         kind == AppRouteKind.tag ||
         kind == AppRouteKind.fav ||
@@ -489,11 +517,24 @@ class _DesktopShellState extends State<DesktopShell>
         kind == AppRouteKind.group;
   }
 
+  /// Web infinite-wall rule: random sort, no search, at least 8 items.
+  /// Only the home wall and single-tag wall can go infinite; deterministic
+  /// sorts and the favourite/rating/group walls stay finite.
+  bool _infiniteFor(AppRoute route) {
+    if (route.kind != AppRouteKind.wall && route.kind != AppRouteKind.tag) {
+      return false;
+    }
+    return _controller.sortMode == SortMode.random &&
+        _controller.searchQuery.trim().isEmpty &&
+        _controller.items.length >= 8;
+  }
+
   bool get _isInfiniteWall {
     final route = _controller.route;
-    return route.kind == AppRouteKind.wall &&
-        _controller.searchQuery.isEmpty &&
-        _controller.items.length >= 8;
+    final wallRoute = route.kind == AppRouteKind.detail
+        ? route.previous ?? const AppRoute.wall()
+        : route;
+    return _infiniteFor(wallRoute);
   }
 
   void _handleEscape() {
@@ -539,8 +580,7 @@ class _DesktopShellState extends State<DesktopShell>
       return;
     }
     if (_controller.route.kind == AppRouteKind.detail) {
-      _pauseSlideshow();
-      _controller.closeDetail();
+      _closeDetail();
       return;
     }
     if (_controller.inspectorOpen) {
@@ -560,6 +600,20 @@ class _DesktopShellState extends State<DesktopShell>
   void _openDetailFromMenu(WallItemDto item) {
     _pauseSlideshow();
     _controller.openDetailItem(item);
+  }
+
+  Future<void> _addLocalFolder() async {
+    final path = await FilePicker.getDirectoryPath(
+      dialogTitle: '添加本地图库文件夹',
+    );
+    if (path == null) return;
+    await _controller.addRoots(<String>[path]);
+  }
+
+  void _closeDetail() {
+    _pauseSlideshow();
+    if (_isFullscreen) unawaited(_setFullscreen(false));
+    _controller.closeDetail();
   }
 
   void _minimizeWindow() => _window?.minimize();
@@ -648,8 +702,7 @@ class _DesktopShellState extends State<DesktopShell>
                 _controller.openDetailItem(item);
               },
               onClose: () {
-                _pauseSlideshow();
-                _controller.closeDetail();
+                _closeDetail();
               },
               onPrev: () {
                 _pauseSlideshow();
@@ -661,6 +714,7 @@ class _DesktopShellState extends State<DesktopShell>
               },
               onToggleInspector: _controller.toggleInspector,
               inspectorOpen: _controller.inspectorOpen,
+              zoomController: _detailZoom,
               playing: _slideshowPlaying,
               onTogglePlayback: _toggleSlideshow,
               isFullscreen: _isFullscreen,
@@ -702,8 +756,7 @@ class _DesktopShellState extends State<DesktopShell>
               hasPrev: _controller.detailIndex > 0,
               hasNext: _controller.detailIndex < _controller.items.length - 1,
               onBack: () {
-                _pauseSlideshow();
-                _controller.closeDetail();
+                _closeDetail();
               },
               onPrev: () {
                 _pauseSlideshow();
@@ -777,7 +830,7 @@ class _DesktopShellState extends State<DesktopShell>
               onOpenImportLab: _controller.openImportLab,
             ),
           ),
-        if (widget.enableWindowChrome) ...<Widget>[
+        if (widget.enableWindowChrome && !immersiveDetail) ...<Widget>[
           const Positioned(
             top: 0,
             left: 56,
@@ -833,16 +886,21 @@ class _DesktopShellState extends State<DesktopShell>
   }
 
   Widget _buildWall(AppRoute route) {
-    final infinite =
-        route.kind == AppRouteKind.wall &&
-        _controller.searchQuery.isEmpty &&
-        _controller.items.length >= 8;
+    final infinite = _infiniteFor(route);
+    final rootsEmpty = (_controller.summary?.roots ?? const <String>[]).isEmpty;
+    final filterActive =
+        _controller.searchQuery.trim().isNotEmpty ||
+        _controller.filterKind != 'all' ||
+        _controller.sourceRoot != null ||
+        _controller.activeCollectionId != null ||
+        route.kind != AppRouteKind.wall;
 
     final wall = InfiniteWallWidget(
       items: _controller.items,
       controller: _camera,
       imagePool: _imagePool,
       infinite: infinite,
+      suspended: _controller.route.kind == AppRouteKind.detail,
       hasMore: _controller.hasMore,
       selectedPath: _controller.selectedPath,
       onSelect: _controller.selectItem,
@@ -852,6 +910,16 @@ class _DesktopShellState extends State<DesktopShell>
       hitTester: _wallHitTester,
       tagCounts: _tagCounts(),
       mono: _controller.mono,
+      sidebarWidth: _controller.sidebarCollapsed ? 52 : 156,
+      rootsEmpty: rootsEmpty,
+      filterActive: filterActive,
+      errorMessage: _controller.items.isEmpty
+          ? _controller.errorMessage
+          : null,
+      onAddFolder: () => unawaited(_addLocalFolder()),
+      onOpenSettings: _controller.openSettings,
+      onClearFilters: () => unawaited(_controller.clearFiltersAndSort()),
+      onRetry: () => unawaited(_controller.retryLoad()),
     );
 
     if (!widget.enableWindowChrome) return wall;

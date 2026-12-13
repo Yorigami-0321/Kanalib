@@ -202,7 +202,32 @@ class _TagGalleryState extends State<TagGallery> {
                   ),
                 ),
               ),
-              if (sections.isEmpty)
+              if (controller.isInitializing)
+                const SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(26, 52, 26, 26),
+                    child: Center(
+                      child: Column(
+                        children: [
+                          SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: _muted,
+                            ),
+                          ),
+                          SizedBox(height: 12),
+                          Text(
+                            '正在整理标签…',
+                            style: TextStyle(color: _muted, fontSize: 13),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                )
+              else if (sections.isEmpty)
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(26, 52, 26, 26),
@@ -227,6 +252,16 @@ class _TagGalleryState extends State<TagGallery> {
                                 _category = 'all';
                               }),
                               child: const Text('清除筛选'),
+                            ),
+                          ],
+                          if (all.isEmpty) ...[
+                            const SizedBox(height: 10),
+                            TextButton(
+                              key: const ValueKey<String>(
+                                'tag-gallery-back-to-wall',
+                              ),
+                              onPressed: controller.goWall,
+                              child: const Text('回到图片墙'),
                             ),
                           ],
                         ],
