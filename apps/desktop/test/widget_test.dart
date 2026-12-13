@@ -69,7 +69,7 @@ void main() {
   ) async {
     final harness = await _pumpApp(
       tester,
-      FakeLibraryBackend(items: <WallItemDto>[_item('a')]),
+      FakeLibraryBackend(items: <WallItemDto>[_item('a'), _item('b')]),
     );
 
     await _openPalette(tester);
@@ -465,8 +465,8 @@ void main() {
       );
 
       await tester.tapAt(Offset(first.rect.centerX, first.rect.centerY));
-      await tester.pumpAndSettle();
-
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 320));
       expect(state.focusedItem?.id, first.item.id);
       expect(state.focusProgress, closeTo(1, 0.001));
       final lifted = state.focusedDisplayRect;
@@ -496,6 +496,142 @@ void main() {
       expect(openedPath, first.item.path);
     },
   );
+
+  testWidgets('rapid double click opens detail without focusing first', (
+    tester,
+  ) async {
+    final camera = WallCameraController(viewport: const Size(900, 700));
+    addTearDown(camera.dispose);
+    final pool = WallImagePool();
+    addTearDown(pool.dispose);
+    final items = <WallItemDto>[
+      for (var index = 0; index < 9; index += 1)
+        _item('double-$index', title: '双击 $index'),
+    ];
+    String? openedPath;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 900,
+            height: 700,
+            child: InfiniteWallWidget(
+              items: items,
+              controller: camera,
+              imagePool: pool,
+              infinite: false,
+              onSelect: (_) {},
+              onOpenDetail: (item, index, rect) => openedPath = item.path,
+              onLoadMore: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final geometry = measureWorld(
+      items,
+      const WorldOptions(width: 1180, gap: 4, targetHeight: 268),
+    );
+    final laid = layoutWorldRange(
+      items,
+      const WorldOptions(width: 1180, gap: 4, targetHeight: 268),
+      geometry,
+      0,
+      1,
+    );
+    final first = laid.first;
+    final state = tester.state<InfiniteWallWidgetState>(
+      find.byType(InfiniteWallWidget),
+    );
+
+    final center = Offset(first.rect.centerX, first.rect.centerY);
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(center);
+    await tester.pumpAndSettle();
+
+    expect(openedPath, first.item.path);
+    expect(state.focusedItem, isNull);
+    expect(state.focusProgress, 0);
+  });
+
+  testWidgets('palette Backspace edits the query instead of closing', (
+    tester,
+  ) async {
+    final harness = await _pumpApp(
+      tester,
+      FakeLibraryBackend(items: <WallItemDto>[_item('a'), _item('b')]),
+    );
+
+    await _openPalette(tester);
+    await tester.enterText(find.byType(TextField), 'ab');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await tester.pump();
+
+    expect(harness.controller.paletteOpen, isTrue);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller?.text, 'a');
+  });
+
+  testWidgets('Esc dismisses an open dialog without closing the workspace', (
+    tester,
+  ) async {
+    final backend = FakeLibraryBackend(
+      items: <WallItemDto>[_item('a'), _item('b')],
+    );
+    final harness = await _pumpApp(
+      tester,
+      backend,
+    );
+    harness.controller.openDedup();
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dedup-kind-similar')),
+    );
+    await tester.pumpAndSettle();
+    backend.dedupGroups = <DedupGroupDto>[
+      _dedupGroup(item: _item('a'), keeper: _item('b')),
+    ];
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dedup-batch-trash')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(harness.controller.dedupOpen, isTrue);
+  });
+
+  testWidgets('collapsed sidebar keeps its popover open across polls', (
+    tester,
+  ) async {
+    final harness = await _pumpApp(
+      tester,
+      FakeLibraryBackend(items: <WallItemDto>[_item('a')]),
+    );
+    harness.controller.setSidebarCollapsed(true);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('关于'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('about-open-settings')),
+      findsOneWidget,
+    );
+
+    harness.controller.selectItem(harness.controller.items.first);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('about-open-settings')),
+      findsOneWidget,
+    );
+  });
 
   testWidgets('inspector groups tags and related grid switches selection', (
     tester,
@@ -936,6 +1072,33 @@ TagItemDto _tag(String name, {String category = 'general'}) {
   return TagItemDto(name: name, category: category, score: 0.9, manual: false);
 }
 
+DedupGroupDto _dedupGroup({
+  required WallItemDto item,
+  required WallItemDto keeper,
+}) {
+  return DedupGroupDto(
+    groupKey: 'wave1b-dialog',
+    kind: 'similar',
+    status: 'pending',
+    keeperPath: keeper.path,
+    reclaimableBytes: item.bytes,
+    items: <DedupItemDto>[
+      DedupItemDto(
+        item: keeper,
+        isKeeper: true,
+        isProtected: false,
+        distance: 0,
+      ),
+      DedupItemDto(
+        item: item,
+        isKeeper: false,
+        isProtected: false,
+        distance: 4,
+      ),
+    ],
+  );
+}
+
 class FakeLibraryBackend implements LibraryBackend {
   FakeLibraryBackend({List<WallItemDto>? items, List<String>? roots})
     : _items = <WallItemDto>[...?items],
@@ -947,6 +1110,7 @@ class FakeLibraryBackend implements LibraryBackend {
   final List<String> _roots;
   final List<String> log = <String>[];
   final Map<String, String> settings = <String, String>{};
+  List<DedupGroupDto> dedupGroups = <DedupGroupDto>[];
 
   int _revision = 0;
   bool _canUndo = false;
@@ -1699,7 +1863,7 @@ class FakeLibraryBackend implements LibraryBackend {
     required String query,
     required String statusFilter,
     required String sort,
-  }) async => const <DedupGroupDto>[];
+  }) async => statusFilter == 'pending' ? dedupGroups : const <DedupGroupDto>[];
 
   @override
   Future<void> setDedupKeeper({

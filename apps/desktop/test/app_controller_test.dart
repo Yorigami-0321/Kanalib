@@ -208,6 +208,35 @@ void main() {
       expect(controller.route.kind, AppRouteKind.wall);
       expect(controller.selectedItem, isNull);
     });
+
+    test('items view is cached until the list actually mutates', () async {
+      final backend = FakeLibraryBackend(items: [_item('a'), _item('b')]);
+      final controller = await _boot(backend);
+
+      final first = controller.items;
+      expect(identical(controller.items, first), isTrue);
+
+      await controller.pollScanStatus();
+      expect(identical(controller.items, first), isTrue);
+
+      await controller.setSort(SortMode.name);
+      expect(identical(controller.items, first), isFalse);
+
+      final afterSort = controller.items;
+      await controller.pollScanStatus();
+      expect(identical(controller.items, afterSort), isTrue);
+    });
+
+    test('addRoots immediately refreshes the status snapshot', () async {
+      final backend = FakeLibraryBackend(items: [_item('a')]);
+      final controller = await _boot(backend);
+      backend.scanning = true;
+      backend.scanRevision = 42;
+
+      await controller.addRoots(<String>['D:\\new-root']);
+      expect(controller.statusSnapshot?.scanning, isTrue);
+      expect(controller.isScanning, isTrue);
+    });
   });
 }
 

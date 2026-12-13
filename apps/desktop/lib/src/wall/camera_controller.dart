@@ -59,6 +59,7 @@ class WallCameraController extends ChangeNotifier {
   Size _worldSize = Size.zero;
   Size _cellSize = const Size(1200, 800);
   bool _infinite = true;
+  double _leftInset = 0;
   Offset _origin = Offset.zero;
   Offset _bounce = Offset.zero;
   Offset _bouncePeak = Offset.zero;
@@ -66,6 +67,7 @@ class WallCameraController extends ChangeNotifier {
   bool _bounceActive = false;
   _CameraTween? _tween;
   _PushSnapshot? _pushedFrom;
+  _PushSnapshot? _preFocusSnapshot;
   Ticker? _ticker;
   TickerProvider? _tickerOwner;
   Duration? _lastTick;
@@ -113,6 +115,7 @@ class WallCameraController extends ChangeNotifier {
 
   set viewport(Size value) {
     if (value == _viewport) return;
+    _preserveWorldCenterOnResize(value);
     _viewport = value;
     _applyClamp();
     _emit();
@@ -145,12 +148,17 @@ class WallCameraController extends ChangeNotifier {
     bool? infinite,
     Size? cellSize,
     Offset? origin,
+    double? leftInset,
   }) {
-    if (viewport != null) _viewport = viewport;
+    if (viewport != null && viewport != _viewport) {
+      _preserveWorldCenterOnResize(viewport);
+      _viewport = viewport;
+    }
     if (worldSize != null) _worldSize = worldSize;
     if (infinite != null) _infinite = infinite;
     if (cellSize != null) _cellSize = cellSize;
     if (origin != null) _origin = origin;
+    if (leftInset != null) _leftInset = math.max(0, leftInset);
     _applyClamp();
   }
 
@@ -186,7 +194,11 @@ class WallCameraController extends ChangeNotifier {
 
   /// Moves the camera in screen pixels (content follows the opposite sign).
   void panBy(Offset delta) {
+    final cancellingPullBack =
+        _tween?.animation == WallCameraAnimation.pullBack;
     _tween = null;
+    if (cancellingPullBack) _pushedFrom = null;
+    _preFocusSnapshot = null;
     _vx = 0;
     _vy = 0;
     _x += delta.dx;
@@ -198,7 +210,11 @@ class WallCameraController extends ChangeNotifier {
 
   /// Starts exponential inertia. Velocity is camera px/s.
   void fling(Offset velocity) {
+    final cancellingPullBack =
+        _tween?.animation == WallCameraAnimation.pullBack;
     _tween = null;
+    if (cancellingPullBack) _pushedFrom = null;
+    _preFocusSnapshot = null;
     _bounceActive = false;
     _bounce = Offset.zero;
     _vx = velocity.dx.isFinite ? velocity.dx : 0;
@@ -221,7 +237,11 @@ class WallCameraController extends ChangeNotifier {
     }
     final worldX = (_x + focalPoint.dx) / _zoom + _origin.dx;
     final worldY = (_y + focalPoint.dy) / _zoom + _origin.dy;
+    final cancellingPullBack =
+        _tween?.animation == WallCameraAnimation.pullBack;
     _tween = null;
+    if (cancellingPullBack) _pushedFrom = null;
+    _preFocusSnapshot = null;
     _vx = 0;
     _vy = 0;
     _zoom = nextZoom;
@@ -294,7 +314,12 @@ class WallCameraController extends ChangeNotifier {
     if (rect.isEmpty || _viewport.isEmpty) return;
     final fit = math.min(_viewport.width / rect.w, _viewport.height / rect.h);
     final targetZoom = _clampZoomValue(math.max(_zoom, fit));
-    _pushedFrom ??= _PushSnapshot(x: _x, y: _y, zoom: _zoom, origin: _origin);
+    final preFocus = _preFocusSnapshot;
+    if (preFocus != null) {
+      _pushedFrom ??= preFocus;
+      _preFocusSnapshot = null;
+    }
+    _pushedFrom ??= _snapshot();
     _vx = 0;
     _vy = 0;
     _tween = null;
@@ -315,6 +340,7 @@ class WallCameraController extends ChangeNotifier {
   /// left untouched so the card lift itself stays a separate visual transform.
   void focusOnRect(TileRect rect, {double inset = 28}) {
     if (rect.isEmpty || _viewport.isEmpty) return;
+    _preFocusSnapshot ??= _snapshot();
     final screenLeft = (rect.x - _origin.dx) * _zoom - _x;
     final screenTop = (rect.y - _origin.dy) * _zoom - _y;
     final screenRight = screenLeft + rect.w * _zoom;
@@ -325,8 +351,20 @@ class WallCameraController extends ChangeNotifier {
         screenRight <= _viewport.width - inset &&
         screenBottom <= _viewport.height - inset;
     if (fullyVisible) return;
-    final targetX = (rect.centerX - _origin.dx) * _zoom - _viewport.width / 2;
-    final targetY = (rect.centerY - _origin.dy) * _zoom - _viewport.height / 2;
+    final worldLeft = (rect.x - _origin.dx) * _zoom;
+    final worldTop = (rect.y - _origin.dy) * _zoom;
+    final worldRight = (rect.right - _origin.dx) * _zoom;
+    final worldBottom = (rect.bottom - _origin.dy) * _zoom;
+    final targetX = worldRight - worldLeft > _viewport.width - inset * 2
+        ? (rect.centerX - _origin.dx) * _zoom - _viewport.width / 2
+        : screenLeft < inset
+        ? worldLeft - inset
+        : worldRight - (_viewport.width - inset);
+    final targetY = worldBottom - worldTop > _viewport.height - inset * 2
+        ? (rect.centerY - _origin.dy) * _zoom - _viewport.height / 2
+        : screenTop < inset
+        ? worldTop - inset
+        : worldBottom - (_viewport.height - inset);
     _vx = 0;
     _vy = 0;
     _tween = null;
@@ -342,6 +380,7 @@ class WallCameraController extends ChangeNotifier {
 
   void pullBack({VoidCallback? onComplete}) {
     final from = _pushedFrom;
+    _preFocusSnapshot = null;
     if (from == null) {
       onComplete?.call();
       return;
@@ -350,19 +389,11 @@ class WallCameraController extends ChangeNotifier {
     _vy = 0;
     _tween = null;
 
-    // Pull-back usually starts after a rebase; preserve the on-screen point
-    // while switching back to the snapshot's reference frame.
-    final dxWorld = from.origin.dx - _origin.dx;
-    final dyWorld = from.origin.dy - _origin.dy;
-    if (dxWorld != 0 || dyWorld != 0) {
-      _x -= dxWorld * _zoom;
-      _y -= dyWorld * _zoom;
-      _origin = from.origin;
-    }
-
     _animateTo(
-      targetX: from.x,
-      targetY: from.y,
+      targetX:
+          (from.centerX - _origin.dx) * from.zoom - _viewport.width / 2,
+      targetY:
+          (from.centerY - _origin.dy) * from.zoom - _viewport.height / 2,
       targetZoom: from.zoom,
       duration: WallCameraDefaults.pullBackDuration,
       animation: WallCameraAnimation.pullBack,
@@ -376,6 +407,7 @@ class WallCameraController extends ChangeNotifier {
 
   void cancelPush() {
     _pushedFrom = null;
+    _preFocusSnapshot = null;
     _tween = null;
     _vx = 0;
     _vy = 0;
@@ -533,8 +565,8 @@ class WallCameraController extends ChangeNotifier {
     double minX;
     double maxX;
     if (worldW >= _viewport.width) {
-      minX = _viewport.width - worldW;
-      maxX = 0;
+      minX = -_leftInset;
+      maxX = worldW - _viewport.width;
     } else {
       minX = (worldW - _viewport.width) / 2;
       maxX = minX;
@@ -573,15 +605,20 @@ class WallCameraController extends ChangeNotifier {
       tween.toX -= dxWorld * tween.toZoom;
       tween.toY -= dyWorld * tween.toZoom;
     }
-    final snapshot = _pushedFrom;
-    if (snapshot != null) {
-      snapshot.x -= dxWorld * snapshot.zoom;
-      snapshot.y -= dyWorld * snapshot.zoom;
-      snapshot.origin = Offset(
-        snapshot.origin.dx + dxWorld,
-        snapshot.origin.dy + dyWorld,
-      );
-    }
+  }
+
+  void _preserveWorldCenterOnResize(Size next) {
+    final old = _viewport;
+    if (old.isEmpty || next.isEmpty) return;
+    if (old.width == next.width && old.height == next.height) return;
+    _x -= (next.width - old.width) / 2;
+    _y -= (next.height - old.height) / 2;
+  }
+
+  _PushSnapshot _snapshot() {
+    final centerX = _origin.dx + (_x + _viewport.width / 2) / _zoom;
+    final centerY = _origin.dy + (_y + _viewport.height / 2) / _zoom;
+    return _PushSnapshot(centerX: centerX, centerY: centerY, zoom: _zoom);
   }
 
   void _flashZoom() {
@@ -657,16 +694,14 @@ class _CameraTween {
 
 class _PushSnapshot {
   _PushSnapshot({
-    required this.x,
-    required this.y,
+    required this.centerX,
+    required this.centerY,
     required this.zoom,
-    required this.origin,
   });
 
-  double x;
-  double y;
+  final double centerX;
+  final double centerY;
   final double zoom;
-  Offset origin;
 }
 
 extension on double {

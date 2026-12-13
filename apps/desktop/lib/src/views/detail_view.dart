@@ -10,6 +10,7 @@ import '../desktop/native_actions.dart';
 import '../rust/api/types.dart';
 import '../theme/kanalib_theme.dart';
 import '../wall/image_paths.dart';
+import '../wall/image_pool.dart';
 import 'web_parity_format.dart';
 
 const ColorFilter _monoFilter = ColorFilter.matrix(<double>[
@@ -45,6 +46,7 @@ class DetailView extends StatefulWidget {
     required this.items,
     required this.index,
     required this.sidebarWidth,
+    this.imagePool,
     required this.onSelectItem,
     required this.onClose,
     required this.onPrev,
@@ -68,6 +70,7 @@ class DetailView extends StatefulWidget {
   final List<WallItemDto> items;
   final int index;
   final double sidebarWidth;
+  final WallImagePool? imagePool;
   final ValueChanged<WallItemDto> onSelectItem;
   final VoidCallback onClose;
   final VoidCallback onPrev;
@@ -169,6 +172,7 @@ class _DetailViewState extends State<DetailView> {
                       key: ValueKey<String>(item.path),
                       zoomController: _zoomController,
                       item: item,
+                      imagePool: widget.imagePool,
                       mono: widget.mono,
                       onOpenExternally: widget.onOpenExternally,
                     ),
@@ -818,12 +822,14 @@ class _DetailImage extends StatefulWidget {
     super.key,
     required this.zoomController,
     required this.item,
+    this.imagePool,
     required this.mono,
     this.onOpenExternally,
   });
 
   final _DetailZoomController zoomController;
   final WallItemDto item;
+  final WallImagePool? imagePool;
   final bool mono;
   final ValueChanged<String>? onOpenExternally;
 
@@ -841,6 +847,8 @@ class _DetailImageState extends State<_DetailImage> {
   bool _loadOriginal = false;
   Offset _lastDoubleTap = Offset.zero;
   ImageProvider? _trackedProvider;
+  ui.Image? _preview;
+  String? _previewPath;
 
   static const int _hugePixelThreshold = 100000000;
   static const int _maxCacheDimension = 2560;
@@ -857,6 +865,28 @@ class _DetailImageState extends State<_DetailImage> {
   void initState() {
     super.initState();
     widget.zoomController._reset = resetZoom;
+    _syncPreview();
+  }
+
+  void _syncPreview() {
+    if (_previewPath == widget.item.path) return;
+    _preview?.dispose();
+    _preview = null;
+    _previewPath = widget.item.path;
+    final pool = widget.imagePool;
+    if (pool == null) return;
+    final image =
+        pool.getBestAvailable(widget.item, 't512') ??
+        pool.getBestAvailable(widget.item, 't256');
+    if (image != null && image.width > 0 && image.height > 0) {
+      _preview = image.clone();
+    }
+  }
+
+  /// Picks up the wall decode that finished after this route opened.
+  void _adoptPreview(ui.Image image) {
+    if (_preview != null || _previewPath != widget.item.path) return;
+    _preview = image.clone();
   }
 
   double get _zoomFactor => _fitScale > 0 ? (_scale / _fitScale) : 1.0;
@@ -878,6 +908,9 @@ class _DetailImageState extends State<_DetailImage> {
       _offset = Offset.zero;
       _dragging = false;
       _loadOriginal = false;
+      _syncPreview();
+    } else if (oldWidget.imagePool != widget.imagePool) {
+      _syncPreview();
     }
     if (oldWidget.zoomController != widget.zoomController) {
       oldWidget.zoomController._reset = null;
@@ -888,6 +921,8 @@ class _DetailImageState extends State<_DetailImage> {
   @override
   void dispose() {
     _evictTrackedProvider();
+    _preview?.dispose();
+    _preview = null;
     if (widget.zoomController._reset == resetZoom) {
       widget.zoomController._reset = null;
     }
@@ -1252,17 +1287,38 @@ class _DetailImageState extends State<_DetailImage> {
   Widget _detailImage(BuildContext context, Size viewport) {
     final provider = _providerFor(context, viewport);
     _trackedProvider = provider;
-    final image = Image(
-      image: provider,
-      fit: BoxFit.contain,
-      filterQuality: FilterQuality.high,
-      gaplessPlayback: true,
-      frameBuilder: (context, child, frame, sync) {
-        if (sync || frame != null) return child;
-        return const SizedBox.shrink();
-      },
-      errorBuilder: (context, error, stack) =>
-          _DetailError(path: widget.item.path),
+    final pool = widget.imagePool;
+    if (pool != null) {
+      final late =
+          pool.getBestAvailable(widget.item, 't512') ??
+          pool.getBestAvailable(widget.item, 't256');
+      if (late != null && late.width > 0 && late.height > 0) {
+        _adoptPreview(late);
+      }
+    }
+    final preview = _preview;
+    final image = Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        if (preview != null)
+          RawImage(
+            image: preview,
+            fit: BoxFit.contain,
+            filterQuality: FilterQuality.medium,
+          ),
+        Image(
+          image: provider,
+          fit: BoxFit.contain,
+          filterQuality: FilterQuality.high,
+          gaplessPlayback: true,
+          frameBuilder: (context, child, frame, sync) {
+            if (sync || frame != null) return child;
+            return const SizedBox.shrink();
+          },
+          errorBuilder: (context, error, stack) =>
+              _DetailError(path: widget.item.path),
+        ),
+      ],
     );
     if (!widget.mono) return image;
     return ColorFiltered(colorFilter: _monoFilter, child: image);

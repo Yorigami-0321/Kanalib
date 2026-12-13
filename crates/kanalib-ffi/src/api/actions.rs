@@ -34,7 +34,14 @@ pub fn add_library_roots(paths: Vec<String>) -> Result<ActionResultDto> {
         return action_result(&rt, 0);
     }
     let added = rt.state.add_roots(roots)?;
-    if added > 0 {
+    let scanning = rt
+        .state
+        .shared
+        .lock()
+        .map_err(|_| anyhow::anyhow!("library state lock poisoned"))?
+        .scanning;
+    if added > 0 || !scanning {
+        rt.invalidate_summary_cache();
         rt.state.start_scan();
     }
     finish(&rt, added)

@@ -112,6 +112,14 @@ class InfiniteWallWidget extends StatefulWidget {
 
 class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     with TickerProviderStateMixin {
+  static const double _infiniteCellWidth = 1160;
+  static const double _infiniteCellHeight = 780;
+  static const Duration _clickDisambiguation = Duration(milliseconds: 180);
+  static const Duration _doubleClickWindow = Duration(milliseconds: 400);
+  static const double _dragTolerance = 6;
+  static const double _doubleClickDragTolerance = 12;
+  static const double _sidebarInset = 156;
+
   final ValueNotifier<_HoverInfo?> _hover = ValueNotifier<_HoverInfo?>(null);
   final FocusNode _focusNode = FocusNode(debugLabel: 'kanalib-wall');
   late final AnimationController _focusController;
@@ -127,6 +135,8 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
   _TileHit? _downHit;
   Duration _lastClickAt = Duration.zero;
   String? _lastClickKey;
+  Timer? _singleClickTimer;
+  LaidTile? _pendingClickTile;
 
   WorldGeometry _geometry = WorldGeometry.empty;
   List<WallItemDto>? _geometryItems;
@@ -281,6 +291,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
       _ownsTicker = false;
     }
     _gestureHintTimer?.cancel();
+    _singleClickTimer?.cancel();
     _focusController.dispose();
     _hover.dispose();
     _focusNode.dispose();
@@ -331,13 +342,8 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
   _WallModel _modelFor(Size size) {
     final controller = widget.controller;
     if (_useInfinite) {
-      final narrow = size.width < 760;
-      final cellWidth = narrow
-          ? math.max(260.0, size.width)
-          : math.max(760.0, (size.width * 0.72).roundToDouble());
-      final cellHeight = narrow
-          ? math.max(320.0, (size.width * 1.15).roundToDouble())
-          : math.max(520.0, (size.height * 0.72).roundToDouble());
+      const cellWidth = _infiniteCellWidth;
+      const cellHeight = _infiniteCellHeight;
       controller.configure(
         viewport: size,
         infinite: true,
@@ -379,7 +385,12 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
       return _WallModel(size: size, infinite: true, tiles: tiles);
     }
 
-    controller.configure(viewport: size, infinite: false, origin: Offset.zero);
+    controller.configure(
+      viewport: size,
+      infinite: false,
+      origin: Offset.zero,
+      leftInset: _sidebarInset,
+    );
     final worldWidth = math.max(1180.0, size.width * 1.28);
     if (!identical(_geometryItems, widget.items) ||
         _geometryLength != widget.items.length ||
@@ -402,6 +413,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
       worldSize: Size(worldWidth, _geometry.height),
       infinite: false,
       origin: Offset.zero,
+      leftInset: _sidebarInset,
     );
     final zoom = controller.zoom;
     final view = TileRect(
@@ -557,7 +569,26 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
   void _openFocusedDetail() {
     final tile = _focusedTile;
     if (tile == null) return;
+    _clearFocusState();
     widget.onOpenDetail(tile.item, tile.index, tile.rect);
+  }
+
+  void _clearFocusState() {
+    _singleClickTimer?.cancel();
+    _singleClickTimer = null;
+    _pendingClickTile = null;
+    if (_focusedCellKey == null &&
+        _focusedItem == null &&
+        _focusedTile == null &&
+        !_summaryVisible &&
+        _focusController.value == 0) {
+      return;
+    }
+    _focusedCellKey = null;
+    _focusedItem = null;
+    _focusedTile = null;
+    _summaryVisible = false;
+    _focusController.value = 0;
   }
 
   void _onPointerDown(PointerDownEvent event) {
@@ -586,7 +617,16 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     if (event.pointer != _activePointer) return;
     final local = event.localPosition;
     final total = local - _downLocal;
-    if (!_dragging && total.distance > 6) {
+    final doubleClickWindow =
+        _lastClickAt != Duration.zero &&
+        event.timeStamp - _lastClickAt <= _doubleClickWindow;
+    final tolerance = doubleClickWindow
+        ? _doubleClickDragTolerance
+        : _dragTolerance;
+    if (!_dragging && total.distance > tolerance) {
+      _singleClickTimer?.cancel();
+      _singleClickTimer = null;
+      _pendingClickTile = null;
       _dragging = true;
       _hover.value = null;
       _exitFocus();
@@ -620,23 +660,38 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     final hit = _downHit;
     _downHit = null;
     if (hit == null) {
+      _singleClickTimer?.cancel();
+      _singleClickTimer = null;
+      _pendingClickTile = null;
       _exitFocus();
       return;
     }
     final sameTile =
         _lastClickKey == hit.tile.cellKey &&
-        now - _lastClickAt <= const Duration(milliseconds: 400);
+        now - _lastClickAt <= _doubleClickWindow;
     widget.onSelect(hit.tile.item);
     final alreadyFocused = _focusedCellKey == hit.tile.cellKey;
     if (sameTile || alreadyFocused || widget.openOnSingleClick) {
+      _singleClickTimer?.cancel();
+      _singleClickTimer = null;
+      _pendingClickTile = null;
       _lastClickAt = Duration.zero;
       _lastClickKey = null;
-      widget.onOpenDetail(hit.tile.item, hit.tile.index, hit.rect);
+      _clearFocusState();
+      widget.onOpenDetail(hit.tile.item, hit.tile.index, hit.tile.rect);
       return;
     }
-    _focusTile(hit.tile);
     _lastClickAt = now;
     _lastClickKey = hit.tile.cellKey;
+    _singleClickTimer?.cancel();
+    _pendingClickTile = hit.tile;
+    _singleClickTimer = Timer(_clickDisambiguation, () {
+      _singleClickTimer = null;
+      final pending = _pendingClickTile;
+      _pendingClickTile = null;
+      if (!mounted || pending == null) return;
+      _focusTile(pending);
+    });
   }
 
   void _onPointerCancel(PointerCancelEvent event) {
@@ -644,6 +699,9 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     _activePointer = null;
     _dragging = false;
     _downHit = null;
+    _singleClickTimer?.cancel();
+    _singleClickTimer = null;
+    _pendingClickTile = null;
   }
 
   void _onPointerSignal(PointerSignalEvent event) {
@@ -754,6 +812,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
     if (_focusedCellKey != null) {
       final focused = _findFocusedTile(model);
       if (focused != null) {
+        _clearFocusState();
         widget.onOpenDetail(focused.item, focused.index, focused.rect);
         return;
       }
@@ -771,6 +830,7 @@ class InfiniteWallWidgetState extends State<InfiniteWallWidget>
       }
     }
     if (selected != null) {
+      _clearFocusState();
       widget.onOpenDetail(selected.item, selected.index, selected.rect);
       return;
     }

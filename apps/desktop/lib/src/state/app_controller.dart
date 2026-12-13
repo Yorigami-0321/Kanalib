@@ -102,6 +102,7 @@ class AppController extends ChangeNotifier {
   final int pageSize;
 
   final List<WallItemDto> _items = <WallItemDto>[];
+  UnmodifiableListView<WallItemDto>? _itemsView;
   final Random _random = Random();
 
   LibrarySummaryDto? _summary;
@@ -152,7 +153,11 @@ class AppController extends ChangeNotifier {
   Timer? _pollTimer;
   Timer? _toastTimer;
 
-  UnmodifiableListView<WallItemDto> get items => UnmodifiableListView(_items);
+  UnmodifiableListView<WallItemDto> get items =>
+      _itemsView ??= UnmodifiableListView<WallItemDto>(_items);
+
+  void _invalidateItemsView() => _itemsView = null;
+
   LibrarySummaryDto? get summary => _summary;
   ScanStatusDto? get scanStatus => _scanStatus;
   StatusBarSnapshotDto? get statusSnapshot => _statusSnapshot;
@@ -319,6 +324,7 @@ class AppController extends ChangeNotifier {
       _items
         ..clear()
         ..addAll(page.items);
+      _invalidateItemsView();
       _applyClientOrder();
       _totalItems = page.total;
       _hasMore = page.hasMore;
@@ -348,6 +354,7 @@ class AppController extends ChangeNotifier {
       if (_disposed || generation != _generation) return;
       final known = _items.map((item) => item.path).toSet();
       _items.addAll(page.items.where((item) => !known.contains(item.path)));
+      _invalidateItemsView();
       _applyClientOrder();
       _totalItems = page.total;
       _hasMore = page.hasMore;
@@ -1275,6 +1282,15 @@ class AppController extends ChangeNotifier {
       () => backend.addLibraryRoots(paths: paths),
       fallback: '已添加 ${paths.length} 个文件夹',
     );
+    try {
+      final snapshot = await backend.getStatusBarSnapshot();
+      if (!_disposed) _applyStatusSnapshot(snapshot);
+    } catch (error) {
+      _errorMessage = '扫描状态不可用：$error';
+    } finally {
+      _notify();
+      _schedulePoll();
+    }
   }
 
   Future<void> removeRoot(String root) => _runAction(
@@ -1717,7 +1733,10 @@ class AppController extends ChangeNotifier {
   void _applyItemSnapshot(String path, WallItemDto? latest) {
     final index = _items.indexWhere((item) => item.path == path);
     if (latest == null) {
-      if (index >= 0) _items.removeAt(index);
+      if (index >= 0) {
+        _items.removeAt(index);
+        _invalidateItemsView();
+      }
       if (_selectedPath == path) {
         _route = _route.previous ?? const AppRoute.wall();
         _selectedPath = null;
@@ -1731,6 +1750,7 @@ class AppController extends ChangeNotifier {
     }
     if (index >= 0) {
       _items[index] = latest;
+      _invalidateItemsView();
     }
     if (_selectedPath == path) {
       _detailItem = latest;
@@ -1748,6 +1768,7 @@ class AppController extends ChangeNotifier {
 
   /// Web applies resolution/aspect ordering to the loaded page on the client.
   void _applyClientOrder() {
+    _invalidateItemsView();
     if (_sortMode == SortMode.resolution) {
       _items.sort((left, right) {
         final byArea = (right.width * right.height).compareTo(

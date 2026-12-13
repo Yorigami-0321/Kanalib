@@ -364,6 +364,111 @@ void main() {
       expect(controller.importLabOpen, isFalse);
       expect(find.byType(ImportLabModal), findsNothing);
     });
+
+    testWidgets('cancelled scan offers a resume action and no spinner', (
+      tester,
+    ) async {
+      final backend = fixtures.FakeLibraryBackend(
+        items: <WallItemDto>[_wallItem('resume-a')],
+      );
+      backend.importLabStatus = ImportLabStatusDto(
+        scanning: false,
+        phase: 'cancelled',
+        discovered: BigInt.zero,
+        processed: BigInt.zero,
+        total: BigInt.zero,
+        throughput: 0,
+        etaSecs: null,
+        sourceName: 'inbox',
+        sourceIndex: 0,
+        sourceTotal: 1,
+        statusText: '扫描已取消',
+        hasSummary: false,
+        imported: 0,
+        updated: 0,
+        skipped: 0,
+        removed: 0,
+        failed: 0,
+        elapsedSecs: 0,
+        cancelled: true,
+      );
+      final controller = await _pumpShell(tester, backend);
+      controller.openImportLab();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey<String>('import-lab-progress')),
+        findsNothing,
+      );
+      final resume = find.byKey(
+        const ValueKey<String>('import-lab-resume'),
+      );
+      expect(resume, findsOneWidget);
+      expect(find.text('继续扫描'), findsOneWidget);
+
+      backend.importLabStatus = ImportLabStatusDto(
+        scanning: true,
+        phase: 'import',
+        discovered: BigInt.from(4),
+        processed: BigInt.zero,
+        total: BigInt.from(4),
+        throughput: 1,
+        etaSecs: BigInt.from(4),
+        sourceName: 'inbox',
+        sourceIndex: 0,
+        sourceTotal: 1,
+        statusText: '正在导入 inbox',
+        hasSummary: false,
+        imported: 0,
+        updated: 0,
+        skipped: 0,
+        removed: 0,
+        failed: 0,
+        elapsedSecs: 0,
+        cancelled: false,
+      );
+      await tester.tap(resume);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(backend.log, contains('triggerScan'));
+    });
+  });
+
+  group('Phase 4B tagging busy guard', () {
+    testWidgets('start/stop/pause always releases the busy lock', (
+      tester,
+    ) async {
+      final backend = fixtures.FakeLibraryBackend(
+        items: <WallItemDto>[_wallItem('busy-a')],
+      );
+      final controller = await _pumpShell(tester, backend);
+      controller.toggleTagging();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey<String>('tagging-start')));
+      await tester.pumpAndSettle();
+      expect(backend.log, contains('startTaggerSupervisor'));
+
+      await tester.tap(find.byKey(const ValueKey<String>('tagging-stop')));
+      await tester.pumpAndSettle();
+      expect(backend.log, contains('stopTaggerSupervisor'));
+
+      await tester.tap(find.byKey(const ValueKey<String>('tagging-pause')));
+      await tester.pumpAndSettle();
+      expect(backend.log, contains('pauseTagQueue'));
+
+      await tester.tap(find.byKey(const ValueKey<String>('tagging-resume')));
+      await tester.pumpAndSettle();
+      expect(backend.log, contains('resumeTagQueue'));
+
+      final startButton = tester.widget<InkWell>(
+        find.descendant(
+          of: find.byKey(const ValueKey<String>('tagging-start')),
+          matching: find.byType(InkWell),
+        ),
+      );
+      expect(startButton.onTap, isNotNull);
+    });
   });
 }
 

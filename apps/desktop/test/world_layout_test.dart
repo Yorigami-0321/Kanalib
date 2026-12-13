@@ -298,10 +298,10 @@ void main() {
         infinite: false,
       );
       camera.panBy(const Offset(300, 300));
-      expect(camera.x, 0);
+      expect(camera.x, 200);
       expect(camera.y, 100);
       camera.panBy(const Offset(-500, -500));
-      expect(camera.x, -200);
+      expect(camera.x, 0);
       expect(camera.y, 0);
 
       final narrow = WallCameraController(
@@ -312,6 +312,84 @@ void main() {
       narrow.panBy(const Offset(-400, -400));
       expect(narrow.x, -100);
       expect(narrow.y, 0);
+    });
+
+    test('finite horizontal clamp allows panning right past the left edge', () {
+      final camera = WallCameraController(
+        viewport: const Size(1000, 800),
+        worldSize: const Size(3000, 2000),
+        infinite: false,
+      );
+      camera.panBy(const Offset(400, 0));
+      expect(camera.x, 400);
+      camera.panBy(const Offset(9000, 0));
+      expect(camera.x, 2000);
+      camera.panBy(const Offset(-9000, 0));
+      expect(camera.x, 0);
+    });
+
+    test('finite clamp honours the left sidebar inset', () {
+      final camera = WallCameraController(
+        viewport: const Size(1000, 800),
+        worldSize: const Size(3000, 2000),
+        infinite: false,
+      );
+      camera.configure(leftInset: 156);
+      camera.panBy(const Offset(-400, 0));
+      expect(camera.x, -156);
+    });
+
+    test('viewport resize keeps the world center and pullBack restores it', () {
+      final camera = WallCameraController(
+        x: -100,
+        y: -50,
+        zoom: 1,
+        viewport: const Size(1000, 800),
+        cellSize: const Size(1200, 800),
+      );
+      final centerBefore = (camera.x + camera.viewport.width / 2) / camera.zoom;
+      final verticalBefore =
+          (camera.y + camera.viewport.height / 2) / camera.zoom;
+      camera.viewport = const Size(1400, 1000);
+      expect(
+        (camera.x + camera.viewport.width / 2) / camera.zoom,
+        closeTo(centerBefore, 1e-9),
+      );
+      expect(
+        (camera.y + camera.viewport.height / 2) / camera.zoom,
+        closeTo(verticalBefore, 1e-9),
+      );
+
+      const rect = TileRect(x: 600, y: 400, w: 300, h: 200);
+      camera.pushInToRect(rect);
+      camera.debugAdvance(const Duration(milliseconds: 300));
+      camera.viewport = const Size(900, 700);
+      camera.debugAdvance(const Duration(milliseconds: 1));
+      camera.pullBack();
+      camera.debugAdvance(const Duration(milliseconds: 260));
+      expect(
+        (camera.x + camera.viewport.width / 2) / camera.zoom,
+        closeTo(centerBefore, 1e-6),
+      );
+      expect(
+        (camera.y + camera.viewport.height / 2) / camera.zoom,
+        closeTo(verticalBefore, 1e-6),
+      );
+    });
+
+    test('pushIn after focus uses the pre-focus world center', () {
+      final camera = WallCameraController(viewport: const Size(1000, 800));
+      final startX = camera.x;
+      final startY = camera.y;
+      camera.focusOnRect(const TileRect(x: 1200, y: 900, w: 200, h: 150));
+      camera.debugAdvance(const Duration(milliseconds: 260));
+      camera.pushInToRect(const TileRect(x: 1200, y: 900, w: 200, h: 150));
+      camera.debugAdvance(const Duration(milliseconds: 300));
+      camera.pullBack();
+      camera.debugAdvance(const Duration(milliseconds: 260));
+      expect(camera.x, closeTo(startX, 1e-6));
+      expect(camera.y, closeTo(startY, 1e-6));
+      expect(camera.zoom, closeTo(1, 1e-9));
     });
 
     test('fling uses 200ms exponential inertia', () {

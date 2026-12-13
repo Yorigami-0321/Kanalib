@@ -9,8 +9,9 @@ use kanalib_core::media::ContentHashes;
 use kanalib_core::model::{ScanPhase, ScanSummary, TagHit};
 
 use super::actions::{
-    add_tag, batch_add_tag, batch_remove_tag, batch_set_favorite, batch_set_star, export_assets,
-    ffmpeg_available, get_setting, remove_tag, set_favorite, set_setting, set_star, undo_last,
+    add_library_roots, add_tag, batch_add_tag, batch_remove_tag, batch_set_favorite,
+    batch_set_star, export_assets, ffmpeg_available, get_setting, remove_library_root, remove_tag,
+    set_favorite, set_setting, set_star, undo_last,
 };
 use super::backup::{get_data_paths, get_diagnostics_report};
 use super::collections::{
@@ -184,6 +185,25 @@ fn test_library(tag: &str) -> TestLibrary {
         _guard: guard,
         root,
         images,
+    }
+}
+
+fn wait_for_scan_to_finish() {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let finished = {
+            let rt = runtime().expect("runtime");
+            let shared = rt.state.shared.lock().expect("shared");
+            !shared.scanning && shared.scan_summary.is_some()
+        };
+        if finished {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for scan to finish"
+        );
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -856,6 +876,83 @@ fn sources_cache_ignore_protected_paths_and_diagnostics_are_exposed() {
     let report = get_diagnostics_report().expect("diagnostics report");
     assert!(report.contains("Kanalib"));
     assert!(report.contains("数据目录"));
+}
+
+#[test]
+fn add_library_roots_updates_sources_without_restart() {
+    let fixture = test_library("add-root-source");
+    let extra = fixture.root.join("second-library");
+    std::fs::create_dir_all(&extra).expect("create second library");
+    let extra = std::path::absolute(&extra).unwrap_or(extra);
+    let locator = extra.to_string_lossy().to_string();
+
+    let result = add_library_roots(vec![locator.clone()]).expect("add library root");
+    assert_eq!(result.affected, 1);
+
+    let sources = list_sources().expect("sources after add");
+    assert_eq!(sources.len(), 2);
+    assert!(
+        sources
+            .iter()
+            .any(|source| source.kind == "local" && source.locator == locator),
+        "new local root must be visible without restarting AppState"
+    );
+    wait_for_scan_to_finish();
+}
+
+#[test]
+fn remove_library_root_updates_sources_without_restart() {
+    let fixture = test_library("remove-root-source");
+    let root = fixture.images.to_string_lossy().to_string();
+
+    remove_library_root(root.clone()).expect("remove library root");
+
+    let sources = list_sources().expect("sources after remove");
+    assert!(
+        sources.iter().all(|source| source.locator != root),
+        "removed local root must disappear without restarting AppState"
+    );
+    assert!(sources.is_empty());
+}
+
+#[test]
+fn readding_existing_root_after_stopped_scan_restarts_scan() {
+    let fixture = test_library("readd-root-scan");
+    let root = fixture.images.to_string_lossy().to_string();
+    {
+        let rt = runtime().expect("runtime");
+        rt.state.start_scan();
+        rt.state.stop();
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let stopped = {
+            let rt = runtime().expect("runtime");
+            let shared = rt.state.shared.lock().expect("shared");
+            !shared.scanning
+        };
+        if stopped {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for scan to stop"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    {
+        let rt = runtime().expect("runtime");
+        let mut shared = rt.state.shared.lock().expect("shared");
+        shared.scan_summary = None;
+    }
+
+    let result = add_library_roots(vec![root.clone()]).expect("re-add existing root");
+    assert_eq!(result.affected, 0);
+    wait_for_scan_to_finish();
+
+    let sources = list_sources().expect("sources after re-add");
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].locator, root);
 }
 
 #[test]

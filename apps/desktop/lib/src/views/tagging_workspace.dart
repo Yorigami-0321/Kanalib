@@ -122,23 +122,23 @@ class _TaggingWorkspaceState extends State<TaggingWorkspace> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      final health = await _controller.backend.probeLocalTagger();
-      final queue = await _controller.backend.getTagQueueStatus();
-      final jobErrors = await _controller.backend.getTagJobErrors(limit: 30);
-      if (!mounted) return;
-      setState(() {
-        _health = health;
-        _queue = queue;
-        _jobErrors = jobErrors;
-        _busy = false;
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _error = '$error';
-      });
+      await _refreshStatusImpl();
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _refreshStatusImpl() async {
+    final health = await _controller.backend.probeLocalTagger();
+    final queue = await _controller.backend.getTagQueueStatus();
+    final jobErrors = await _controller.backend.getTagJobErrors(limit: 30);
+    if (!mounted) return;
+    setState(() {
+      _health = health;
+      _queue = queue;
+      _jobErrors = jobErrors;
+      _error = null;
+    });
   }
 
   Future<void> _toggleSupervisor({required bool start}) async {
@@ -152,10 +152,11 @@ class _TaggingWorkspaceState extends State<TaggingWorkspace> {
         await _controller.backend.stopTaggerSupervisor();
         _controller.showToast('已停止本地打标器');
       }
-      await _refreshStatus();
+      await _refreshStatusImpl();
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
       _controller.showToast('打标器操作失败：$error');
+    } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -168,11 +169,12 @@ class _TaggingWorkspaceState extends State<TaggingWorkspace> {
     setState(() => _busy = true);
     try {
       await action();
-      await _refreshStatus();
+      await _refreshStatusImpl();
       _controller.showToast(success);
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
       _controller.showToast('队列操作失败：$error');
+    } finally {
       if (mounted) setState(() => _busy = false);
     }
   }

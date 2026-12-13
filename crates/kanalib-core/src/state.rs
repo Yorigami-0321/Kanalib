@@ -405,10 +405,12 @@ impl AppState {
             roots.extend(added.iter().cloned());
             roots
         };
+        let source_records = Db::open_read(&self.db_path)?.list_sources()?;
         self.save_roots(&roots)?;
         {
             let mut shared = self.shared.lock().unwrap();
             shared.roots = roots;
+            shared.sources = source_infos(&shared.roots, &source_records);
             for root in &added {
                 let online = root.is_dir();
                 shared
@@ -446,6 +448,7 @@ impl AppState {
             }
             roots
         };
+        let source_records = Db::open_read(&self.db_path)?.list_sources()?;
         self.save_roots(&roots)?;
         // 相册关系只跟随当前图库成员：来源移除后清掉该来源的相册关系行。
         // 资产行与磁盘文件都不动（重新加入来源时资产会重新扫描，标签/评分不丢）。
@@ -485,6 +488,7 @@ impl AppState {
         let removed = {
             let mut shared = self.shared.lock().unwrap();
             shared.roots = roots;
+            shared.sources = source_infos(&shared.roots, &source_records);
             if matches!(&shared.filter, Filter::Source(source) if source == &root) {
                 shared.filter = Filter::All;
             }

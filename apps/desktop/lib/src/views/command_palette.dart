@@ -37,6 +37,8 @@ class CommandPalette extends StatefulWidget {
 class _CommandPaletteState extends State<CommandPalette> {
   final TextEditingController _textController = TextEditingController();
   final FocusNode _focusNode = FocusNode(debugLabel: 'command-palette');
+  final ScrollController _scroll = ScrollController();
+  final Map<int, GlobalKey> _rowKeys = <int, GlobalKey>{};
   late bool _wasOpen;
   int _cursor = 0;
 
@@ -54,6 +56,7 @@ class _CommandPaletteState extends State<CommandPalette> {
     _detach();
     _textController.dispose();
     _focusNode.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -81,6 +84,7 @@ class _CommandPaletteState extends State<CommandPalette> {
         _attach();
       } else {
         _detach();
+        if (_scroll.hasClients) _scroll.jumpTo(0);
       }
     }
     if (mounted) setState(() {});
@@ -93,15 +97,12 @@ class _CommandPaletteState extends State<CommandPalette> {
     final composing = _textController.value.composing.isValid;
     if (composing) return false;
 
-    if (key == LogicalKeyboardKey.escape) {
-      _detach();
-      widget.controller.closePalette();
-      return true;
-    }
+    if (key == LogicalKeyboardKey.escape) return false;
     final entries = _buildEntries();
     if (key == LogicalKeyboardKey.arrowDown) {
       if (entries.isNotEmpty) {
         setState(() => _cursor = (_cursor + 1) % entries.length);
+        _revealCursor();
       }
       return true;
     }
@@ -110,6 +111,7 @@ class _CommandPaletteState extends State<CommandPalette> {
         setState(
           () => _cursor = (_cursor - 1 + entries.length) % entries.length,
         );
+        _revealCursor();
       }
       return true;
     }
@@ -129,6 +131,20 @@ class _CommandPaletteState extends State<CommandPalette> {
     final entries = _buildEntries();
     if (entries.isEmpty) return;
     setState(() => _cursor = next.clamp(0, entries.length - 1));
+  }
+
+  void _revealCursor() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final rowContext = _rowKeys[_cursor]?.currentContext;
+      if (rowContext == null) return;
+      Scrollable.ensureVisible(
+        rowContext,
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOutCubic,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      );
+    });
   }
 
   void _execute(_PaletteEntry entry) {
@@ -621,8 +637,11 @@ class _CommandPaletteState extends State<CommandPalette> {
         rows.add(_PaletteSectionHeader(label: entry.section));
       }
       final index = entryIndex++;
+      final rowKey = _rowKeys.putIfAbsent(index, GlobalKey.new);
       rows.add(
-        _EntryRow(
+        KeyedSubtree(
+          key: rowKey,
+          child: _EntryRow(
           key: entry.item == null
               ? null
               : ValueKey<String>('palette-image-${entry.item!.id}'),
@@ -630,6 +649,7 @@ class _CommandPaletteState extends State<CommandPalette> {
           active: index == _cursor,
           onTap: () => _execute(entry),
           onHover: () => _moveCursor(index),
+          ),
         ),
       );
     }
@@ -757,6 +777,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                                     ),
                                   )
                                 : ListView(
+                                    controller: _scroll,
                                     shrinkWrap: true,
                                     padding: const EdgeInsets.symmetric(
                                       vertical: 6,

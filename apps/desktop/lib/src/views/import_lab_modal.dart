@@ -68,9 +68,10 @@ class _ImportLabModalState extends State<ImportLabModal> {
     }
   }
 
-  void _schedule() {
+  void _schedule({bool force = false}) {
     _timer?.cancel();
-    final scanning = _status?.scanning ?? _controller.isScanning;
+    final scanning =
+        force || (_status?.scanning ?? _controller.isScanning);
     if (!scanning) return;
     _timer = Timer(const Duration(seconds: 1), () {
       if (mounted) unawaited(_refresh());
@@ -83,6 +84,18 @@ class _ImportLabModalState extends State<ImportLabModal> {
     try {
       await _controller.stopScan();
       await _refresh();
+    } finally {
+      if (mounted) setState(() => _mutating = false);
+    }
+  }
+
+  Future<void> _resumeScan() async {
+    if (_mutating) return;
+    setState(() => _mutating = true);
+    try {
+      await _controller.triggerScan();
+      await _refresh();
+      if (mounted) _schedule(force: true);
     } finally {
       if (mounted) setState(() => _mutating = false);
     }
@@ -230,6 +243,8 @@ class _ImportLabModalState extends State<ImportLabModal> {
     final total = status.total.toInt();
     final processed = status.processed.toInt();
     final value = total > 0 ? (processed / total).clamp(0.0, 1.0) : null;
+    final canResume = !status.scanning;
+    final showBar = status.scanning || total > 0;
     return Container(
       padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
       decoration: const BoxDecoration(
@@ -259,21 +274,30 @@ class _ImportLabModalState extends State<ImportLabModal> {
                   danger: true,
                   onTap: _mutating ? null : () => unawaited(_stopScan()),
                 ),
+              if (canResume)
+                _LabButton(
+                  key: const ValueKey<String>('import-lab-resume'),
+                  label: status.cancelled ? '继续扫描' : '重新扫描',
+                  emphasis: true,
+                  onTap: _mutating ? null : () => unawaited(_resumeScan()),
+                ),
             ],
           ),
-          const SizedBox(height: 9),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: LinearProgressIndicator(
-              key: const ValueKey<String>('import-lab-progress'),
-              value: value,
-              minHeight: 7,
-              backgroundColor: _ink.withValues(alpha: 0.06),
-              valueColor: const AlwaysStoppedAnimation<Color>(
-                KanalibColors.accent,
+          if (showBar) ...<Widget>[
+            const SizedBox(height: 9),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                key: const ValueKey<String>('import-lab-progress'),
+                value: value,
+                minHeight: 7,
+                backgroundColor: _ink.withValues(alpha: 0.06),
+                valueColor: const AlwaysStoppedAnimation<Color>(
+                  KanalibColors.accent,
+                ),
               ),
             ),
-          ),
+          ],
           const SizedBox(height: 10),
           Wrap(
             spacing: 22,

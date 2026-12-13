@@ -108,6 +108,9 @@ class _DesktopShellState extends State<DesktopShell>
   String? _lastDetailPath;
   Timer? _slideshowTimer;
   final WallHitTester _wallHitTester = WallHitTester();
+  final SidebarHandle _sidebarHandle = SidebarHandle();
+  Map<String, int> _tagCountsCache = const <String, int>{};
+  Object? _tagCountsSource;
 
   @override
   void initState() {
@@ -154,7 +157,12 @@ class _DesktopShellState extends State<DesktopShell>
     final route = _controller.route;
     if (_lastRoute.kind == AppRouteKind.detail &&
         route.kind != AppRouteKind.detail) {
-      _camera.pullBack();
+      final origin = _lastRoute.previous ?? const AppRoute.wall();
+      if (route == origin) {
+        _camera.pullBack();
+      } else {
+        _camera.cancelPush();
+      }
     }
     if (route.kind == AppRouteKind.detail) {
       if (_lastDetailPath != route.detailPath) {
@@ -233,6 +241,8 @@ class _DesktopShellState extends State<DesktopShell>
     return context.findAncestorStateOfType<EditableTextState>() != null;
   }
 
+  bool get _hasOpenDialog => Navigator.of(context).canPop();
+
   bool _handleGlobalKey(KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return false;
     final key = event.logicalKey;
@@ -281,21 +291,27 @@ class _DesktopShellState extends State<DesktopShell>
 
     if (_controller.paletteOpen) {
       if (key == LogicalKeyboardKey.escape) {
+        if (_hasOpenDialog) return false;
         if (event is KeyDownEvent) _handleEscape();
         return true;
       }
-      final paletteKeys = <LogicalKeyboardKey>{
-        LogicalKeyboardKey.arrowUp,
-        LogicalKeyboardKey.arrowDown,
-        LogicalKeyboardKey.enter,
-        LogicalKeyboardKey.numpadEnter,
-      };
-      if (paletteKeys.contains(key)) return false;
-      return true;
+      // The palette field owns editing keys; only app-level shortcuts are
+      // swallowed while it is open.
+      final paletteShortcut =
+          control &&
+          (key == LogicalKeyboardKey.keyK ||
+              key == LogicalKeyboardKey.comma ||
+              (shift &&
+                  (key == LogicalKeyboardKey.keyD ||
+                      key == LogicalKeyboardKey.keyA ||
+                      key == LogicalKeyboardKey.keyT)));
+      if (paletteShortcut) return true;
+      return false;
     }
 
     if (_controller.settingsOpen) {
       if (key == LogicalKeyboardKey.escape) {
+        if (_hasOpenDialog) return false;
         if (event is KeyDownEvent) _handleEscape();
         return true;
       }
@@ -304,6 +320,7 @@ class _DesktopShellState extends State<DesktopShell>
 
     if (_controller.compareOpen) {
       if (key == LogicalKeyboardKey.escape) {
+        if (_hasOpenDialog) return false;
         if (event is KeyDownEvent) _handleEscape();
         return true;
       }
@@ -315,6 +332,7 @@ class _DesktopShellState extends State<DesktopShell>
         _controller.tagVocabOpen ||
         _controller.importLabOpen) {
       if (key == LogicalKeyboardKey.escape) {
+        if (_hasOpenDialog) return false;
         if (event is KeyDownEvent) _handleEscape();
         return true;
       }
@@ -339,6 +357,8 @@ class _DesktopShellState extends State<DesktopShell>
     if (key == LogicalKeyboardKey.escape) {
       // Workspace overlays own Esc even when their search field has focus;
       // plain text fields keep the key so they can clear/cancel on their own.
+      if (_hasOpenDialog) return false;
+      if (_sidebarHandle.closePanel()) return true;
       final workspaceOpen =
           _controller.dedupOpen ||
           _controller.similarOpen ||
@@ -617,10 +637,11 @@ class _DesktopShellState extends State<DesktopShell>
         if (detailItem != null)
           Positioned.fill(
             child: DetailView(
-              key: ValueKey<String>('detail-${detailItem.path}'),
+              key: const ValueKey<String>('detail-view'),
               item: detailItem,
               items: _controller.items,
               index: _controller.detailIndex,
+              imagePool: _imagePool,
               sidebarWidth: sidebarWidth,
               onSelectItem: (item) {
                 _pauseSlideshow();
@@ -669,6 +690,7 @@ class _DesktopShellState extends State<DesktopShell>
             bottom: 0,
             child: Sidebar(
               controller: _controller,
+              handle: _sidebarHandle,
               onZoomIn: () => _camera.zoomBy(1.25),
               onZoomOut: () => _camera.zoomBy(0.8),
               onZoomReset: _camera.zoomReset,
@@ -854,7 +876,12 @@ class _DesktopShellState extends State<DesktopShell>
   Map<String, int> _tagCounts() {
     final facets = _controller.summary?.tagFacets;
     if (facets == null || facets.isEmpty) return const <String, int>{};
-    return <String, int>{for (final facet in facets) facet.name: facet.count};
+    if (identical(facets, _tagCountsSource)) return _tagCountsCache;
+    _tagCountsSource = facets;
+    _tagCountsCache = <String, int>{
+      for (final facet in facets) facet.name: facet.count,
+    };
+    return _tagCountsCache;
   }
 
   Widget _buildInspector() {

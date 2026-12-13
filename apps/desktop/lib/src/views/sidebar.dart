@@ -25,11 +25,26 @@ const Color _accent = KanalibColors.accent;
 
 enum _RailPanel { sort, about }
 
+/// Shell-owned handle so global shortcuts can dismiss an open rail popover
+/// before they touch detail or wall state.
+class SidebarHandle {
+  _SidebarState? _state;
+
+  bool closePanel() => _state?._closePanel() ?? false;
+
+  void _attach(_SidebarState state) => _state = state;
+
+  void _detach(_SidebarState state) {
+    if (identical(_state, state)) _state = null;
+  }
+}
+
 /// Edge-docked navigation rail matching the Web sidebar 1:1.
 class Sidebar extends StatefulWidget {
   const Sidebar({
     super.key,
     required this.controller,
+    this.handle,
     this.onZoomIn,
     this.onZoomOut,
     this.onZoomReset,
@@ -49,6 +64,7 @@ class Sidebar extends StatefulWidget {
   });
 
   final AppController controller;
+  final SidebarHandle? handle;
   final VoidCallback? onZoomIn;
   final VoidCallback? onZoomOut;
   final VoidCallback? onZoomReset;
@@ -76,6 +92,7 @@ class _SidebarState extends State<Sidebar> {
   _RailPanel? _panel;
   AppRoute? _lastRoute;
   bool _lastPalette = false;
+  bool _lastCollapsed = false;
 
   AppController get controller => widget.controller;
 
@@ -84,11 +101,14 @@ class _SidebarState extends State<Sidebar> {
     super.initState();
     _lastRoute = controller.route;
     _lastPalette = controller.paletteOpen;
+    _lastCollapsed = controller.sidebarCollapsed;
+    widget.handle?._attach(this);
     controller.addListener(_handleControllerChanged);
   }
 
   @override
   void dispose() {
+    widget.handle?._detach(this);
     controller.removeListener(_handleControllerChanged);
     _panelFocus.dispose();
     super.dispose();
@@ -96,11 +116,13 @@ class _SidebarState extends State<Sidebar> {
 
   void _handleControllerChanged() {
     final route = controller.route;
+    final collapsed = controller.sidebarCollapsed;
     if (route != _lastRoute ||
         controller.paletteOpen != _lastPalette ||
-        controller.sidebarCollapsed) {
+        collapsed != _lastCollapsed) {
       _lastRoute = route;
       _lastPalette = controller.paletteOpen;
+      _lastCollapsed = collapsed;
       _closePanel();
     }
   }
@@ -112,15 +134,17 @@ class _SidebarState extends State<Sidebar> {
     }
     setState(() => _panel = panel);
     _portal.show();
+    if (!controller.sidebarCollapsed) _lastCollapsed = false;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _panel != null) _panelFocus.requestFocus();
     });
   }
 
-  void _closePanel() {
-    if (_panel == null) return;
+  bool _closePanel() {
+    if (_panel == null) return false;
     setState(() => _panel = null);
     _portal.hide();
+    return true;
   }
 
   KeyEventResult _handlePanelKey(FocusNode node, KeyEvent event) {
